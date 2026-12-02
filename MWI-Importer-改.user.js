@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.4.12
+// @version      2.4.24
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -2237,6 +2237,21 @@
     function autoPartySignature(props) {
         return JSON.stringify([currentTabCharacter, props.character?.id, props.partyInfo.party?.id, getAutoPartyRoster(props)]);
     }
+    function selfComparisonCacheKey(props, member) {
+        if (!currentTabCharacter || props.character?.name !== currentTabCharacter || props.character?.id == null) {
+            throw new Error('当前角色归属尚未确认，请等待加载完成后重试');
+        }
+        return 'mwi_importer_owned_comparison_v1:' + encodeURIComponent(JSON.stringify([
+            new URL(document.URL).origin, currentTabCharacter, String(props.character.id), String(member.id), member.name
+        ]));
+    }
+    function saveSelfComparisonCache(props, member, profile) {
+        const record = {type: 'profile_shared', profile, _mwiSource: 'MWI-Importer',
+            _mwiOwnerName: currentTabCharacter, _mwiOwnerId: String(props.character.id),
+            _mwiTargetId: String(member.id), _mwiPartyLoadoutId: member.loadoutId, _mwiCapturedAt: Date.now()};
+        GM_setValue(selfComparisonCacheKey(props, member), JSON.stringify(record));
+        return record;
+    }
     async function requestAutoPartyView(member, field, signature) {
         // 每次原生查看调用前随机等待 500～1000 毫秒，再校验队伍并发起请求。
         await new Promise(resolve => setTimeout(resolve, 500 + Math.floor(Math.random() * 501)));
@@ -2331,8 +2346,14 @@
                 if (target.difficultyTier !== null) result.difficultyTier = target.difficultyTier;
             }
             await writeClipboard(JSON.stringify(formatAutoPartyClipboard(result)));
-            for (const {member, merged} of profiles) GM_setValue(member.name, JSON.stringify({type: 'profile_shared', profile: merged}));
-            showLoadoutToast('已获取 ' + members.length + ' 位成员的资料与配装，队伍数据已复制到剪贴板');
+            for (const {member, merged} of profiles) {
+                const record = saveSelfComparisonCache(props, member, merged);
+                GM_setValue(member.name, JSON.stringify(record));
+            }
+            const withoutLoadout = members.filter(member => member.loadoutId <= 0).map(member => member.name);
+            const completionMessage = '已获取 ' + members.length + ' 位成员的数据，队伍数据已复制到剪贴板';
+            const reminder = withoutLoadout.length ? '提醒：' + withoutLoadout.join('、') + ' 未选择队伍配装，已使用当前穿戴。' : '';
+            showLoadoutToast(completionMessage, 'success', withoutLoadout.length ? 8000 : 2500, reminder);
         } catch (error) {
             console.error('[MWI-Importer] 自动获取失败', error);
             alert('自动获取失败：' + error.message);
@@ -2359,6 +2380,17 @@
                 bar.appendChild(button);
             }
             button.disabled = autoPartyBusy;
+            let compareButton = bar.querySelector('[data-mwi-compare-self]');
+            if (!compareButton) {
+                compareButton = document.createElement('button');
+                compareButton.type = 'button';
+                compareButton.dataset.mwiCompareSelf = '';
+                compareButton.textContent = '单人数据对比';
+                compareButton.style.cssText = buttonStyle;
+                compareButton.addEventListener('click', () => compareSelfSimulatorData(compareButton));
+                bar.appendChild(compareButton);
+            }
+            compareButton.disabled = autoPartyBusy;
             if (!bar.querySelector('[data-mwi-layu-simulator]')) {
                 const simulatorButton = document.createElement('button');
                 simulatorButton.type = 'button';
@@ -2372,6 +2404,1589 @@
                 bar.appendChild(simulatorButton);
             }
         }, 800);
+    }
+
+    /*
+     * 中文名称参考：https://shykai.github.io/MWICombatSimulatorTest/js/i18n.js
+     * 项目：https://github.com/shykai/MWICombatSimulatorTest
+     * MIT License
+     * 
+     * Copyright (c) 2024 AmVoidGuy
+     * 
+     * Permission is hereby granted, free of charge, to any person obtaining a copy
+     * of this software and associated documentation files (the "Software"), to deal
+     * in the Software without restriction, including without limitation the rights
+     * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+     * copies of the Software, and to permit persons to whom the Software is
+     * furnished to do so, subject to the following conditions:
+     * 
+     * The above copyright notice and this permission notice shall be included in all
+     * copies or substantial portions of the Software.
+     * 
+     * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+     * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+     * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+     * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+     * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+     * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+     * SOFTWARE.
+     */
+    const SELF_COMPARISON_ZH_NAMES = {
+        "/items/coin": "金币",
+        "/items/task_token": "任务代币",
+        "/items/labyrinth_token": "迷宫代币",
+        "/items/chimerical_token": "奇幻代币",
+        "/items/sinister_token": "阴森代币",
+        "/items/enchanted_token": "秘法代币",
+        "/items/pirate_token": "海盗代币",
+        "/items/guild_token": "公会代币",
+        "/items/green_guild_credit": "绿色公会信用点",
+        "/items/brown_guild_credit": "棕色公会信用点",
+        "/items/white_guild_credit": "白色公会信用点",
+        "/items/blue_guild_credit": "蓝色公会信用点",
+        "/items/purple_guild_credit": "紫色公会信用点",
+        "/items/red_guild_credit": "红色公会信用点",
+        "/items/silver_guild_credit": "银色公会信用点",
+        "/items/gold_guild_credit": "金色公会信用点",
+        "/items/cowbell": "牛铃",
+        "/items/bag_of_10_cowbells": "牛铃袋 (10个)",
+        "/items/purples_gift": "小紫牛的礼物",
+        "/items/small_meteorite_cache": "小陨石舱",
+        "/items/medium_meteorite_cache": "中陨石舱",
+        "/items/large_meteorite_cache": "大陨石舱",
+        "/items/small_artisans_crate": "小工匠匣",
+        "/items/medium_artisans_crate": "中工匠匣",
+        "/items/large_artisans_crate": "大工匠匣",
+        "/items/small_treasure_chest": "小宝箱",
+        "/items/medium_treasure_chest": "中宝箱",
+        "/items/large_treasure_chest": "大宝箱",
+        "/items/chimerical_chest": "奇幻宝箱",
+        "/items/chimerical_refinement_chest": "奇幻精炼宝箱",
+        "/items/sinister_chest": "阴森宝箱",
+        "/items/sinister_refinement_chest": "阴森精炼宝箱",
+        "/items/enchanted_chest": "秘法宝箱",
+        "/items/enchanted_refinement_chest": "秘法精炼宝箱",
+        "/items/pirate_chest": "海盗宝箱",
+        "/items/pirate_refinement_chest": "海盗精炼宝箱",
+        "/items/purdoras_box_skilling": "紫多拉之盒（生活）",
+        "/items/purdoras_box_combat": "紫多拉之盒（战斗）",
+        "/items/labyrinth_refinement_chest": "迷宫精炼宝箱",
+        "/items/seal_of_gathering": "采集卷轴",
+        "/items/seal_of_gourmet": "美食卷轴",
+        "/items/seal_of_processing": "加工卷轴",
+        "/items/seal_of_efficiency": "效率卷轴",
+        "/items/seal_of_action_speed": "行动速度卷轴",
+        "/items/seal_of_combat_drop": "战斗掉落卷轴",
+        "/items/seal_of_attack_speed": "攻击速度卷轴",
+        "/items/seal_of_cast_speed": "施法速度卷轴",
+        "/items/seal_of_damage": "伤害卷轴",
+        "/items/seal_of_critical_rate": "暴击率卷轴",
+        "/items/seal_of_wisdom": "经验卷轴",
+        "/items/seal_of_rare_find": "稀有发现卷轴",
+        "/items/blue_key_fragment": "蓝色钥匙碎片",
+        "/items/green_key_fragment": "绿色钥匙碎片",
+        "/items/purple_key_fragment": "紫色钥匙碎片",
+        "/items/white_key_fragment": "白色钥匙碎片",
+        "/items/orange_key_fragment": "橙色钥匙碎片",
+        "/items/brown_key_fragment": "棕色钥匙碎片",
+        "/items/stone_key_fragment": "石头钥匙碎片",
+        "/items/dark_key_fragment": "黑暗钥匙碎片",
+        "/items/burning_key_fragment": "燃烧钥匙碎片",
+        "/items/chimerical_entry_key": "奇幻钥匙",
+        "/items/chimerical_chest_key": "奇幻宝箱钥匙",
+        "/items/sinister_entry_key": "阴森钥匙",
+        "/items/sinister_chest_key": "阴森宝箱钥匙",
+        "/items/enchanted_entry_key": "秘法钥匙",
+        "/items/enchanted_chest_key": "秘法宝箱钥匙",
+        "/items/pirate_entry_key": "海盗钥匙",
+        "/items/pirate_chest_key": "海盗宝箱钥匙",
+        "/items/donut": "甜甜圈",
+        "/items/blueberry_donut": "蓝莓甜甜圈",
+        "/items/blackberry_donut": "黑莓甜甜圈",
+        "/items/strawberry_donut": "草莓甜甜圈",
+        "/items/mooberry_donut": "哞莓甜甜圈",
+        "/items/marsberry_donut": "火星莓甜甜圈",
+        "/items/spaceberry_donut": "太空莓甜甜圈",
+        "/items/cupcake": "纸杯蛋糕",
+        "/items/blueberry_cake": "蓝莓蛋糕",
+        "/items/blackberry_cake": "黑莓蛋糕",
+        "/items/strawberry_cake": "草莓蛋糕",
+        "/items/mooberry_cake": "哞莓蛋糕",
+        "/items/marsberry_cake": "火星莓蛋糕",
+        "/items/spaceberry_cake": "太空莓蛋糕",
+        "/items/gummy": "软糖",
+        "/items/apple_gummy": "苹果软糖",
+        "/items/orange_gummy": "橙子软糖",
+        "/items/plum_gummy": "李子软糖",
+        "/items/peach_gummy": "桃子软糖",
+        "/items/dragon_fruit_gummy": "火龙果软糖",
+        "/items/star_fruit_gummy": "杨桃软糖",
+        "/items/yogurt": "酸奶",
+        "/items/apple_yogurt": "苹果酸奶",
+        "/items/orange_yogurt": "橙子酸奶",
+        "/items/plum_yogurt": "李子酸奶",
+        "/items/peach_yogurt": "桃子酸奶",
+        "/items/dragon_fruit_yogurt": "火龙果酸奶",
+        "/items/star_fruit_yogurt": "杨桃酸奶",
+        "/items/milking_tea": "挤奶茶",
+        "/items/foraging_tea": "采摘茶",
+        "/items/woodcutting_tea": "伐木茶",
+        "/items/cooking_tea": "烹饪茶",
+        "/items/brewing_tea": "冲泡茶",
+        "/items/alchemy_tea": "炼金茶",
+        "/items/enhancing_tea": "强化茶",
+        "/items/cheesesmithing_tea": "奶酪锻造茶",
+        "/items/crafting_tea": "制作茶",
+        "/items/tailoring_tea": "缝纫茶",
+        "/items/super_milking_tea": "超级挤奶茶",
+        "/items/super_foraging_tea": "超级采摘茶",
+        "/items/super_woodcutting_tea": "超级伐木茶",
+        "/items/super_cooking_tea": "超级烹饪茶",
+        "/items/super_brewing_tea": "超级冲泡茶",
+        "/items/super_alchemy_tea": "超级炼金茶",
+        "/items/super_enhancing_tea": "超级强化茶",
+        "/items/super_cheesesmithing_tea": "超级奶酪锻造茶",
+        "/items/super_crafting_tea": "超级制作茶",
+        "/items/super_tailoring_tea": "超级缝纫茶",
+        "/items/ultra_milking_tea": "究极挤奶茶",
+        "/items/ultra_foraging_tea": "究极采摘茶",
+        "/items/ultra_woodcutting_tea": "究极伐木茶",
+        "/items/ultra_cooking_tea": "究极烹饪茶",
+        "/items/ultra_brewing_tea": "究极冲泡茶",
+        "/items/ultra_alchemy_tea": "究极炼金茶",
+        "/items/ultra_enhancing_tea": "究极强化茶",
+        "/items/ultra_cheesesmithing_tea": "究极奶酪锻造茶",
+        "/items/ultra_crafting_tea": "究极制作茶",
+        "/items/ultra_tailoring_tea": "究极缝纫茶",
+        "/items/gathering_tea": "采集茶",
+        "/items/gourmet_tea": "美食茶",
+        "/items/wisdom_tea": "经验茶",
+        "/items/processing_tea": "加工茶",
+        "/items/efficiency_tea": "效率茶",
+        "/items/artisan_tea": "工匠茶",
+        "/items/catalytic_tea": "催化茶",
+        "/items/blessed_tea": "福气茶",
+        "/items/stamina_coffee": "耐力咖啡",
+        "/items/intelligence_coffee": "智力咖啡",
+        "/items/defense_coffee": "防御咖啡",
+        "/items/attack_coffee": "攻击咖啡",
+        "/items/melee_coffee": "近战咖啡",
+        "/items/ranged_coffee": "远程咖啡",
+        "/items/magic_coffee": "魔法咖啡",
+        "/items/super_stamina_coffee": "超级耐力咖啡",
+        "/items/super_intelligence_coffee": "超级智力咖啡",
+        "/items/super_defense_coffee": "超级防御咖啡",
+        "/items/super_attack_coffee": "超级攻击咖啡",
+        "/items/super_melee_coffee": "超级近战咖啡",
+        "/items/super_ranged_coffee": "超级远程咖啡",
+        "/items/super_magic_coffee": "超级魔法咖啡",
+        "/items/ultra_stamina_coffee": "究极耐力咖啡",
+        "/items/ultra_intelligence_coffee": "究极智力咖啡",
+        "/items/ultra_defense_coffee": "究极防御咖啡",
+        "/items/ultra_attack_coffee": "究极攻击咖啡",
+        "/items/ultra_melee_coffee": "究极近战咖啡",
+        "/items/ultra_ranged_coffee": "究极远程咖啡",
+        "/items/ultra_magic_coffee": "究极魔法咖啡",
+        "/items/wisdom_coffee": "经验咖啡",
+        "/items/lucky_coffee": "幸运咖啡",
+        "/items/swiftness_coffee": "迅捷咖啡",
+        "/items/channeling_coffee": "吟唱咖啡",
+        "/items/critical_coffee": "暴击咖啡",
+        "/items/poke": "破胆之刺",
+        "/items/impale": "透骨之刺",
+        "/items/puncture": "破甲之刺",
+        "/items/penetrating_strike": "贯心之刺",
+        "/items/scratch": "爪影斩",
+        "/items/cleave": "分裂斩",
+        "/items/maim": "血刃斩",
+        "/items/crippling_slash": "致残斩",
+        "/items/smack": "重碾",
+        "/items/sweep": "重扫",
+        "/items/stunning_blow": "重锤",
+        "/items/fracturing_impact": "碎裂冲击",
+        "/items/shield_bash": "盾击",
+        "/items/quick_shot": "快速射击",
+        "/items/aqua_arrow": "流水箭",
+        "/items/flame_arrow": "烈焰箭",
+        "/items/rain_of_arrows": "箭雨",
+        "/items/silencing_shot": "沉默之箭",
+        "/items/steady_shot": "稳定射击",
+        "/items/pestilent_shot": "疫病射击",
+        "/items/penetrating_shot": "贯穿射击",
+        "/items/water_strike": "流水冲击",
+        "/items/ice_spear": "冰枪术",
+        "/items/frost_surge": "冰霜爆裂",
+        "/items/mana_spring": "法力喷泉",
+        "/items/entangle": "缠绕",
+        "/items/toxic_pollen": "剧毒粉尘",
+        "/items/natures_veil": "自然菌幕",
+        "/items/life_drain": "生命吸取",
+        "/items/fireball": "火球",
+        "/items/flame_blast": "熔岩爆裂",
+        "/items/firestorm": "火焰风暴",
+        "/items/smoke_burst": "烟爆灭影",
+        "/items/minor_heal": "初级自愈术",
+        "/items/heal": "自愈术",
+        "/items/quick_aid": "快速治疗术",
+        "/items/rejuvenate": "群体治疗术",
+        "/items/taunt": "嘲讽",
+        "/items/provoke": "挑衅",
+        "/items/toughness": "坚韧",
+        "/items/elusiveness": "闪避",
+        "/items/precision": "精确",
+        "/items/berserk": "狂暴",
+        "/items/elemental_affinity": "元素增幅",
+        "/items/frenzy": "狂速",
+        "/items/spike_shell": "尖刺防护",
+        "/items/retribution": "惩戒",
+        "/items/vampirism": "吸血",
+        "/items/revive": "复活",
+        "/items/insanity": "疯狂",
+        "/items/invincible": "无敌",
+        "/items/speed_aura": "速度光环",
+        "/items/guardian_aura": "守护光环",
+        "/items/fierce_aura": "物理光环",
+        "/items/critical_aura": "暴击光环",
+        "/items/mystic_aura": "元素光环",
+        "/items/gobo_stabber": "哥布林长剑",
+        "/items/gobo_slasher": "哥布林关刀",
+        "/items/gobo_smasher": "哥布林狼牙棒",
+        "/items/spiked_bulwark": "尖刺重盾",
+        "/items/werewolf_slasher": "狼人关刀",
+        "/items/griffin_bulwark": "狮鹫重盾",
+        "/items/griffin_bulwark_refined": "狮鹫重盾 ★",
+        "/items/gobo_shooter": "哥布林弹弓",
+        "/items/vampiric_bow": "吸血弓",
+        "/items/cursed_bow": "咒怨之弓",
+        "/items/cursed_bow_refined": "咒怨之弓 ★",
+        "/items/gobo_boomstick": "哥布林火棍",
+        "/items/cheese_bulwark": "奶酪重盾",
+        "/items/verdant_bulwark": "翠绿重盾",
+        "/items/azure_bulwark": "蔚蓝重盾",
+        "/items/burble_bulwark": "深紫重盾",
+        "/items/crimson_bulwark": "绛红重盾",
+        "/items/rainbow_bulwark": "彩虹重盾",
+        "/items/holy_bulwark": "神圣重盾",
+        "/items/wooden_bow": "木弓",
+        "/items/birch_bow": "桦木弓",
+        "/items/cedar_bow": "雪松弓",
+        "/items/purpleheart_bow": "紫心弓",
+        "/items/ginkgo_bow": "银杏弓",
+        "/items/redwood_bow": "红杉弓",
+        "/items/arcane_bow": "神秘弓",
+        "/items/stalactite_spear": "石钟长枪",
+        "/items/granite_bludgeon": "花岗岩大棒",
+        "/items/furious_spear": "狂怒长枪",
+        "/items/furious_spear_refined": "狂怒长枪 ★",
+        "/items/regal_sword": "君王之剑",
+        "/items/regal_sword_refined": "君王之剑 ★",
+        "/items/chaotic_flail": "混沌连枷",
+        "/items/chaotic_flail_refined": "混沌连枷 ★",
+        "/items/soul_hunter_crossbow": "灵魂猎手弩",
+        "/items/sundering_crossbow": "裂空之弩",
+        "/items/sundering_crossbow_refined": "裂空之弩 ★",
+        "/items/frost_staff": "冰霜法杖",
+        "/items/infernal_battlestaff": "炼狱法杖",
+        "/items/jackalope_staff": "鹿角兔之杖",
+        "/items/rippling_trident": "涟漪三叉戟",
+        "/items/rippling_trident_refined": "涟漪三叉戟 ★",
+        "/items/blooming_trident": "绽放三叉戟",
+        "/items/blooming_trident_refined": "绽放三叉戟 ★",
+        "/items/blazing_trident": "炽焰三叉戟",
+        "/items/blazing_trident_refined": "炽焰三叉戟 ★",
+        "/items/cheese_sword": "奶酪剑",
+        "/items/verdant_sword": "翠绿剑",
+        "/items/azure_sword": "蔚蓝剑",
+        "/items/burble_sword": "深紫剑",
+        "/items/crimson_sword": "绛红剑",
+        "/items/rainbow_sword": "彩虹剑",
+        "/items/holy_sword": "神圣剑",
+        "/items/cheese_spear": "奶酪长枪",
+        "/items/verdant_spear": "翠绿长枪",
+        "/items/azure_spear": "蔚蓝长枪",
+        "/items/burble_spear": "深紫长枪",
+        "/items/crimson_spear": "绛红长枪",
+        "/items/rainbow_spear": "彩虹长枪",
+        "/items/holy_spear": "神圣长枪",
+        "/items/cheese_mace": "奶酪钉头锤",
+        "/items/verdant_mace": "翠绿钉头锤",
+        "/items/azure_mace": "蔚蓝钉头锤",
+        "/items/burble_mace": "深紫钉头锤",
+        "/items/crimson_mace": "绛红钉头锤",
+        "/items/rainbow_mace": "彩虹钉头锤",
+        "/items/holy_mace": "神圣钉头锤",
+        "/items/wooden_crossbow": "木弩",
+        "/items/birch_crossbow": "桦木弩",
+        "/items/cedar_crossbow": "雪松弩",
+        "/items/purpleheart_crossbow": "紫心弩",
+        "/items/ginkgo_crossbow": "银杏弩",
+        "/items/redwood_crossbow": "红杉弩",
+        "/items/arcane_crossbow": "神秘弩",
+        "/items/wooden_water_staff": "木制水法杖",
+        "/items/birch_water_staff": "桦木水法杖",
+        "/items/cedar_water_staff": "雪松水法杖",
+        "/items/purpleheart_water_staff": "紫心水法杖",
+        "/items/ginkgo_water_staff": "银杏水法杖",
+        "/items/redwood_water_staff": "红杉水法杖",
+        "/items/arcane_water_staff": "神秘水法杖",
+        "/items/wooden_nature_staff": "木制自然法杖",
+        "/items/birch_nature_staff": "桦木自然法杖",
+        "/items/cedar_nature_staff": "雪松自然法杖",
+        "/items/purpleheart_nature_staff": "紫心自然法杖",
+        "/items/ginkgo_nature_staff": "银杏自然法杖",
+        "/items/redwood_nature_staff": "红杉自然法杖",
+        "/items/arcane_nature_staff": "神秘自然法杖",
+        "/items/wooden_fire_staff": "木制火法杖",
+        "/items/birch_fire_staff": "桦木火法杖",
+        "/items/cedar_fire_staff": "雪松火法杖",
+        "/items/purpleheart_fire_staff": "紫心火法杖",
+        "/items/ginkgo_fire_staff": "银杏火法杖",
+        "/items/redwood_fire_staff": "红杉火法杖",
+        "/items/arcane_fire_staff": "神秘火法杖",
+        "/items/eye_watch": "掌上监工",
+        "/items/snake_fang_dirk": "蛇牙短剑",
+        "/items/vision_shield": "视觉盾",
+        "/items/gobo_defender": "哥布林防御者",
+        "/items/vampire_fang_dirk": "吸血鬼短剑",
+        "/items/knights_aegis": "骑士盾",
+        "/items/knights_aegis_refined": "骑士盾 ★",
+        "/items/treant_shield": "树人盾",
+        "/items/manticore_shield": "蝎狮盾",
+        "/items/tome_of_healing": "治疗之书",
+        "/items/tome_of_the_elements": "元素之书",
+        "/items/watchful_relic": "警戒遗物",
+        "/items/bishops_codex": "主教法典",
+        "/items/bishops_codex_refined": "主教法典 ★",
+        "/items/cheese_buckler": "奶酪圆盾",
+        "/items/verdant_buckler": "翠绿圆盾",
+        "/items/azure_buckler": "蔚蓝圆盾",
+        "/items/burble_buckler": "深紫圆盾",
+        "/items/crimson_buckler": "绛红圆盾",
+        "/items/rainbow_buckler": "彩虹圆盾",
+        "/items/holy_buckler": "神圣圆盾",
+        "/items/wooden_shield": "木盾",
+        "/items/birch_shield": "桦木盾",
+        "/items/cedar_shield": "雪松盾",
+        "/items/purpleheart_shield": "紫心盾",
+        "/items/ginkgo_shield": "银杏盾",
+        "/items/redwood_shield": "红杉盾",
+        "/items/arcane_shield": "神秘盾",
+        "/items/gatherer_cape": "采集者披风",
+        "/items/gatherer_cape_refined": "采集者披风 ★",
+        "/items/artificer_cape": "工匠披风",
+        "/items/artificer_cape_refined": "工匠披风 ★",
+        "/items/culinary_cape": "厨师披风",
+        "/items/culinary_cape_refined": "厨师披风 ★",
+        "/items/chance_cape": "机缘披风",
+        "/items/chance_cape_refined": "机缘披风 ★",
+        "/items/sinister_cape": "阴森披风",
+        "/items/sinister_cape_refined": "阴森披风 ★",
+        "/items/chimerical_quiver": "奇幻箭袋",
+        "/items/chimerical_quiver_refined": "奇幻箭袋 ★",
+        "/items/enchanted_cloak": "秘法披风",
+        "/items/enchanted_cloak_refined": "秘法披风 ★",
+        "/items/red_culinary_hat": "红色厨师帽",
+        "/items/snail_shell_helmet": "蜗牛壳头盔",
+        "/items/vision_helmet": "视觉头盔",
+        "/items/fluffy_red_hat": "蓬松红帽子",
+        "/items/corsair_helmet": "掠夺者头盔",
+        "/items/corsair_helmet_refined": "掠夺者头盔 ★",
+        "/items/acrobatic_hood": "杂技师兜帽",
+        "/items/acrobatic_hood_refined": "杂技师兜帽 ★",
+        "/items/magicians_hat": "魔术师帽",
+        "/items/magicians_hat_refined": "魔术师帽 ★",
+        "/items/cheese_helmet": "奶酪头盔",
+        "/items/verdant_helmet": "翠绿头盔",
+        "/items/azure_helmet": "蔚蓝头盔",
+        "/items/burble_helmet": "深紫头盔",
+        "/items/crimson_helmet": "绛红头盔",
+        "/items/rainbow_helmet": "彩虹头盔",
+        "/items/holy_helmet": "神圣头盔",
+        "/items/rough_hood": "粗糙兜帽",
+        "/items/reptile_hood": "爬行动物兜帽",
+        "/items/gobo_hood": "哥布林兜帽",
+        "/items/beast_hood": "野兽兜帽",
+        "/items/umbral_hood": "暗影兜帽",
+        "/items/cotton_hat": "棉帽",
+        "/items/linen_hat": "亚麻帽",
+        "/items/bamboo_hat": "竹帽",
+        "/items/silk_hat": "丝帽",
+        "/items/radiant_hat": "光辉帽",
+        "/items/dairyhands_top": "挤奶工上衣",
+        "/items/foragers_top": "采摘者上衣",
+        "/items/lumberjacks_top": "伐木工上衣",
+        "/items/cheesemakers_top": "奶酪师上衣",
+        "/items/crafters_top": "工匠上衣",
+        "/items/tailors_top": "裁缝上衣",
+        "/items/chefs_top": "厨师上衣",
+        "/items/brewers_top": "饮品师上衣",
+        "/items/alchemists_top": "炼金师上衣",
+        "/items/enhancers_top": "强化师上衣",
+        "/items/gator_vest": "鳄鱼马甲",
+        "/items/turtle_shell_body": "龟壳胸甲",
+        "/items/colossus_plate_body": "巨像胸甲",
+        "/items/demonic_plate_body": "恶魔胸甲",
+        "/items/anchorbound_plate_body": "锚定胸甲",
+        "/items/anchorbound_plate_body_refined": "锚定胸甲 ★",
+        "/items/maelstrom_plate_body": "怒涛胸甲",
+        "/items/maelstrom_plate_body_refined": "怒涛胸甲 ★",
+        "/items/marine_tunic": "海洋皮衣",
+        "/items/revenant_tunic": "亡灵皮衣",
+        "/items/griffin_tunic": "狮鹫皮衣",
+        "/items/kraken_tunic": "克拉肯皮衣",
+        "/items/kraken_tunic_refined": "克拉肯皮衣 ★",
+        "/items/icy_robe_top": "冰霜袍服",
+        "/items/flaming_robe_top": "烈焰袍服",
+        "/items/luna_robe_top": "月神袍服",
+        "/items/royal_water_robe_top": "皇家水系袍服",
+        "/items/royal_water_robe_top_refined": "皇家水系袍服 ★",
+        "/items/royal_nature_robe_top": "皇家自然系袍服",
+        "/items/royal_nature_robe_top_refined": "皇家自然系袍服 ★",
+        "/items/royal_fire_robe_top": "皇家火系袍服",
+        "/items/royal_fire_robe_top_refined": "皇家火系袍服 ★",
+        "/items/cheese_plate_body": "奶酪胸甲",
+        "/items/verdant_plate_body": "翠绿胸甲",
+        "/items/azure_plate_body": "蔚蓝胸甲",
+        "/items/burble_plate_body": "深紫胸甲",
+        "/items/crimson_plate_body": "绛红胸甲",
+        "/items/rainbow_plate_body": "彩虹胸甲",
+        "/items/holy_plate_body": "神圣胸甲",
+        "/items/rough_tunic": "粗糙皮衣",
+        "/items/reptile_tunic": "爬行动物皮衣",
+        "/items/gobo_tunic": "哥布林皮衣",
+        "/items/beast_tunic": "野兽皮衣",
+        "/items/umbral_tunic": "暗影皮衣",
+        "/items/cotton_robe_top": "棉袍服",
+        "/items/linen_robe_top": "亚麻袍服",
+        "/items/bamboo_robe_top": "竹袍服",
+        "/items/silk_robe_top": "丝绸袍服",
+        "/items/radiant_robe_top": "光辉袍服",
+        "/items/dairyhands_bottoms": "挤奶工下装",
+        "/items/foragers_bottoms": "采摘者下装",
+        "/items/lumberjacks_bottoms": "伐木工下装",
+        "/items/cheesemakers_bottoms": "奶酪师下装",
+        "/items/crafters_bottoms": "工匠下装",
+        "/items/tailors_bottoms": "裁缝下装",
+        "/items/chefs_bottoms": "厨师下装",
+        "/items/brewers_bottoms": "饮品师下装",
+        "/items/alchemists_bottoms": "炼金师下装",
+        "/items/enhancers_bottoms": "强化师下装",
+        "/items/turtle_shell_legs": "龟壳腿甲",
+        "/items/colossus_plate_legs": "巨像腿甲",
+        "/items/demonic_plate_legs": "恶魔腿甲",
+        "/items/anchorbound_plate_legs": "锚定腿甲",
+        "/items/anchorbound_plate_legs_refined": "锚定腿甲 ★",
+        "/items/maelstrom_plate_legs": "怒涛腿甲",
+        "/items/maelstrom_plate_legs_refined": "怒涛腿甲 ★",
+        "/items/marine_chaps": "航海皮裤",
+        "/items/revenant_chaps": "亡灵皮裤",
+        "/items/griffin_chaps": "狮鹫皮裤",
+        "/items/kraken_chaps": "克拉肯皮裤",
+        "/items/kraken_chaps_refined": "克拉肯皮裤 ★",
+        "/items/icy_robe_bottoms": "冰霜袍裙",
+        "/items/flaming_robe_bottoms": "烈焰袍裙",
+        "/items/luna_robe_bottoms": "月神袍裙",
+        "/items/royal_water_robe_bottoms": "皇家水系袍裙",
+        "/items/royal_water_robe_bottoms_refined": "皇家水系袍裙 ★",
+        "/items/royal_nature_robe_bottoms": "皇家自然系袍裙",
+        "/items/royal_nature_robe_bottoms_refined": "皇家自然系袍裙 ★",
+        "/items/royal_fire_robe_bottoms": "皇家火系袍裙",
+        "/items/royal_fire_robe_bottoms_refined": "皇家火系袍裙 ★",
+        "/items/cheese_plate_legs": "奶酪腿甲",
+        "/items/verdant_plate_legs": "翠绿腿甲",
+        "/items/azure_plate_legs": "蔚蓝腿甲",
+        "/items/burble_plate_legs": "深紫腿甲",
+        "/items/crimson_plate_legs": "绛红腿甲",
+        "/items/rainbow_plate_legs": "彩虹腿甲",
+        "/items/holy_plate_legs": "神圣腿甲",
+        "/items/rough_chaps": "粗糙皮裤",
+        "/items/reptile_chaps": "爬行动物皮裤",
+        "/items/gobo_chaps": "哥布林皮裤",
+        "/items/beast_chaps": "野兽皮裤",
+        "/items/umbral_chaps": "暗影皮裤",
+        "/items/cotton_robe_bottoms": "棉袍裙",
+        "/items/linen_robe_bottoms": "亚麻袍裙",
+        "/items/bamboo_robe_bottoms": "竹袍裙",
+        "/items/silk_robe_bottoms": "丝绸袍裙",
+        "/items/radiant_robe_bottoms": "光辉袍裙",
+        "/items/enchanted_gloves": "附魔手套",
+        "/items/pincer_gloves": "蟹钳手套",
+        "/items/panda_gloves": "熊猫手套",
+        "/items/magnetic_gloves": "磁力手套",
+        "/items/dodocamel_gauntlets": "渡渡驼护手",
+        "/items/dodocamel_gauntlets_refined": "渡渡驼护手 ★",
+        "/items/sighted_bracers": "瞄准护腕",
+        "/items/marksman_bracers": "神射护腕",
+        "/items/marksman_bracers_refined": "神射护腕 ★",
+        "/items/chrono_gloves": "时空手套",
+        "/items/cheese_gauntlets": "奶酪护手",
+        "/items/verdant_gauntlets": "翠绿护手",
+        "/items/azure_gauntlets": "蔚蓝护手",
+        "/items/burble_gauntlets": "深紫护手",
+        "/items/crimson_gauntlets": "绛红护手",
+        "/items/rainbow_gauntlets": "彩虹护手",
+        "/items/holy_gauntlets": "神圣护手",
+        "/items/rough_bracers": "粗糙护腕",
+        "/items/reptile_bracers": "爬行动物护腕",
+        "/items/gobo_bracers": "哥布林护腕",
+        "/items/beast_bracers": "野兽护腕",
+        "/items/umbral_bracers": "暗影护腕",
+        "/items/cotton_gloves": "棉手套",
+        "/items/linen_gloves": "亚麻手套",
+        "/items/bamboo_gloves": "竹手套",
+        "/items/silk_gloves": "丝手套",
+        "/items/radiant_gloves": "光辉手套",
+        "/items/collectors_boots": "收藏家靴",
+        "/items/shoebill_shoes": "鲸头鹳鞋",
+        "/items/black_bear_shoes": "黑熊鞋",
+        "/items/grizzly_bear_shoes": "棕熊鞋",
+        "/items/polar_bear_shoes": "北极熊鞋",
+        "/items/pathbreaker_boots": "开路者靴",
+        "/items/pathbreaker_boots_refined": "开路者靴 ★",
+        "/items/centaur_boots": "半人马靴",
+        "/items/pathfinder_boots": "探路者靴",
+        "/items/pathfinder_boots_refined": "探路者靴 ★",
+        "/items/sorcerer_boots": "巫师靴",
+        "/items/pathseeker_boots": "寻路者靴",
+        "/items/pathseeker_boots_refined": "寻路者靴 ★",
+        "/items/cheese_boots": "奶酪靴",
+        "/items/verdant_boots": "翠绿靴",
+        "/items/azure_boots": "蔚蓝靴",
+        "/items/burble_boots": "深紫靴",
+        "/items/crimson_boots": "绛红靴",
+        "/items/rainbow_boots": "彩虹靴",
+        "/items/holy_boots": "神圣靴",
+        "/items/rough_boots": "粗糙靴",
+        "/items/reptile_boots": "爬行动物靴",
+        "/items/gobo_boots": "哥布林靴",
+        "/items/beast_boots": "野兽靴",
+        "/items/umbral_boots": "暗影靴",
+        "/items/cotton_boots": "棉靴",
+        "/items/linen_boots": "亚麻靴",
+        "/items/bamboo_boots": "竹靴",
+        "/items/silk_boots": "丝靴",
+        "/items/radiant_boots": "光辉靴",
+        "/items/small_pouch": "小袋子",
+        "/items/medium_pouch": "中袋子",
+        "/items/large_pouch": "大袋子",
+        "/items/giant_pouch": "巨大袋子",
+        "/items/gluttonous_pouch": "贪食之袋",
+        "/items/guzzling_pouch": "暴饮之囊",
+        "/items/necklace_of_efficiency": "效率项链",
+        "/items/fighter_necklace": "战士项链",
+        "/items/ranger_necklace": "射手项链",
+        "/items/wizard_necklace": "巫师项链",
+        "/items/necklace_of_wisdom": "经验项链",
+        "/items/necklace_of_speed": "速度项链",
+        "/items/philosophers_necklace": "贤者项链",
+        "/items/earrings_of_gathering": "采集耳环",
+        "/items/earrings_of_essence_find": "精华发现耳环",
+        "/items/earrings_of_armor": "护甲耳环",
+        "/items/earrings_of_regeneration": "恢复耳环",
+        "/items/earrings_of_resistance": "抗性耳环",
+        "/items/earrings_of_rare_find": "稀有发现耳环",
+        "/items/earrings_of_critical_strike": "暴击耳环",
+        "/items/philosophers_earrings": "贤者耳环",
+        "/items/ring_of_gathering": "采集戒指",
+        "/items/ring_of_essence_find": "精华发现戒指",
+        "/items/ring_of_armor": "护甲戒指",
+        "/items/ring_of_regeneration": "恢复戒指",
+        "/items/ring_of_resistance": "抗性戒指",
+        "/items/ring_of_rare_find": "稀有发现戒指",
+        "/items/ring_of_critical_strike": "暴击戒指",
+        "/items/philosophers_ring": "贤者戒指",
+        "/items/trainee_milking_charm": "实习挤奶护符",
+        "/items/basic_milking_charm": "基础挤奶护符",
+        "/items/advanced_milking_charm": "高级挤奶护符",
+        "/items/expert_milking_charm": "专家挤奶护符",
+        "/items/master_milking_charm": "大师挤奶护符",
+        "/items/grandmaster_milking_charm": "宗师挤奶护符",
+        "/items/trainee_foraging_charm": "实习采摘护符",
+        "/items/basic_foraging_charm": "基础采摘护符",
+        "/items/advanced_foraging_charm": "高级采摘护符",
+        "/items/expert_foraging_charm": "专家采摘护符",
+        "/items/master_foraging_charm": "大师采摘护符",
+        "/items/grandmaster_foraging_charm": "宗师采摘护符",
+        "/items/trainee_woodcutting_charm": "实习伐木护符",
+        "/items/basic_woodcutting_charm": "基础伐木护符",
+        "/items/advanced_woodcutting_charm": "高级伐木护符",
+        "/items/expert_woodcutting_charm": "专家伐木护符",
+        "/items/master_woodcutting_charm": "大师伐木护符",
+        "/items/grandmaster_woodcutting_charm": "宗师伐木护符",
+        "/items/trainee_cheesesmithing_charm": "实习奶酪锻造护符",
+        "/items/basic_cheesesmithing_charm": "基础奶酪锻造护符",
+        "/items/advanced_cheesesmithing_charm": "高级奶酪锻造护符",
+        "/items/expert_cheesesmithing_charm": "专家奶酪锻造护符",
+        "/items/master_cheesesmithing_charm": "大师奶酪锻造护符",
+        "/items/grandmaster_cheesesmithing_charm": "宗师奶酪锻造护符",
+        "/items/trainee_crafting_charm": "实习制作护符",
+        "/items/basic_crafting_charm": "基础制作护符",
+        "/items/advanced_crafting_charm": "高级制作护符",
+        "/items/expert_crafting_charm": "专家制作护符",
+        "/items/master_crafting_charm": "大师制作护符",
+        "/items/grandmaster_crafting_charm": "宗师制作护符",
+        "/items/trainee_tailoring_charm": "实习缝纫护符",
+        "/items/basic_tailoring_charm": "基础缝纫护符",
+        "/items/advanced_tailoring_charm": "高级缝纫护符",
+        "/items/expert_tailoring_charm": "专家缝纫护符",
+        "/items/master_tailoring_charm": "大师缝纫护符",
+        "/items/grandmaster_tailoring_charm": "宗师缝纫护符",
+        "/items/trainee_cooking_charm": "实习烹饪护符",
+        "/items/basic_cooking_charm": "基础烹饪护符",
+        "/items/advanced_cooking_charm": "高级烹饪护符",
+        "/items/expert_cooking_charm": "专家烹饪护符",
+        "/items/master_cooking_charm": "大师烹饪护符",
+        "/items/grandmaster_cooking_charm": "宗师烹饪护符",
+        "/items/trainee_brewing_charm": "实习冲泡护符",
+        "/items/basic_brewing_charm": "基础冲泡护符",
+        "/items/advanced_brewing_charm": "高级冲泡护符",
+        "/items/expert_brewing_charm": "专家冲泡护符",
+        "/items/master_brewing_charm": "大师冲泡护符",
+        "/items/grandmaster_brewing_charm": "宗师冲泡护符",
+        "/items/trainee_alchemy_charm": "实习炼金护符",
+        "/items/basic_alchemy_charm": "基础炼金护符",
+        "/items/advanced_alchemy_charm": "高级炼金护符",
+        "/items/expert_alchemy_charm": "专家炼金护符",
+        "/items/master_alchemy_charm": "大师炼金护符",
+        "/items/grandmaster_alchemy_charm": "宗师炼金护符",
+        "/items/trainee_enhancing_charm": "实习强化护符",
+        "/items/basic_enhancing_charm": "基础强化护符",
+        "/items/advanced_enhancing_charm": "高级强化护符",
+        "/items/expert_enhancing_charm": "专家强化护符",
+        "/items/master_enhancing_charm": "大师强化护符",
+        "/items/grandmaster_enhancing_charm": "宗师强化护符",
+        "/items/trainee_stamina_charm": "实习耐力护符",
+        "/items/basic_stamina_charm": "基础耐力护符",
+        "/items/advanced_stamina_charm": "高级耐力护符",
+        "/items/expert_stamina_charm": "专家耐力护符",
+        "/items/master_stamina_charm": "大师耐力护符",
+        "/items/grandmaster_stamina_charm": "宗师耐力护符",
+        "/items/trainee_intelligence_charm": "实习智力护符",
+        "/items/basic_intelligence_charm": "基础智力护符",
+        "/items/advanced_intelligence_charm": "高级智力护符",
+        "/items/expert_intelligence_charm": "专家智力护符",
+        "/items/master_intelligence_charm": "大师智力护符",
+        "/items/grandmaster_intelligence_charm": "宗师智力护符",
+        "/items/trainee_attack_charm": "实习攻击护符",
+        "/items/basic_attack_charm": "基础攻击护符",
+        "/items/advanced_attack_charm": "高级攻击护符",
+        "/items/expert_attack_charm": "专家攻击护符",
+        "/items/master_attack_charm": "大师攻击护符",
+        "/items/grandmaster_attack_charm": "宗师攻击护符",
+        "/items/trainee_defense_charm": "实习防御护符",
+        "/items/basic_defense_charm": "基础防御护符",
+        "/items/advanced_defense_charm": "高级防御护符",
+        "/items/expert_defense_charm": "专家防御护符",
+        "/items/master_defense_charm": "大师防御护符",
+        "/items/grandmaster_defense_charm": "宗师防御护符",
+        "/items/trainee_melee_charm": "实习近战护符",
+        "/items/basic_melee_charm": "基础近战护符",
+        "/items/advanced_melee_charm": "高级近战护符",
+        "/items/expert_melee_charm": "专家近战护符",
+        "/items/master_melee_charm": "大师近战护符",
+        "/items/grandmaster_melee_charm": "宗师近战护符",
+        "/items/trainee_ranged_charm": "实习远程护符",
+        "/items/basic_ranged_charm": "基础远程护符",
+        "/items/advanced_ranged_charm": "高级远程护符",
+        "/items/expert_ranged_charm": "专家远程护符",
+        "/items/master_ranged_charm": "大师远程护符",
+        "/items/grandmaster_ranged_charm": "宗师远程护符",
+        "/items/trainee_magic_charm": "实习魔法护符",
+        "/items/basic_magic_charm": "基础魔法护符",
+        "/items/advanced_magic_charm": "高级魔法护符",
+        "/items/expert_magic_charm": "专家魔法护符",
+        "/items/master_magic_charm": "大师魔法护符",
+        "/items/grandmaster_magic_charm": "宗师魔法护符",
+        "/items/basic_task_badge": "基础任务徽章",
+        "/items/advanced_task_badge": "高级任务徽章",
+        "/items/expert_task_badge": "专家任务徽章",
+        "/items/celestial_brush": "星空刷子",
+        "/items/cheese_brush": "奶酪刷子",
+        "/items/verdant_brush": "翠绿刷子",
+        "/items/azure_brush": "蔚蓝刷子",
+        "/items/burble_brush": "深紫刷子",
+        "/items/crimson_brush": "绛红刷子",
+        "/items/rainbow_brush": "彩虹刷子",
+        "/items/holy_brush": "神圣刷子",
+        "/items/celestial_shears": "星空剪刀",
+        "/items/cheese_shears": "奶酪剪刀",
+        "/items/verdant_shears": "翠绿剪刀",
+        "/items/azure_shears": "蔚蓝剪刀",
+        "/items/burble_shears": "深紫剪刀",
+        "/items/crimson_shears": "绛红剪刀",
+        "/items/rainbow_shears": "彩虹剪刀",
+        "/items/holy_shears": "神圣剪刀",
+        "/items/celestial_hatchet": "星空斧头",
+        "/items/cheese_hatchet": "奶酪斧头",
+        "/items/verdant_hatchet": "翠绿斧头",
+        "/items/azure_hatchet": "蔚蓝斧头",
+        "/items/burble_hatchet": "深紫斧头",
+        "/items/crimson_hatchet": "绛红斧头",
+        "/items/rainbow_hatchet": "彩虹斧头",
+        "/items/holy_hatchet": "神圣斧头",
+        "/items/celestial_hammer": "星空锤子",
+        "/items/cheese_hammer": "奶酪锤子",
+        "/items/verdant_hammer": "翠绿锤子",
+        "/items/azure_hammer": "蔚蓝锤子",
+        "/items/burble_hammer": "深紫锤子",
+        "/items/crimson_hammer": "绛红锤子",
+        "/items/rainbow_hammer": "彩虹锤子",
+        "/items/holy_hammer": "神圣锤子",
+        "/items/celestial_chisel": "星空凿子",
+        "/items/cheese_chisel": "奶酪凿子",
+        "/items/verdant_chisel": "翠绿凿子",
+        "/items/azure_chisel": "蔚蓝凿子",
+        "/items/burble_chisel": "深紫凿子",
+        "/items/crimson_chisel": "绛红凿子",
+        "/items/rainbow_chisel": "彩虹凿子",
+        "/items/holy_chisel": "神圣凿子",
+        "/items/celestial_needle": "星空针",
+        "/items/cheese_needle": "奶酪针",
+        "/items/verdant_needle": "翠绿针",
+        "/items/azure_needle": "蔚蓝针",
+        "/items/burble_needle": "深紫针",
+        "/items/crimson_needle": "绛红针",
+        "/items/rainbow_needle": "彩虹针",
+        "/items/holy_needle": "神圣针",
+        "/items/celestial_spatula": "星空锅铲",
+        "/items/cheese_spatula": "奶酪锅铲",
+        "/items/verdant_spatula": "翠绿锅铲",
+        "/items/azure_spatula": "蔚蓝锅铲",
+        "/items/burble_spatula": "深紫锅铲",
+        "/items/crimson_spatula": "绛红锅铲",
+        "/items/rainbow_spatula": "彩虹锅铲",
+        "/items/holy_spatula": "神圣锅铲",
+        "/items/celestial_pot": "星空壶",
+        "/items/cheese_pot": "奶酪壶",
+        "/items/verdant_pot": "翠绿壶",
+        "/items/azure_pot": "蔚蓝壶",
+        "/items/burble_pot": "深紫壶",
+        "/items/crimson_pot": "绛红壶",
+        "/items/rainbow_pot": "彩虹壶",
+        "/items/holy_pot": "神圣壶",
+        "/items/celestial_alembic": "星空蒸馏器",
+        "/items/cheese_alembic": "奶酪蒸馏器",
+        "/items/verdant_alembic": "翠绿蒸馏器",
+        "/items/azure_alembic": "蔚蓝蒸馏器",
+        "/items/burble_alembic": "深紫蒸馏器",
+        "/items/crimson_alembic": "绛红蒸馏器",
+        "/items/rainbow_alembic": "彩虹蒸馏器",
+        "/items/holy_alembic": "神圣蒸馏器",
+        "/items/celestial_enhancer": "星空强化器",
+        "/items/cheese_enhancer": "奶酪强化器",
+        "/items/verdant_enhancer": "翠绿强化器",
+        "/items/azure_enhancer": "蔚蓝强化器",
+        "/items/burble_enhancer": "深紫强化器",
+        "/items/crimson_enhancer": "绛红强化器",
+        "/items/rainbow_enhancer": "彩虹强化器",
+        "/items/holy_enhancer": "神圣强化器",
+        "/items/milk": "牛奶",
+        "/items/verdant_milk": "翠绿牛奶",
+        "/items/azure_milk": "蔚蓝牛奶",
+        "/items/burble_milk": "深紫牛奶",
+        "/items/crimson_milk": "绛红牛奶",
+        "/items/rainbow_milk": "彩虹牛奶",
+        "/items/holy_milk": "神圣牛奶",
+        "/items/cheese": "奶酪",
+        "/items/verdant_cheese": "翠绿奶酪",
+        "/items/azure_cheese": "蔚蓝奶酪",
+        "/items/burble_cheese": "深紫奶酪",
+        "/items/crimson_cheese": "绛红奶酪",
+        "/items/rainbow_cheese": "彩虹奶酪",
+        "/items/holy_cheese": "神圣奶酪",
+        "/items/log": "原木",
+        "/items/birch_log": "白桦原木",
+        "/items/cedar_log": "雪松原木",
+        "/items/purpleheart_log": "紫心原木",
+        "/items/ginkgo_log": "银杏原木",
+        "/items/redwood_log": "红杉原木",
+        "/items/arcane_log": "神秘原木",
+        "/items/lumber": "木板",
+        "/items/birch_lumber": "白桦木板",
+        "/items/cedar_lumber": "雪松木板",
+        "/items/purpleheart_lumber": "紫心木板",
+        "/items/ginkgo_lumber": "银杏木板",
+        "/items/redwood_lumber": "红杉木板",
+        "/items/arcane_lumber": "神秘木板",
+        "/items/rough_hide": "粗糙兽皮",
+        "/items/reptile_hide": "爬行动物皮",
+        "/items/gobo_hide": "哥布林皮",
+        "/items/beast_hide": "野兽皮",
+        "/items/umbral_hide": "暗影皮",
+        "/items/rough_leather": "粗糙皮革",
+        "/items/reptile_leather": "爬行动物皮革",
+        "/items/gobo_leather": "哥布林皮革",
+        "/items/beast_leather": "野兽皮革",
+        "/items/umbral_leather": "暗影皮革",
+        "/items/cotton": "棉花",
+        "/items/flax": "亚麻",
+        "/items/bamboo_branch": "竹子",
+        "/items/cocoon": "蚕茧",
+        "/items/radiant_fiber": "光辉纤维",
+        "/items/cotton_fabric": "棉花布料",
+        "/items/linen_fabric": "亚麻布料",
+        "/items/bamboo_fabric": "竹子布料",
+        "/items/silk_fabric": "丝绸",
+        "/items/radiant_fabric": "光辉布料",
+        "/items/egg": "鸡蛋",
+        "/items/wheat": "小麦",
+        "/items/sugar": "糖",
+        "/items/blueberry": "蓝莓",
+        "/items/blackberry": "黑莓",
+        "/items/strawberry": "草莓",
+        "/items/mooberry": "哞莓",
+        "/items/marsberry": "火星莓",
+        "/items/spaceberry": "太空莓",
+        "/items/apple": "苹果",
+        "/items/orange": "橙子",
+        "/items/plum": "李子",
+        "/items/peach": "桃子",
+        "/items/dragon_fruit": "火龙果",
+        "/items/star_fruit": "杨桃",
+        "/items/arabica_coffee_bean": "低级咖啡豆",
+        "/items/robusta_coffee_bean": "中级咖啡豆",
+        "/items/liberica_coffee_bean": "高级咖啡豆",
+        "/items/excelsa_coffee_bean": "特级咖啡豆",
+        "/items/fieriosa_coffee_bean": "火山咖啡豆",
+        "/items/spacia_coffee_bean": "太空咖啡豆",
+        "/items/green_tea_leaf": "绿茶叶",
+        "/items/black_tea_leaf": "黑茶叶",
+        "/items/burble_tea_leaf": "紫茶叶",
+        "/items/moolong_tea_leaf": "哞龙茶叶",
+        "/items/red_tea_leaf": "红茶叶",
+        "/items/emp_tea_leaf": "虚空茶叶",
+        "/items/catalyst_of_coinification": "点金催化剂",
+        "/items/catalyst_of_decomposition": "分解催化剂",
+        "/items/catalyst_of_transmutation": "转化催化剂",
+        "/items/prime_catalyst": "至高催化剂",
+        "/items/snake_fang": "蛇牙",
+        "/items/shoebill_feather": "鲸头鹳羽毛",
+        "/items/snail_shell": "蜗牛壳",
+        "/items/crab_pincer": "蟹钳",
+        "/items/turtle_shell": "乌龟壳",
+        "/items/marine_scale": "海洋鳞片",
+        "/items/treant_bark": "树皮",
+        "/items/centaur_hoof": "半人马蹄",
+        "/items/luna_wing": "月神翼",
+        "/items/gobo_rag": "哥布林抹布",
+        "/items/goggles": "护目镜",
+        "/items/magnifying_glass": "放大镜",
+        "/items/eye_of_the_watcher": "观察者之眼",
+        "/items/icy_cloth": "冰霜织物",
+        "/items/flaming_cloth": "烈焰织物",
+        "/items/sorcerers_sole": "魔法师鞋底",
+        "/items/chrono_sphere": "时空球",
+        "/items/frost_sphere": "冰霜球",
+        "/items/panda_fluff": "熊猫绒",
+        "/items/black_bear_fluff": "黑熊绒",
+        "/items/grizzly_bear_fluff": "棕熊绒",
+        "/items/polar_bear_fluff": "北极熊绒",
+        "/items/red_panda_fluff": "小熊猫绒",
+        "/items/magnet": "磁铁",
+        "/items/stalactite_shard": "钟乳石碎片",
+        "/items/living_granite": "花岗岩",
+        "/items/colossus_core": "巨像核心",
+        "/items/vampire_fang": "吸血鬼之牙",
+        "/items/werewolf_claw": "狼人之爪",
+        "/items/revenant_anima": "亡者之魂",
+        "/items/soul_fragment": "灵魂碎片",
+        "/items/infernal_ember": "地狱余烬",
+        "/items/demonic_core": "恶魔核心",
+        "/items/griffin_leather": "狮鹫之皮",
+        "/items/manticore_sting": "蝎狮之刺",
+        "/items/jackalope_antler": "鹿角兔之角",
+        "/items/dodocamel_plume": "渡渡驼之翎",
+        "/items/griffin_talon": "狮鹫之爪",
+        "/items/chimerical_refinement_shard": "奇幻精炼碎片",
+        "/items/acrobats_ribbon": "杂技师彩带",
+        "/items/magicians_cloth": "魔术师织物",
+        "/items/chaotic_chain": "混沌锁链",
+        "/items/cursed_ball": "诅咒之球",
+        "/items/sinister_refinement_shard": "阴森精炼碎片",
+        "/items/royal_cloth": "皇家织物",
+        "/items/knights_ingot": "骑士之锭",
+        "/items/bishops_scroll": "主教卷轴",
+        "/items/regal_jewel": "君王宝石",
+        "/items/sundering_jewel": "裂空宝石",
+        "/items/enchanted_refinement_shard": "秘法精炼碎片",
+        "/items/marksman_brooch": "神射胸针",
+        "/items/corsair_crest": "掠夺者徽章",
+        "/items/damaged_anchor": "破损船锚",
+        "/items/maelstrom_plating": "怒涛甲片",
+        "/items/kraken_leather": "克拉肯皮革",
+        "/items/kraken_fang": "克拉肯之牙",
+        "/items/pirate_refinement_shard": "海盗精炼碎片",
+        "/items/pathbreaker_lodestone": "开路者磁石",
+        "/items/pathfinder_lodestone": "探路者磁石",
+        "/items/pathseeker_lodestone": "寻路者磁石",
+        "/items/labyrinth_refinement_shard": "迷宫精炼碎片",
+        "/items/butter_of_proficiency": "精通之油",
+        "/items/thread_of_expertise": "专精之线",
+        "/items/branch_of_insight": "洞察之枝",
+        "/items/gluttonous_energy": "贪食能量",
+        "/items/guzzling_energy": "暴饮能量",
+        "/items/milking_essence": "挤奶精华",
+        "/items/foraging_essence": "采摘精华",
+        "/items/woodcutting_essence": "伐木精华",
+        "/items/cheesesmithing_essence": "奶酪锻造精华",
+        "/items/crafting_essence": "制作精华",
+        "/items/tailoring_essence": "缝纫精华",
+        "/items/cooking_essence": "烹饪精华",
+        "/items/brewing_essence": "冲泡精华",
+        "/items/alchemy_essence": "炼金精华",
+        "/items/enhancing_essence": "强化精华",
+        "/items/swamp_essence": "沼泽精华",
+        "/items/aqua_essence": "海洋精华",
+        "/items/jungle_essence": "丛林精华",
+        "/items/gobo_essence": "哥布林精华",
+        "/items/eyessence": "眼精华",
+        "/items/sorcerer_essence": "法师精华",
+        "/items/bear_essence": "熊熊精华",
+        "/items/golem_essence": "魔像精华",
+        "/items/twilight_essence": "暮光精华",
+        "/items/abyssal_essence": "地狱精华",
+        "/items/chimerical_essence": "奇幻精华",
+        "/items/sinister_essence": "阴森精华",
+        "/items/enchanted_essence": "秘法精华",
+        "/items/pirate_essence": "海盗精华",
+        "/items/labyrinth_essence": "迷宫精华",
+        "/items/task_crystal": "任务水晶",
+        "/items/star_fragment": "星光碎片",
+        "/items/pearl": "珍珠",
+        "/items/amber": "琥珀",
+        "/items/garnet": "石榴石",
+        "/items/jade": "翡翠",
+        "/items/amethyst": "紫水晶",
+        "/items/moonstone": "月亮石",
+        "/items/sunstone": "太阳石",
+        "/items/philosophers_stone": "贤者之石",
+        "/items/crushed_pearl": "珍珠碎片",
+        "/items/crushed_amber": "琥珀碎片",
+        "/items/crushed_garnet": "石榴石碎片",
+        "/items/crushed_jade": "翡翠碎片",
+        "/items/crushed_amethyst": "紫水晶碎片",
+        "/items/crushed_moonstone": "月亮石碎片",
+        "/items/crushed_sunstone": "太阳石碎片",
+        "/items/crushed_philosophers_stone": "贤者之石碎片",
+        "/items/shard_of_protection": "保护碎片",
+        "/items/mirror_of_protection": "保护之镜",
+        "/items/philosophers_mirror": "贤者之镜",
+        "/items/basic_torch": "基础火把",
+        "/items/advanced_torch": "进阶火把",
+        "/items/expert_torch": "专家火把",
+        "/items/basic_shroud": "基础斗篷",
+        "/items/advanced_shroud": "进阶斗篷",
+        "/items/expert_shroud": "专家斗篷",
+        "/items/basic_beacon": "基础探照灯",
+        "/items/advanced_beacon": "进阶探照灯",
+        "/items/expert_beacon": "专家探照灯",
+        "/items/basic_food_crate": "基础食物箱",
+        "/items/advanced_food_crate": "进阶食物箱",
+        "/items/expert_food_crate": "专家食物箱",
+        "/items/basic_tea_crate": "基础茶叶箱",
+        "/items/advanced_tea_crate": "进阶茶叶箱",
+        "/items/expert_tea_crate": "专家茶叶箱",
+        "/items/basic_coffee_crate": "基础咖啡箱",
+        "/items/advanced_coffee_crate": "进阶咖啡箱",
+        "/items/expert_coffee_crate": "专家咖啡箱",
+        "/abilities/poke": "破胆之刺",
+        "/abilities/impale": "透骨之刺",
+        "/abilities/puncture": "破甲之刺",
+        "/abilities/penetrating_strike": "贯心之刺",
+        "/abilities/scratch": "爪影斩",
+        "/abilities/cleave": "分裂斩",
+        "/abilities/maim": "血刃斩",
+        "/abilities/crippling_slash": "致残斩",
+        "/abilities/smack": "重碾",
+        "/abilities/sweep": "重扫",
+        "/abilities/stunning_blow": "重锤",
+        "/abilities/fracturing_impact": "碎裂冲击",
+        "/abilities/shield_bash": "盾击",
+        "/abilities/quick_shot": "快速射击",
+        "/abilities/aqua_arrow": "流水箭",
+        "/abilities/flame_arrow": "烈焰箭",
+        "/abilities/rain_of_arrows": "箭雨",
+        "/abilities/silencing_shot": "沉默之箭",
+        "/abilities/steady_shot": "稳定射击",
+        "/abilities/pestilent_shot": "疫病射击",
+        "/abilities/penetrating_shot": "贯穿射击",
+        "/abilities/water_strike": "流水冲击",
+        "/abilities/ice_spear": "冰枪术",
+        "/abilities/frost_surge": "冰霜爆裂",
+        "/abilities/mana_spring": "法力喷泉",
+        "/abilities/entangle": "缠绕",
+        "/abilities/toxic_pollen": "剧毒粉尘",
+        "/abilities/natures_veil": "自然菌幕",
+        "/abilities/life_drain": "生命吸取",
+        "/abilities/fireball": "火球",
+        "/abilities/flame_blast": "熔岩爆裂",
+        "/abilities/firestorm": "火焰风暴",
+        "/abilities/smoke_burst": "烟爆灭影",
+        "/abilities/minor_heal": "初级自愈术",
+        "/abilities/heal": "自愈术",
+        "/abilities/quick_aid": "快速治疗术",
+        "/abilities/rejuvenate": "群体治疗术",
+        "/abilities/taunt": "嘲讽",
+        "/abilities/provoke": "挑衅",
+        "/abilities/toughness": "坚韧",
+        "/abilities/elusiveness": "闪避",
+        "/abilities/precision": "精确",
+        "/abilities/berserk": "狂暴",
+        "/abilities/frenzy": "狂速",
+        "/abilities/elemental_affinity": "元素增幅",
+        "/abilities/spike_shell": "尖刺防护",
+        "/abilities/retribution": "惩戒",
+        "/abilities/vampirism": "吸血",
+        "/abilities/revive": "复活",
+        "/abilities/insanity": "疯狂",
+        "/abilities/invincible": "无敌",
+        "/abilities/speed_aura": "速度光环",
+        "/abilities/guardian_aura": "守护光环",
+        "/abilities/fierce_aura": "物理光环",
+        "/abilities/critical_aura": "暴击光环",
+        "/abilities/mystic_aura": "元素光环",
+        "/abilities/promote": "晋升",
+        "/house_rooms/dairy_barn": "奶牛棚",
+        "/house_rooms/garden": "花园",
+        "/house_rooms/log_shed": "木棚",
+        "/house_rooms/forge": "锻造台",
+        "/house_rooms/workshop": "工作间",
+        "/house_rooms/sewing_parlor": "缝纫室",
+        "/house_rooms/kitchen": "厨房",
+        "/house_rooms/brewery": "冲泡坊",
+        "/house_rooms/laboratory": "实验室",
+        "/house_rooms/observatory": "天文台",
+        "/house_rooms/dining_room": "餐厅",
+        "/house_rooms/library": "图书馆",
+        "/house_rooms/dojo": "道场",
+        "/house_rooms/armory": "军械库",
+        "/house_rooms/gym": "健身房",
+        "/house_rooms/archery_range": "射箭场",
+        "/house_rooms/mystical_study": "神秘研究室",
+        "/guild_shrines/force": "力量神龛",
+        "/guild_shrines/tempo": "节奏神龛",
+        "/guild_shrines/spirit": "精神神龛",
+        "/guild_shrines/rarity": "稀有神龛",
+        "/guild_shrines/scholar": "学者神龛",
+        "/combat_trigger_dependencies/all_allies": "所有队友的",
+        "/combat_trigger_dependencies/all_enemies": "所有敌人的",
+        "/combat_trigger_dependencies/self": "我的",
+        "/combat_trigger_dependencies/targeted_enemy": "目标敌人的",
+        "/combat_trigger_conditions/number_of_active_units": "存活数",
+        "/combat_trigger_conditions/number_of_dead_units": "死亡数",
+        "/combat_trigger_conditions/attack_coffee": "攻击咖啡",
+        "/combat_trigger_conditions/berserk": "狂暴",
+        "/combat_trigger_conditions/blind_status": "失明状态",
+        "/combat_trigger_conditions/channeling_coffee": "吟唱咖啡",
+        "/combat_trigger_conditions/crippling_slash": "致残斩减益",
+        "/combat_trigger_conditions/critical_aura": "致命光环",
+        "/combat_trigger_conditions/critical_coffee": "暴击咖啡",
+        "/combat_trigger_conditions/current_hp": "当前HP",
+        "/combat_trigger_conditions/current_mp": "当前MP",
+        "/combat_trigger_conditions/curse": "诅咒",
+        "/combat_trigger_conditions/defense_coffee": "防御咖啡",
+        "/combat_trigger_conditions/elemental_affinity": "元素增幅",
+        "/combat_trigger_conditions/elusiveness": "闪避",
+        "/combat_trigger_conditions/enrage": "暴走",
+        "/combat_trigger_conditions/fierce_aura": "物理光环",
+        "/combat_trigger_conditions/fracturing_impact": "碎裂冲击减益",
+        "/combat_trigger_conditions/frenzy": "狂速",
+        "/combat_trigger_conditions/frost_surge": "冰霜爆裂减益",
+        "/combat_trigger_conditions/fury": "狂怒",
+        "/combat_trigger_conditions/guardian_aura": "守护光环",
+        "/combat_trigger_conditions/ice_spear": "冰枪减益",
+        "/combat_trigger_conditions/insanity": "疯狂",
+        "/combat_trigger_conditions/intelligence_coffee": "智力咖啡",
+        "/combat_trigger_conditions/invincible": "无敌光环",
+        "/combat_trigger_conditions/lowest_hp_percentage": "最低HP%",
+        "/combat_trigger_conditions/lucky_coffee": "幸运咖啡",
+        "/combat_trigger_conditions/magic_coffee": "魔法咖啡",
+        "/combat_trigger_conditions/maim": "血刃斩减益",
+        "/combat_trigger_conditions/mana_spring": "法力喷泉",
+        "/combat_trigger_conditions/melee_coffee": "近战咖啡",
+        "/combat_trigger_conditions/missing_hp": "缺失HP",
+        "/combat_trigger_conditions/missing_mp": "缺失MP",
+        "/combat_trigger_conditions/mystic_aura": "元素光环",
+        "/combat_trigger_conditions/pestilent_shot": "疫病射击减益",
+        "/combat_trigger_conditions/precision": "精确",
+        "/combat_trigger_conditions/provoke": "挑衅",
+        "/combat_trigger_conditions/puncture": "破甲之刺减益",
+        "/combat_trigger_conditions/ranged_coffee": "远程咖啡",
+        "/combat_trigger_conditions/retribution": "惩戒",
+        "/combat_trigger_conditions/silence_status": "沉默状态",
+        "/combat_trigger_conditions/smoke_burst": "烟爆灭影减益",
+        "/combat_trigger_conditions/speed_aura": "速度光环",
+        "/combat_trigger_conditions/spike_shell": "尖刺防护",
+        "/combat_trigger_conditions/stamina_coffee": "耐力咖啡",
+        "/combat_trigger_conditions/stun_status": "眩晕状态",
+        "/combat_trigger_conditions/swiftness_coffee": "迅捷咖啡",
+        "/combat_trigger_conditions/taunt": "嘲讽",
+        "/combat_trigger_conditions/toughness": "坚韧",
+        "/combat_trigger_conditions/toxic_pollen": "剧毒粉尘减益",
+        "/combat_trigger_conditions/vampirism": "吸血",
+        "/combat_trigger_conditions/weaken": "虚弱状态",
+        "/combat_trigger_conditions/wisdom_coffee": "经验咖啡",
+        "/combat_trigger_comparators/less_than_equal": "<=",
+        "/combat_trigger_comparators/greater_than_equal": ">=",
+        "/combat_trigger_comparators/is_active": "已生效",
+        "/combat_trigger_comparators/is_inactive": "未生效",
+        "/achievements/gather_milk": "第一瓶奶",
+        "/achievements/craft_wooden_bow": "弓箭匠",
+        "/achievements/cook_apple_gummy": "甜食爱好者",
+        "/achievements/complete_tutorial": "毕业生",
+        "/achievements/defeat_jerry": "杰瑞杀手",
+        "/achievements/total_level_100": "初级冒险家",
+        "/achievements/cheesesmith_azure_tool": "蔚蓝匠人",
+        "/achievements/tailor_medium_pouch": "袋子制作者",
+        "/achievements/brew_gourmet_tea": "茶艺爱好者",
+        "/achievements/enhance_to_3": "强化师 I",
+        "/achievements/learn_ability": "觉醒者",
+        "/achievements/defeat_shoebill": "鲸头鹳杀手",
+        "/achievements/defeat_marine_huntress": "海洋猎手",
+        "/achievements/collection_points_100": "收藏家 I",
+        "/achievements/bestiary_points_20": "猎人 I",
+        "/achievements/task_tokens_10": "任务达人",
+        "/achievements/total_level_250": "新手冒险家",
+        "/achievements/craft_jewelry": "珠宝匠",
+        "/achievements/cook_peach_yogurt": "乳制品厨师",
+        "/achievements/decompose_bamboo_gloves": "分解大师",
+        "/achievements/enhance_to_6": "强化师 II",
+        "/achievements/equip_ginkgo_weapon": "银杏战士",
+        "/achievements/defeat_luna_empress": "月神征服者",
+        "/achievements/defeat_gobo_chieftain": "哥布林征服者",
+        "/achievements/defeat_the_watcher": "观察者克星",
+        "/achievements/buy_trainee_charm": "护符加持",
+        "/achievements/collection_points_200": "收藏家 II",
+        "/achievements/bestiary_points_40": "猎人 II",
+        "/achievements/build_room_level_1": "房主 I",
+        "/achievements/total_level_500": "熟练冒险家",
+        "/achievements/labyrinth_floor_2": "迷宫探险家 I",
+        "/achievements/woodcut_arcane_tree": "奥秘伐木工",
+        "/achievements/tailor_umbral_tunic": "暗影裁缝",
+        "/achievements/cook_spaceberry_cake": "甜点师",
+        "/achievements/coinify_coins_1m": "点石成金",
+        "/achievements/enhance_to_10": "强化师 III",
+        "/achievements/learn_special_ability": "技能大师",
+        "/achievements/defeat_jerry_t5": "终极杰瑞杀手",
+        "/achievements/defeat_chronofrost_sorcerer": "霜时杀手",
+        "/achievements/defeat_red_panda": "小熊猫驯服者",
+        "/achievements/collection_points_500": "收藏家 III",
+        "/achievements/bestiary_points_100": "猎人 III",
+        "/achievements/build_room_level_3": "房主 II",
+        "/achievements/total_level_1000": "老练冒险家",
+        "/achievements/labyrinth_floor_4": "迷宫探险家 II",
+        "/achievements/collect_butter_of_proficiency": "精通之油",
+        "/achievements/collect_branch_of_insight": "洞察之枝",
+        "/achievements/collect_thread_of_expertise": "专精之线",
+        "/achievements/brew_ultra_magic_coffee": "究极冲泡师",
+        "/achievements/enhance_level_80_to_10": "强化师 IV",
+        "/achievements/craft_dungeon_equipment": "地下城锻造师",
+        "/achievements/defeat_crystal_colossus": "水晶破坏者",
+        "/achievements/defeat_dusk_revenant": "亡灵猎手",
+        "/achievements/clear_chimerical_den": "奇幻猎手",
+        "/achievements/clear_sinister_circus": "马戏团团长",
+        "/achievements/collection_points_1000": "收藏家 IV",
+        "/achievements/bestiary_points_200": "猎人 IV",
+        "/achievements/equip_expert_task_badge": "任务大师",
+        "/achievements/build_room_level_6": "房主 III",
+        "/achievements/total_level_1500": "精英冒险家",
+        "/achievements/labyrinth_floor_6": "迷宫探险家 III",
+        "/achievements/craft_celestial_tool_or_outfit": "星空工匠",
+        "/achievements/tailor_gluttonous_or_guzzling_pouch": "零食专家",
+        "/achievements/craft_master_charm": "大师护符匠",
+        "/achievements/transmute_philosophers_stone": "贤者",
+        "/achievements/refine_dungeon_equipment": "精炼师",
+        "/achievements/enhance_level_90_to_10": "强化师 V",
+        "/achievements/defeat_demonic_overlord_t1": "霸主之末日",
+        "/achievements/defeat_stalactite_golem_t5": "石像破坏者",
+        "/achievements/clear_enchanted_fortress": "要塞征服者",
+        "/achievements/clear_pirate_cove": "海盗克星",
+        "/achievements/clear_t1_dungeon_10_times": "地下城精英",
+        "/achievements/collection_points_2000": "收藏家 V",
+        "/achievements/bestiary_points_400": "猎人 V",
+        "/achievements/build_room_level_8": "房主 IV",
+        "/achievements/total_level_1800": "冠军冒险家",
+        "/achievements/labyrinth_floor_8": "迷宫探险家 IV",
+        "/item_locations/two_hand": "双手",
+        "/item_locations/main_hand": "主手",
+        "/item_locations/off_hand": "副手",
+        "/item_locations/back": "背部",
+        "/item_locations/head": "头部",
+        "/item_locations/body": "身体",
+        "/item_locations/legs": "腿部",
+        "/item_locations/hands": "手部",
+        "/item_locations/feet": "脚部",
+        "/item_locations/pouch": "袋子",
+        "/item_locations/neck": "项链",
+        "/item_locations/earrings": "耳环",
+        "/item_locations/ring": "戒指",
+        "/item_locations/charm": "护符",
+        "/item_locations/trinket": "饰品",
+        "/item_locations/milking_tool": "挤奶工具",
+        "/item_locations/foraging_tool": "采摘工具",
+        "/item_locations/woodcutting_tool": "伐木工具",
+        "/item_locations/cheesesmithing_tool": "奶酪锻造工具",
+        "/item_locations/crafting_tool": "制作工具",
+        "/item_locations/tailoring_tool": "缝纫工具",
+        "/item_locations/cooking_tool": "烹饪工具",
+        "/item_locations/brewing_tool": "冲泡工具",
+        "/item_locations/alchemy_tool": "炼金工具",
+        "/item_locations/enhancing_tool": "强化工具",
+        "/guild_buffs/force_combat": "力量神龛（战斗）",
+        "/guild_buffs/force_skilling": "力量神龛（生活）",
+        "/guild_buffs/tempo_combat": "节奏神龛（战斗）",
+        "/guild_buffs/tempo_skilling": "节奏神龛（生活）",
+        "/guild_buffs/spirit_combat": "精神神龛（战斗）",
+        "/guild_buffs/spirit_skilling": "精神神龛（生活）",
+        "/guild_buffs/rarity_combat": "稀有神龛（战斗）",
+        "/guild_buffs/rarity_skilling": "稀有神龛（生活）",
+        "/guild_buffs/scholar_combat": "学者神龛（战斗）",
+        "/guild_buffs/scholar_skilling": "学者神龛（生活）"
+    };
+
+    function translateSelfComparisonName(value) {
+        if (typeof value !== 'string') return value;
+        return SELF_COMPARISON_ZH_NAMES[value] || value;
+    }
+    function formatSelfComparisonValue(value) {
+        const fields = {itemHrid:'物品', abilityHrid:'技能', itemLocationHrid:'装备位置', enhancementLevel:'强化等级', level:'等级',
+            dependencyHrid:'目标', conditionHrid:'条件', comparatorHrid:'比较方式', value:'数值', combatTriggers:'触发条件'};
+        if (value === undefined) return '未提供 / 无此项';
+        if (value === null) return '未设置';
+        if (Array.isArray(value)) return value.length ? value.map(formatSelfComparisonValue).join('\n') : '无';
+        if (typeof value === 'object') return Object.entries(value).map(([key, entry]) => (fields[key] || translateSelfComparisonName(key)) + '：' + formatSelfComparisonValue(entry)).join('；');
+        if (typeof value === 'boolean') return value ? '是' : '否';
+        if (typeof value === 'string') return translateSelfComparisonName(value) || '空';
+        return String(value);
+    }
+    function selectSelfClipboardData(text, position) {
+        const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
+        const root = decode(JSON.parse(text));
+        if (!root || typeof root !== 'object') throw new Error('剪贴板不是有效的模拟器数据');
+        let data;
+        // 模拟器顶层编号保存各位置编辑后的数据，优先于 players 中的原始快照。
+        if (Object.prototype.hasOwnProperty.call(root, String(position + 1))) data = decode(root[position + 1]);
+        else if (root.players != null) data = decode(root.players[position]);
+        else if (root.player_number != null || Object.keys(root).some(k => /^\d+$/.test(k))) throw new Error('剪贴板中缺少你所在位置的成员数据');
+        else data = root;
+        if (!data?.player || typeof data.player !== 'object' || Array.isArray(data.player)) throw new Error('剪贴板中缺少你所在位置的有效角色数据');
+        return data;
+    }
+    function normalizeSelfComparison(data) {
+        function canonical(value) {
+            if (Array.isArray(value)) return value.map(canonical);
+            if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
+            return value;
+        }
+        const normalized = JSON.parse(JSON.stringify(data));
+        delete normalized.zone;
+        delete normalized.difficultyTier;
+        delete normalized.simulationTime;
+        delete normalized.labyrinth;
+        normalized.player = {...normalized.player};
+        for (const key of Object.keys(normalized.player)) {
+            if (key.endsWith('Level') && normalized.player[key] !== '') normalized.player[key] = Number(normalized.player[key]);
+        }
+        normalized.player.equipment = Object.fromEntries((data.player.equipment || []).filter(item => item?.itemHrid && item.itemLocationHrid !== '/item_locations/trinket').map(item => [item.itemLocationHrid,
+            {itemHrid: item.itemHrid, enhancementLevel: Number(item.enhancementLevel) || 0}]));
+        normalized.abilities = (data.abilities || []).map(a => ({abilityHrid: a?.abilityHrid || '', level: a?.abilityHrid ? Number(a.level) || 0 : 1}));
+        while (normalized.abilities.length && !normalized.abilities.at(-1).abilityHrid) normalized.abilities.pop();
+        for (const field of ['food', 'drinks']) {
+            const slots = (data[field]?.['/action_types/combat'] || []).map(item => item?.itemHrid || '');
+            while (slots.length && !slots.at(-1)) slots.pop();
+            normalized[field] = slots;
+        }
+        for (const field of ['houseRooms', 'guildBuffs']) {
+            normalized[field] = Object.fromEntries(Object.entries(data[field] || {}).map(([k,v]) => [k, Number(v) || 0]).filter(([,v]) => v !== 0));
+        }
+        normalized.guildBuffs = Object.fromEntries(Object.entries(normalized.guildBuffs).filter(([key]) => !key.endsWith('skilling')));
+        normalized.achievements = Object.fromEntries(Object.entries(data.achievements || {}).filter(([,v]) => v === true));
+        normalized.triggerMap = Object.fromEntries(Object.entries(data.triggerMap || {}).map(([key,value]) => {
+            const conditions = Array.isArray(value) ? value : value?.combatTriggers || [];
+            return [key, conditions.map(t => canonical({...t, value: Number(t.value) || 0})).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))];
+        }).filter(([,v]) => v.length));
+        return canonical(normalized);
+    }
+    function findSelfDataDifferences(simulator, current) {
+        const rows = [];
+        function visit(left, right, path) {
+            if (JSON.stringify(left) === JSON.stringify(right)) return;
+            if (left && right && typeof left === 'object' && typeof right === 'object') {
+                for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) visit(left[key], right[key], [...path, key]);
+            } else rows.push({path: path.join(' / '), simulator: left, current: right});
+        }
+        visit(normalizeSelfComparison(simulator), normalizeSelfComparison(current), []);
+        return rows;
+    }
+    function groupSelfDataDifferences(simulator, current) {
+        const left = normalizeSelfComparison(simulator), right = normalizeSelfComparison(current);
+        const rows = [], consumedTriggers = new Set();
+        function add(path, a, b, priority, order = 0) {
+            if (JSON.stringify(a) !== JSON.stringify(b)) rows.push({path, simulator:a, current:b, priority, order});
+        }
+        // 按槽位归并名称、等级和该槽位对应的全部触发条件。
+        for (const [field, priority, offset] of [['abilities',0,0], ['food',1,0], ['drinks',1,100]]) {
+            const entry = (data, i) => {
+                const value = data[field][i];
+                const hrid = field === 'abilities' ? value?.abilityHrid : value;
+                if (!hrid) return undefined;
+                consumedTriggers.add(hrid);
+                return {...(field === 'abilities' ? value : {itemHrid:hrid}), combatTriggers:data.triggerMap[hrid] || []};
+            };
+            for (let i = 0; i < Math.max(left[field].length, right[field].length); i++) {
+                add(field + ' / ' + (i + 1), entry(left,i), entry(right,i), priority, offset + i);
+            }
+        }
+        const aEquipment = left.player.equipment, bEquipment = right.player.equipment;
+        for (const slot of new Set([...Object.keys(aEquipment), ...Object.keys(bEquipment)])) {
+            add('player / equipment / ' + slot, aEquipment[slot], bEquipment[slot], 2);
+        }
+        // 未装备技能或消耗品的残留触发条件也保留显示，避免漏掉差异。
+        for (const hrid of new Set([...Object.keys(left.triggerMap), ...Object.keys(right.triggerMap)])) {
+            if (!consumedTriggers.has(hrid)) add('triggerMap / ' + hrid, left.triggerMap[hrid], right.triggerMap[hrid],
+                hrid.startsWith('/abilities/') ? 0 : hrid.startsWith('/items/') ? 1 : 3, 1000);
+        }
+        for (const value of [left,right]) {
+            delete value.abilities; delete value.food; delete value.drinks;
+            delete value.player.equipment; delete value.triggerMap;
+        }
+        function visit(a,b,path) {
+            if (JSON.stringify(a) === JSON.stringify(b)) return;
+            if (a && b && typeof a === 'object' && typeof b === 'object') {
+                for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) visit(a[key],b[key],[...path,key]);
+            } else add(path.join(' / '),a,b,3);
+        }
+        visit(left,right,[]);
+        return rows.sort((a,b) => a.priority - b.priority || a.order - b.order).map(({path,simulator,current}) => ({path,simulator,current}));
+    }
+    function renderSelfComparisonPage(container, simulator, current) {
+        const a = normalizeSelfComparison(simulator), b = normalizeSelfComparison(current);
+        const element = (tag, text, className) => {
+            const node = document.createElement(tag);
+            if (text !== undefined) node.textContent = text;
+            if (className) node.className = className;
+            return node;
+        };
+        const changed = (x,y) => JSON.stringify(x) !== JSON.stringify(y);
+        const root = element('div', undefined, 'mwi-comparison-page');
+        const style = element('style', `.mwi-comparison-page{color:#152334;font-size:14px;line-height:1.5}.mwi-comparison-page *{box-sizing:border-box}.mwi-comparison-page .mwi-layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(400px,2fr);gap:20px}.mwi-comparison-page .mwi-bottom{display:grid;grid-template-columns:minmax(260px,1fr) minmax(360px,1.5fr);gap:24px;margin-top:20px}.mwi-comparison-page h4{margin:0 0 12px;font-size:15px;color:#152334}.mwi-comparison-page .mwi-line{display:grid;grid-template-columns:75px minmax(0,1fr);gap:10px;align-items:start;margin:7px 0}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:60px minmax(0,1fr) 110px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:28px minmax(0,1fr) 75px 84px}.mwi-comparison-page .mwi-consumable-line{grid-template-columns:26px minmax(0,1fr) 84px}.mwi-comparison-page .mwi-value{border:1px solid #ced4da;border-radius:5px;padding:7px 10px;min-height:36px;background:#fff;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-changed{color:#e02020!important;border-color:#ff7777!important;background:#fff1f1!important;font-weight:700}.mwi-comparison-page .mwi-current{display:block;color:#666;font-size:12px;font-weight:400;margin:3px 0 6px;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-trigger summary{cursor:pointer;list-style:none;background:#087dff;color:white;border-radius:5px;padding:8px 5px;text-align:center;font-size:12px}.mwi-comparison-page .mwi-trigger[open]{grid-column:1/-1}.mwi-comparison-page .mwi-extra{margin:9px 0}.mwi-comparison-page .mwi-extra>summary{background:#087dff;color:#fff;padding:7px 12px;border-radius:5px;cursor:pointer}.mwi-comparison-page .mwi-trigger-text{padding:9px;background:#f6f8fa;white-space:pre-wrap;overflow-wrap:anywhere}.mwi-comparison-page .mwi-column-head{font-weight:700;margin-bottom:10px}@media(max-width:780px){.mwi-comparison-page .mwi-layout,.mwi-comparison-page .mwi-bottom{grid-template-columns:minmax(0,1fr)}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:50px minmax(0,1fr) 75px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:20px minmax(0,1fr) 55px 75px}}`);
+        root.appendChild(style);
+        function valueCell(x,y) {
+            const holder = element('div');
+            const different = changed(x,y);
+            holder.appendChild(element('div', formatSelfComparisonValue(x), 'mwi-value' + (different ? ' mwi-changed' : '')));
+            if (different) holder.appendChild(element('span', '当前：' + formatSelfComparisonValue(y), 'mwi-current'));
+            return holder;
+        }
+        function triggerCell(x,y) {
+            const details = element('details', undefined, 'mwi-trigger');
+            const different = changed(x,y);
+            details.appendChild(element('summary', '触发条件', different ? 'mwi-changed' : ''));
+            const body = element('div', undefined, 'mwi-trigger-text');
+            body.style.cssText = 'padding:12px;background:#fff;white-space:normal;max-width:440px';
+            const field = value => element('div', formatSelfComparisonValue(value), 'mwi-value' + (different ? ' mwi-changed' : ''));
+            if (!x.length) body.appendChild(field('无额外条件（冷却结束后立即使用）'));
+            x.forEach((condition,index) => {
+                const group = element('div', undefined, 'mwi-trigger-condition');
+                group.style.cssText = 'display:grid;gap:7px;margin:0 0 14px';
+                const label = element('div', '使用条件' + (x.length > 1 ? ' ' + (index + 1) : '') + '：');
+                if (different) label.style.color = '#e02020';
+                group.appendChild(label);
+                group.appendChild(field(condition.dependencyHrid));
+                group.appendChild(field(condition.conditionHrid));
+                const values = element('div');
+                values.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:7px';
+                values.appendChild(field(condition.comparatorHrid));
+                values.appendChild(field(condition.value));
+                group.appendChild(values);
+                body.appendChild(group);
+            });
+            details.appendChild(body);
+            return details;
+        }
+        function section(title,parent) { const node=element('section'); node.appendChild(element('h4',title)); parent.appendChild(node); return node; }
+        const top = element('div',undefined,'mwi-layout'); root.appendChild(top);
+        const stats = section('专业',top);
+        const statNames = {staminaLevel:'耐力',intelligenceLevel:'智力',attackLevel:'攻击',meleeLevel:'近战',defenseLevel:'防御',rangedLevel:'远程',magicLevel:'魔法'};
+        const combatLevel = player => Object.keys(statNames).every(k => Number.isFinite(player[k]))
+            ? (0.1*(player.staminaLevel+player.intelligenceLevel+player.defenseLevel+player.attackLevel+Math.max(player.meleeLevel,player.rangedLevel,player.magicLevel))+0.5*Math.max(player.attackLevel,player.defenseLevel,player.meleeLevel,player.rangedLevel,player.magicLevel)).toFixed(1) : undefined;
+        for (const [key,label] of [['combat','战斗'],...Object.entries(statNames)]) {
+            const line=element('div',undefined,'mwi-line'); line.appendChild(element('span',label));
+            line.appendChild(valueCell(key==='combat'?combatLevel(a.player):a.player[key],key==='combat'?combatLevel(b.player):b.player[key])); stats.appendChild(line);
+        }
+        for (const [field,label] of [['houseRooms','房屋'],['guildBuffs','神龛'],['achievements','成就']]) {
+            const details=element('details',undefined,'mwi-extra');
+            details.appendChild(element('summary', label + (changed(a[field],b[field])?' · 有改动':''), changed(a[field],b[field])?'mwi-changed':''));
+            for(const key of new Set([...Object.keys(a[field]),...Object.keys(b[field])])) {
+                const fallback = field === 'achievements' ? false : 0;
+                if (!changed(a[field][key] ?? fallback, b[field][key] ?? fallback)) continue;
+                const line=element('div',undefined,'mwi-line'); line.appendChild(element('span',translateSelfComparisonName(key)));
+                line.appendChild(valueCell(a[field][key] ?? (field==='achievements'?false:0),b[field][key] ?? (field==='achievements'?false:0))); details.appendChild(line);
+            }
+            stats.appendChild(details);
+        }
+        const equipment=section('装备',top);
+        const equipmentHeader=element('div',undefined,'mwi-line mwi-equipment-line mwi-column-head');
+        for(const text of ['槽位','物品','强化等级'])equipmentHeader.appendChild(element('span',text));
+        equipment.appendChild(equipmentHeader);
+        const slots=['head','neck','earrings','body','legs','feet','hands','ring','main_hand','two_hand','off_hand','pouch','back','charm'];
+        const equipmentKeys=[...new Set([...slots.map(slot=>'/item_locations/'+slot),...Object.keys(a.player.equipment),...Object.keys(b.player.equipment)])];
+        for(const key of equipmentKeys) {
+            // 原模拟器的主手选择框同时容纳单手与双手武器。
+            if(key==='/item_locations/two_hand') continue;
+            const x=a.player.equipment[key] || (key==='/item_locations/main_hand'?a.player.equipment['/item_locations/two_hand']:undefined);
+            const y=b.player.equipment[key] || (key==='/item_locations/main_hand'?b.player.equipment['/item_locations/two_hand']:undefined);
+            if(!x&&!y) continue;
+            const line=element('div',undefined,'mwi-line mwi-equipment-line'); line.appendChild(element('span',translateSelfComparisonName(key)));
+            line.appendChild(valueCell(x?.itemHrid,y?.itemHrid)); line.appendChild(valueCell(x?.enhancementLevel,y?.enhancementLevel)); equipment.appendChild(line);
+        }
+        const bottom=element('div',undefined,'mwi-bottom');root.appendChild(bottom);
+        const consumables=element('section');bottom.appendChild(consumables);
+        const usedTriggers=new Set();
+        for(const [field,label] of [['food','食物'],['drinks','饮料']]) {
+            consumables.appendChild(element('h4',label));
+            for(let i=0;i<Math.max(3,a[field].length,b[field].length);i++) {
+                const x=a[field][i],y=b[field][i];if(x)usedTriggers.add(x);if(y)usedTriggers.add(y);
+                const line=element('div',undefined,'mwi-line mwi-consumable-line');line.appendChild(element('span',String(i+1)));
+                line.appendChild(valueCell(x,y));line.appendChild(triggerCell(a.triggerMap[x]||[],b.triggerMap[y]||[]));consumables.appendChild(line);
+            }
+        }
+        const abilities=section('技能',bottom);
+        const abilityHeader=element('div',undefined,'mwi-line mwi-ability-line mwi-column-head');
+        for(const text of ['槽','技能','等级','条件'])abilityHeader.appendChild(element('span',text));
+        abilities.appendChild(abilityHeader);
+        for(let i=0;i<Math.max(5,a.abilities.length,b.abilities.length);i++) {
+            const x=a.abilities[i],y=b.abilities[i];if(x?.abilityHrid)usedTriggers.add(x.abilityHrid);if(y?.abilityHrid)usedTriggers.add(y.abilityHrid);
+            const line=element('div',undefined,'mwi-line mwi-ability-line');line.appendChild(element('span',String(i+1)));
+            line.appendChild(valueCell(x?.abilityHrid||undefined,y?.abilityHrid||undefined));line.appendChild(valueCell(x?.abilityHrid?x.level:undefined,y?.abilityHrid?y.level:undefined));
+            line.appendChild(triggerCell(a.triggerMap[x?.abilityHrid]||[],b.triggerMap[y?.abilityHrid]||[]));abilities.appendChild(line);
+        }
+        const remaining=groupSelfDataDifferences(simulator,current).filter(row=>
+            row.path.startsWith('triggerMap / ') ? !usedTriggers.has(row.path.slice('triggerMap / '.length)) :
+            !/^(abilities|food|drinks|houseRooms|guildBuffs|achievements) \//.test(row.path)&&!row.path.startsWith('player / equipment /')&&!Object.keys(statNames).some(key=>row.path==='player / '+key));
+        if(remaining.length) {
+            const extra=section('其他差异',root);
+            for(const row of remaining) {const line=element('div',undefined,'mwi-line');line.appendChild(element('span',row.path.split(' / ').map(translateSelfComparisonName).join(' / ')));line.appendChild(valueCell(row.simulator,row.current));extra.appendChild(line);}
+        }
+        container.appendChild(root);
+    }
+    let closeSelfComparisonDialog = null;
+    function showSelfComparisonDialog(name, position, source, rows, simulator, current) {
+        closeSelfComparisonDialog?.();
+        const overlay = document.createElement('div');
+        overlay.dataset.mwiSelfComparison = '';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+        const panel = document.createElement('div');
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-modal', 'false');
+        panel.setAttribute('aria-label', '单人数据对比');
+        panel.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:auto;background:#ffffff;color:#152334;border:1px solid #6b91f7;border-radius:8px;padding:20px;width:1100px;max-width:95vw;max-height:85vh;display:flex;flex-direction:column;box-sizing:border-box';
+        function close() { overlay.remove(); document.removeEventListener('keydown', onKey); closeSelfComparisonDialog = null; }
+        closeSelfComparisonDialog = close;
+        function onKey(event) { if (event.key === 'Escape') close(); }
+        const closeButton = document.createElement('button');
+        closeButton.textContent = '关闭';
+        closeButton.style.cssText = 'flex-shrink:0;background:#2f57c6;color:white;border:1px solid #6b91f7;border-radius:4px;padding:5px 12px;cursor:pointer';
+        closeButton.addEventListener('click', close);
+        const titleBar = document.createElement('div');
+        titleBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:move;user-select:none;touch-action:none;flex-shrink:0;padding-bottom:12px';
+        titleBar.title = '按住此处拖动窗口；窗口外可正常操作游戏';
+        const heading = document.createElement('h3');
+        heading.style.cssText = 'margin:0;font-size:16px';
+        heading.textContent = '单人数据对比 · ' + name + '（队伍第 ' + (position + 1) + ' 位）';
+        titleBar.appendChild(heading);
+        titleBar.appendChild(closeButton);
+        panel.appendChild(titleBar);
+        let drag = null;
+        titleBar.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.target.closest('button')) return;
+            const rect = panel.getBoundingClientRect();
+            drag = {id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top};
+            panel.style.transform = 'none';
+            panel.style.left = rect.left + 'px';
+            panel.style.top = rect.top + 'px';
+            titleBar.setPointerCapture(event.pointerId);
+            event.preventDefault();
+        });
+        titleBar.addEventListener('pointermove', event => {
+            if (!drag || drag.id !== event.pointerId) return;
+            const rect = panel.getBoundingClientRect();
+            panel.style.left = Math.max(0, Math.min(window.innerWidth - rect.width, event.clientX - drag.x)) + 'px';
+            panel.style.top = Math.max(0, Math.min(window.innerHeight - rect.height, event.clientY - drag.y)) + 'px';
+        });
+        const stopDrag = () => { drag = null; };
+        titleBar.addEventListener('pointerup', stopDrag);
+        titleBar.addEventListener('pointercancel', stopDrag);
+        titleBar.addEventListener('lostpointercapture', stopDrag);
+        const content = document.createElement('div');
+        content.style.cssText = 'overflow:auto;min-height:0';
+        panel.appendChild(content);
+        const status = document.createElement('p');
+        status.textContent = source + '。' + (rows.length ? '发现 ' + rows.length + ' 项差异：' : '未发现角色数据差异。');
+        content.appendChild(status);
+        const legend = document.createElement('p');
+        legend.textContent = '以下展示剪贴板模拟配置（只读）。红色标出改动，字段下方显示当前值；触发条件仅显示模拟值，房屋、神龛及成就可展开查看。';
+        legend.style.cssText = 'font-size:12px;color:#666;margin:0 0 16px';
+        content.appendChild(legend);
+        renderSelfComparisonPage(content, simulator, current);
+        overlay.appendChild(panel);
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(overlay);
+        closeButton.focus();
+    }
+    async function compareSelfSimulatorData(button) {
+        if (autoPartyBusy) return;
+        autoPartyBusy = true;
+        button.disabled = true;
+        button.textContent = '正在对比…';
+        try {
+            // 点击时立即读取，保留浏览器授予的剪贴板读取权限。
+            const text = await navigator.clipboard.readText();
+            const {props} = getAutoPartyContext();
+            const signature = autoPartySignature(props);
+            const members = getAutoPartyRoster(props);
+            const position = members.findIndex(member => member.name === currentTabCharacter);
+            if (position < 0) throw new Error('无法确定自己在当前队伍中的位置，请刷新游戏后重试');
+            const member = members[position];
+            const simulated = selectSelfClipboardData(text, position);
+            const cached = parseCachedObject(selfComparisonCacheKey(props, member));
+            let current, source;
+            if (cached?.profile?.sharableCharacter?.name === member.name
+                && cached._mwiSource === 'MWI-Importer' && cached._mwiOwnerName === currentTabCharacter
+                && cached._mwiOwnerId === String(props.character.id) && cached._mwiTargetId === String(member.id)
+                && cached._mwiPartyLoadoutId === member.loadoutId && cached._mwiCapturedAt) {
+                try {
+                    current = constructPlayerExportObjFromProfile({profile: makeAutoPartyProfile(cached.profile, null)});
+                    source = '使用本人缓存（' + new Date(cached._mwiCapturedAt).toLocaleString() + '）';
+                } catch (_) { /* 缓存字段不完整时继续获取实时数据。 */ }
+            }
+            if (!current) {
+                try {
+                    const profile = await requestAutoPartyView(member, 'profile', signature);
+                    const loadout = member.loadoutId > 0 ? await requestAutoPartyView(member, 'loadout', signature) : null;
+                    const merged = makeAutoPartyProfile(profile, loadout);
+                    current = constructPlayerExportObjFromProfile({profile: merged});
+                    if (autoPartySignature(getAutoPartyContext().props) !== signature) throw new Error('队伍成员或配装已变化，请重新对比');
+                    const record = saveSelfComparisonCache(props, member, merged);
+                    GM_setValue(member.name, JSON.stringify(record));
+                    source = '未找到匹配缓存，使用刚获取的本人资料及' + (member.loadoutId > 0 && loadout?.hasLoadout !== false ? '队伍所选配装' : '当前穿戴');
+                } catch (error) {
+                    throw new Error('没有可用的匹配缓存，实时数据也未能获取：' + error.message);
+                }
+            }
+            if (autoPartySignature(getAutoPartyContext().props) !== signature) throw new Error('队伍成员或配装已变化，请重新对比');
+            const snapshot = getCharacterSnapshot(member.name);
+            if (snapshot?.characterInfo) {
+                current.labyrinth = Object.fromEntries(['labyrinthCombatDamageLevel','labyrinthAttackSpeedLevel','labyrinthCastSpeedLevel','labyrinthCriticalRateLevel','labyrinthExperienceLevel'].map(k => [k, snapshot.characterInfo[k] ?? 0]));
+            }
+            showSelfComparisonDialog(member.name, position, source, groupSelfDataDifferences(simulated, current), simulated, current);
+        } catch (error) {
+            alert('单人数据对比失败：' + error.message);
+        } finally {
+            autoPartyBusy = false;
+            button.disabled = false;
+            button.textContent = '单人数据对比';
+        }
     }
 
     // ── 配装页《复制战斗模拟器数据》（自 mwi-calculator.user.js 移植）─────────
@@ -2549,14 +4164,22 @@
             if (!document.execCommand('copy')) throw new Error('复制失败，请允许剪贴板权限后重试');
         } finally { textarea.remove(); }
     }
-    function showLoadoutToast(message, type = 'success') {
+    function showLoadoutToast(message, type = 'success', duration = 2500, reminder = '') {
         const el = document.createElement('div');
         el.textContent = message;
+        if (reminder) {
+            const warning = document.createElement('span');
+            warning.textContent = reminder;
+            warning.style.cssText = 'display:block;color:#ff3030;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,.7)';
+            el.appendChild(warning);
+        }
         el.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483646;padding:10px 16px;border-radius:8px;'
             + 'color:#fff;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,.25);background:'
             + (type === 'error' ? '#d9534f' : '#28a745');
         document.body.appendChild(el);
-        setTimeout(() => el.remove(), 2500);
+        el.style.whiteSpace = 'pre-line';
+        el.style.maxWidth = 'min(480px, calc(100vw - 32px))';
+        setTimeout(() => el.remove(), duration);
     }
     // ── 配装页《导入模拟器数据》：把剪贴板里的模拟器 JSON 逐槽位写进当前选中的配装 ──
     function sendLoadoutSlotUpdate(loadoutId, slotType, slotKey, itemIdentifier, combatTriggers) {
