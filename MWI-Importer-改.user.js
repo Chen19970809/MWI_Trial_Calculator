@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.4.8
-// @description  脚本基于Mooneycalc-Importer v5.3，增加了组队模拟功能，使用时请手动查看队友装备以获取数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
+// @version      2.4.12
+// @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
 // @match        https://shykai.github.io/MWICombatSimulatorTest/*
 // @run-at       document-start
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_setClipboard
 // @grant        GM_listValues
 // @grant        GM_deleteValue
 // @grant        GM_xmlhttpRequest
@@ -160,11 +161,12 @@
     }
 
     const SCRIPT_SIMULATE_TIME = "24";//模拟时长
-    //启动前先把所有队友的装备手动看一遍!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    // 队伍页可一键获取，也保留手动查看资料和配装的数据捕获。
 
     if (document.URL.includes("milkywayidle.com") || document.URL.includes("milkywayidlecn.com")) {
         hookWS();
         startLoadoutCopyButtonSync();
+        startAutoPartyButtonSync();
         hookWSSendCapture();
         startCharacterContextTracking();
     } else if (document.URL.includes("mooneycalc")) {
@@ -327,7 +329,7 @@
             if (cachedLo) {
                 mergeLoadoutIntoProfile(obj.profile.sharableCharacter.name, JSON.parse(cachedLo));
             }
-            get_sim_json(obj);
+            if (!autoPartyBusy) get_sim_json(obj);
         }else if (obj && obj.type === "loadout_shared"){
             // 点开队友配装面板时收到：只处理战斗配装（避免其它动作类型的空配装覆盖战斗数据），
             // 缓存原始 loadout，并把战斗字段覆盖进队友存档
@@ -339,6 +341,7 @@
         }
         cacheCurrentPartyRoster(obj);
         cacheCurrentCombatTarget(obj);
+        for (const listener of autoPartyReplyListeners) listener(obj);
         return message;
     }
 
@@ -2200,6 +2203,177 @@
         return str;
     }
 
+    // ── 队伍页：调用与规划助手相同的游戏原生查看接口，等待新响应后导出 ──
+    let autoPartyBusy = false;
+    const autoPartyReplyListeners = new Set();
+    const AUTO_PARTY_PANEL = '[class^="Party_party__"], [class*=" Party_party__"]';
+    function getAutoPartyContext() {
+        const panel = document.querySelector(AUTO_PARTY_PANEL);
+        if (!panel) throw new Error('请先打开当前队伍页面');
+        for (const el of [panel, ...panel.querySelectorAll('[class*="Party_partySlot__"]')]) {
+            const target = el.wrappedJSObject || el;
+            for (const key of Reflect.ownKeys(target).filter(k => /^__react(?:Fiber|InternalInstance)\$/.test(String(k)))) {
+                for (let fiber = target[key]; fiber; fiber = fiber.return) {
+                    const props = fiber.stateNode?.props || fiber.memoizedProps;
+                    if (props?.partyInfo && typeof props.viewProfileHandler === 'function'
+                        && typeof props.viewLoadoutHandler === 'function') return {panel, props};
+                }
+            }
+        }
+        throw new Error('尚未找到游戏队伍接口，请等待队伍加载后重试');
+    }
+    function getAutoPartyRoster(props) {
+        const pi = props.partyInfo;
+        const members = Object.entries(pi.partySlotMap || {}).filter(([, slot]) => slot?.characterID || slot?.characterId).map(([slotId, slot]) => {
+            const id = slot.characterID ?? slot.characterId;
+            const name = pi.sharableCharacterMap?.[id]?.name
+                || (String(id) === String(props.character?.id) ? props.character.name : '');
+            if (!name) throw new Error('队伍成员名称尚未加载完整');
+            return {slotId, id, name, loadoutId: Number(slot.characterLoadoutID ?? slot.characterLoadoutId) || 0};
+        });
+        if (!members.length) throw new Error('当前队伍没有可获取的成员');
+        return members;
+    }
+    function autoPartySignature(props) {
+        return JSON.stringify([currentTabCharacter, props.character?.id, props.partyInfo.party?.id, getAutoPartyRoster(props)]);
+    }
+    async function requestAutoPartyView(member, field, signature) {
+        // 每次原生查看调用前随机等待 500～1000 毫秒，再校验队伍并发起请求。
+        await new Promise(resolve => setTimeout(resolve, 500 + Math.floor(Math.random() * 501)));
+        return new Promise((resolve, reject) => {
+            let timer;
+            function finish(error, data) {
+                clearTimeout(timer);
+                autoPartyReplyListeners.delete(onReply);
+                if (error) reject(error); else resolve(data);
+            }
+            function onReply(obj) {
+                if (obj.type !== field + '_shared') return;
+                const data = obj[field];
+                if (data?.sharableCharacter?.name !== member.name) return;
+                const replyId = data.sharableCharacter.id ?? data.sharableCharacter.characterID;
+                if (replyId != null && String(replyId) !== String(member.id)) return;
+                try {
+                    if (autoPartySignature(getAutoPartyContext().props) !== signature) throw new Error('队伍成员或配装已变化，请重新获取');
+                    if (field === 'loadout') {
+                        if (data.hasLoadout !== false && data.actionTypeHrid !== '/action_types/combat') throw new Error(member.name + ' 返回的不是战斗配装');
+                        const loadoutId = data.id ?? data.characterLoadoutID ?? data.characterLoadoutId;
+                        if (Number(loadoutId) > 0 && Number(loadoutId) !== member.loadoutId) throw new Error(member.name + ' 返回的配装与队伍选择不一致');
+                    }
+                    finish(null, data);
+                } catch (error) { finish(error); }
+            }
+            autoPartyReplyListeners.add(onReply);
+            timer = setTimeout(() => finish(new Error(member.name + (field === 'profile' ? ' 的资料' : ' 的配装') + '获取超时，请检查查看权限或连接后重试')), 12000);
+            try {
+                const {props} = getAutoPartyContext();
+                if (autoPartySignature(props) !== signature) throw new Error('队伍成员或配装已变化，请重新获取');
+                if (field === 'profile') props.viewProfileHandler(member.name);
+                else props.viewLoadoutHandler(member.id, 'party');
+            } catch (error) { finish(error); }
+        });
+    }
+    function makeAutoPartyProfile(profile, loadout) {
+        if (!Array.isArray(profile.characterSkills) || !profile.characterSkills.length) throw new Error('角色资料缺少技能等级，请检查资料查看权限');
+        const combat = loadout && loadout.hasLoadout !== false ? loadout : profile;
+        const wearableItemMap = {};
+        for (const [slot, value] of Object.entries(combat.wearableItemMap || {})) {
+            const item = typeof value === 'string' ? getItemByHash(value) : value;
+            if (item?.itemHrid) wearableItemMap[slot] = {...item, itemLocationHrid: slot};
+        }
+        return {...profile, wearableItemMap,
+            combatConsumables: combat.combatConsumables || [],
+            equippedAbilities: (combat.equippedAbilities ?? combat.equipmentAbilities ?? []).filter(a => a?.abilityHrid),
+            abilityCombatTriggersMap: combat.abilityCombatTriggersMap || {},
+            consumableCombatTriggersMap: combat.consumableCombatTriggersMap || {},
+            characterHouseRoomMap: profile.characterHouseRoomMap || {},
+            characterAchievements: profile.characterAchievements || [],
+            guildBuffLevelMap: profile.guildBuffLevelMap || {}};
+    }
+    function formatAutoPartyClipboard(result) {
+        // 模拟器整队格式同时保留 players 和从 1 开始编号的单人 JSON 字符串。
+        const output = {...result};
+        for (let i = 0; i < result.player_number; i++) {
+            output[i + 1] = JSON.stringify(result.players[i]);
+        }
+        return output;
+    }
+    async function autoFetchPartyData(button) {
+        if (autoPartyBusy) return;
+        autoPartyBusy = true;
+        button.disabled = true;
+        try {
+            const {props} = getAutoPartyContext();
+            const signature = autoPartySignature(props);
+            const owner = currentTabCharacter;
+            if (!owner || !getCharacterSnapshot(owner)) throw new Error('请先刷新游戏，等待角色数据加载完成');
+            const members = getAutoPartyRoster(props);
+            const result = {player_number: members.length, players: {}, simulationTime: SCRIPT_SIMULATE_TIME};
+            const profiles = [];
+            for (let i = 0; i < members.length; i++) {
+                const member = members[i];
+                button.textContent = '获取资料 ' + (i + 1) + '/' + members.length + '…';
+                const profile = await requestAutoPartyView(member, 'profile', signature);
+                let loadout = null;
+                // 没有选择队伍配装时，使用本次资料响应中的当前穿戴。
+                if (member.loadoutId > 0) {
+                    button.textContent = '获取配装 ' + (i + 1) + '/' + members.length + '…';
+                    loadout = await requestAutoPartyView(member, 'loadout', signature);
+                }
+                const merged = makeAutoPartyProfile(profile, loadout);
+                profiles.push({member, merged});
+                result.players[i] = constructPlayerExportObjFromProfile({profile: merged});
+            }
+            if (autoPartySignature(getAutoPartyContext().props) !== signature) throw new Error('队伍成员或配装已变化，请重新获取');
+            const target = combatTargetFromProfile(getCharacterSnapshot(owner));
+            if (target) {
+                result.zone = target.actionHrid;
+                if (target.difficultyTier !== null) result.difficultyTier = target.difficultyTier;
+            }
+            await writeClipboard(JSON.stringify(formatAutoPartyClipboard(result)));
+            for (const {member, merged} of profiles) GM_setValue(member.name, JSON.stringify({type: 'profile_shared', profile: merged}));
+            showLoadoutToast('已获取 ' + members.length + ' 位成员的资料与配装，队伍数据已复制到剪贴板');
+        } catch (error) {
+            console.error('[MWI-Importer] 自动获取失败', error);
+            alert('自动获取失败：' + error.message);
+        } finally {
+            autoPartyBusy = false;
+            button.disabled = false;
+            button.textContent = isZH ? '自动获取数据' : 'Auto-fetch data';
+        }
+    }
+    function startAutoPartyButtonSync() {
+        setInterval(() => {
+            const bar = document.querySelector(AUTO_PARTY_PANEL)?.querySelector('[class*="Party_leftButtons__"]');
+            if (!bar) return;
+            const buttonStyle = 'margin-left:4px;padding:6px 12px;border:1px solid #6b91f7;border-radius:4px;background:#2f57c6;color:#ffffff;font-weight:600;cursor:pointer';
+            let button = bar.querySelector('[data-mwi-auto-party]');
+            if (!button) {
+                button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.mwiAutoParty = '';
+                button.textContent = isZH ? '自动获取数据' : 'Auto-fetch data';
+                button.style.cssText = buttonStyle;
+                button.title = '依次查看全员资料和队伍所选配装，复制模拟器队伍 JSON';
+                button.addEventListener('click', () => autoFetchPartyData(button));
+                bar.appendChild(button);
+            }
+            button.disabled = autoPartyBusy;
+            if (!bar.querySelector('[data-mwi-layu-simulator]')) {
+                const simulatorButton = document.createElement('button');
+                simulatorButton.type = 'button';
+                simulatorButton.dataset.mwiLayuSimulator = '';
+                simulatorButton.textContent = '柆雨模拟器';
+                simulatorButton.style.cssText = buttonStyle;
+                simulatorButton.title = '打开柆雨规划助手的战斗模拟器';
+                simulatorButton.addEventListener('click', () => {
+                    window.open('https://layu.love/#simulator', '_blank', 'noopener,noreferrer');
+                });
+                bar.appendChild(simulatorButton);
+            }
+        }, 800);
+    }
+
     // ── 配装页《复制战斗模拟器数据》（自 mwi-calculator.user.js 移植）─────────
     const LOADOUT_COPY_SELECTORS = {
         selectedLoadout: '[class*="LoadoutsPanel_selectedLoadout__"]',
@@ -2371,8 +2545,9 @@
         textarea.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
         document.body.appendChild(textarea);
         textarea.select();
-        document.execCommand('copy');
-        textarea.remove();
+        try {
+            if (!document.execCommand('copy')) throw new Error('复制失败，请允许剪贴板权限后重试');
+        } finally { textarea.remove(); }
     }
     function showLoadoutToast(message, type = 'success') {
         const el = document.createElement('div');
