@@ -62,7 +62,7 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .pull-status { font-size:12px; padding:2px 8px; border-radius:3px; background:var(--conn-bg); color:var(--text-muted); display:none; }
 .pull-status.warn { color:#c25e00; background:#fff2e0; border:1px solid #f3c98a; }
 .pull-status.ok { color:#1a7f37; background:#e6f4ea; border:1px solid #a6d8b5; }
-#btn-pull.warn { background:#c25e00; color:#fff; border-color:#c25e00; animation:pull-pulse 1.6s ease-in-out infinite; }
+#btn-pull-cos.warn { background:#c25e00; color:#fff; border-color:#c25e00; animation:pull-pulse 1.6s ease-in-out infinite; }
 @keyframes pull-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(194,94,0,.55);} 50% { box-shadow:0 0 0 6px rgba(194,94,0,0);} }
 
 /* Trial Config */
@@ -304,10 +304,8 @@ table.member-table th.idx-col { min-width:44px; font-size:11px; }
 table.member-table td.idx-cell { font-variant-numeric:tabular-nums; color:var(--text-muted); font-size:12px; }
 #display-area table.member-table td.idx-cell.battle-trial-1-index { background:#b8bcc2; color:#1f2937; }
 table.member-table td.idx-cell input.idx-input { width:44px; text-align:center; color:var(--text); }
-#btn-upload.dirty { position:relative; border-color:#c25e00; }
-#btn-upload.dirty::after { content:''; position:absolute; top:-3px; right:-3px; width:8px; height:8px; border-radius:50%; background:#c25e00; box-shadow:0 0 0 2px var(--bg); }
-#btn-upload.busy { opacity:.6; pointer-events:none; }
-#btn-migrate-cos.busy { opacity:.6; pointer-events:none; }
+#btn-upload-cos.dirty { position:relative; border-color:#c25e00; }
+#btn-upload-cos.dirty::after { content:''; position:absolute; top:-3px; right:-3px; width:8px; height:8px; border-radius:50%; background:#c25e00; box-shadow:0 0 0 2px var(--bg); }
 #btn-upload-cos.busy { opacity:.6; pointer-events:none; }
 table.member-table td.name-cell { text-align:left; }
 #display-area td.display-debuff-name { position:relative; cursor:pointer; }
@@ -927,12 +925,9 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
   <div class="header-right">
     <button class="btn btn-icon" id="btn-lang" onclick="toggleLang()">中/EN</button>
     <button class="btn btn-icon" id="btn-theme" onclick="toggleTheme()">🌙</button>
-    <button class="btn" id="btn-pull" onclick="pullFromServer()" style="display:none" title="">🔄 <span id="btn-pull-label">获取</span></button>
-    <button class="btn" id="btn-upload" onclick="uploadToServerAuto()" style="display:none" title="">☁️ <span id="btn-upload-label">上传</span></button>
-    <button class="btn" id="btn-pull-cos" onclick="pullFromServer('cos')" style="display:none" title="">🔄 <span id="btn-pull-cos-label">获取(COS)</span></button>
-    <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传(COS)</span></button>
+    <button class="btn" id="btn-pull-cos" onclick="pullFromServer()" style="display:none" title="">🔄 <span id="btn-pull-cos-label">获取</span></button>
+    <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传</span></button>
     <button class="btn" id="btn-share" onclick="openShareDialog()">共享设置</button>
-    <button class="btn" id="btn-migrate-cos" onclick="migrateJsonbinToCos()" style="display:none" title="">📦 <span id="btn-migrate-cos-label">迁移到腾讯桶</span></button>
     <button class="btn" id="btn-import-backup" onclick="importBackupFile()" title="">📥 <span id="btn-import-backup-label">导入备份</span></button>
     <button class="btn" id="btn-import-json" onclick="importJson()">导入</button>
     <button class="btn" id="btn-download-backup" onclick="downloadBackup()" title="">💾 <span id="btn-download-backup-label">下载备份</span></button>
@@ -1141,22 +1136,22 @@ const I18N = {
     enhanceLevel:'强化等级', clear:'清除', cancel:'取消', confirm:'确认',
     noEquip:'未选择装备', passes:'次通关', people:'人', offlineMode:'离线模式',
     connected:'已连接', guildName:'公会名称', password:'访问密码 (用于加密数据)',
-    masterKey:'jsonbin.io Master Key (会长填写)',
+    
     pullData:'获取', pullTooltip:'从云端拉取当前公会最新数据。个人端必须先获取才能上传，避免覆盖别人。',
     upload:'上传', uploadTooltip:'把当前本地数据同步到云端。会长端会强制覆盖远端；个人端仅按角色名合并本人这条。',
     uploadOk:'已上传到云端', uploadFail:'上传失败', uploading:'正在上传，请稍候…',
     uploadConfirmTitle:'确认上传', uploadSizeLabel:'本次上传数据大小：{size}',
-    uploadSizeHint:'会长端将覆盖云端数据，确认后开始上传。',
+    uploadSizeHint:'提交修改的公共设置与成员字段；未修改的数据由云端保留。',
     cancelUpload:'取消上传', confirmUpload:'确认上传',
-    uploadErrDetail:'服务器返回：',
-    uploadErrUnknown:'未知错误：请检查网络与 jsonbin 配置。',
-    uploadErrBadRequest:'请求被拒绝（400）：免费档单条记录上限 100KB，或本月请求次数已用尽。请精简数据或升级 jsonbin Pro 套餐。',
-    uploadErrUnauthorized:'鉴权失败（401）：Master Key 缺失或无效，或该云端 bin 不属于当前 Key 所属账号。请到 jsonbin.io 的 API Keys 页面核对。',
-    uploadErrForbidden:'无权限更新（403）：当前 Key 没有更新该 bin 的权限。请确认填的是 Master Key；若使用 Access Key，需在 jsonbin 中授予 Bins Update 权限，且 bin 与 Key 属同一账号。',
-    uploadErrNotFound:'云端 bin 不存在（404）：可能已被删除，请重新创建共享空间。',
-    uploadErrTooLarge:'数据过大（413）：已超过 jsonbin 单条记录上限，请精简数据或升级套餐。',
-    uploadErrServer:'云端服务异常：请稍后重试。',
-    uploadMergeFailHint:'提示：拉取远端数据也失败了（HTTP {status}）：{msg}。本次未合并远端，直接上传可能覆盖他人数据。',
+    
+    
+    
+    
+    
+    
+    
+    
+    
     needClickUpload:'请点右上角"上传"按钮同步到云端。',
     importDetail:'导入完成：新增 {added} 位，更新 {updated} 位，本地共 {total} 位。',
     updateLevels:'更新等级',
@@ -1188,24 +1183,24 @@ const I18N = {
     currentUrl:'当前共享链接', createShare:'创建共享', closeBtn:'关闭', saveBtn:'保存', cosConfigSaved:'云函数配置已保存',
     shareCreated:'共享空间已创建！复制链接发给公会成员。', linkCopied:'链接已复制',
     enterPassword:'请输入访问密码:', fillAll:'请填写所有字段',
-    createFailed:'创建失败，请检查 Master Key', addMembersFirst:'请先添加成员数据',
-    migrateToCos:'迁移到腾讯桶', migrateToCosTooltip:'把 jsonbin 云端的公会数据原样（不解密）复制到腾讯云 COS 桶',
-    cosApiBase:'云函数地址', cosToken:'访问口令 (X-Auth)', migrateStart:'开始迁移', migrateExport:'导出迁移文件',
-    cosMigrateHint:'公会 {guild}（bin {bin}）→ 桶 {bucket}（{region}）\n对象路径：{key}\n数据全程为已加密密文，不解密、不落明文。',
-    migrateNoData:'云端（jsonbin）没有可迁移的数据', migrateNeedApi:'请先填写云函数地址；或点"导出迁移文件"手动上传到桶里',
-    migrating:'正在迁移，请稍候…', migrateOk:'已迁移到腾讯云 COS', migrateFail:'迁移失败',
-    migrateExported:'已导出迁移文件。请上传到桶内路径：{key}',
+    createFailed:'创建失败，请检查云函数配置', addMembersFirst:'请先添加成员数据',
+     
+    cosApiBase:'云函数地址', cosToken:'访问口令 (X-Auth)',  
+    
+     
+      
+    
     importBackup:'导入备份', importBackupTooltip:'导入 backup.json 快照（{guild, members, trials}），可只导入本地，也可直接加密上传到腾讯云 COS',
     backupInfo:'文件：{name}（{size}）\n公会：{guild}　成员 {members} 位　试炼 {trials} 条',
     backupInvalid:'备份文件格式不正确：需要包含 members 数组',
-    backupMode:'导入方式', backupModeMerge:'合并（按角色名，谁新用谁）', backupModeReplace:'覆盖（整份替换）',
+    backupCloudHint:'公会 {guild} · 共享空间 {space}\n上传由新版云函数验证并合并。', backupMode:'导入方式', backupModeMerge:'合并（按角色名，谁新用谁）', backupModeReplace:'覆盖（整份替换）',
     backupBin:'云端空间 binId', backupPwd:'公会密码', backupPwdReady:'本次会话已有密钥，可留空',
     backupImportLocal:'仅导入本地', backupImportUpload:'导入并上传到腾讯桶',
     backupNoApi:'上传到腾讯桶需要填写云函数地址', backupNeedBin:'请填写云端空间 binId', backupNeedPwd:'请填写公会密码（用于加密上传）',
     backupImported:'备份已导入本地', backupUploaded:'备份已导入并上传到腾讯云 COS', backupFail:'备份导入失败',
-    pullDataCos:'获取(COS)', pullTooltipCos:'从腾讯云 COS 拉取当前公会最新数据（经云函数中转，数据保持加密）',
-    uploadDataCos:'上传(COS)', uploadTooltipCos:'把本地数据加密后写入腾讯云 COS（会长端覆盖，个人端按角色名合并）',
-    cosNeedApi:'请先点「迁移到腾讯桶」或「导入备份」，在弹窗里填好云函数地址并保存',
+    pullDataCos:'获取', pullTooltipCos:'从腾讯云 COS 拉取当前公会最新数据（经云函数中转，数据保持加密）',
+    uploadDataCos:'上传', uploadTooltipCos:'上传修改的数据，由云端检查权限并合并；个人只更新本人资料',
+    cosNeedApi:'请先在「共享」中填写并保存云函数地址',
     cosNoKey:'缺少解密密钥：请用带 pwd 参数的分享链接打开页面', cosPullOk:'已从腾讯云 COS 拉取最新数据',
     cosNoData:'腾讯桶里还没有这份数据（对象不存在）',
     downloadBackup:'下载备份', downloadBackupTooltip:'把当前公会数据导出成 backup.json（含 guild / members / trials / plan）保存到本地',
@@ -1305,22 +1300,22 @@ const I18N = {
     enhanceLevel:'Enhancement Level', clear:'Clear', cancel:'Cancel', confirm:'Confirm',
     noEquip:'No equipment selected', passes:'passes', people:'people', offlineMode:'Offline',
     connected:'Connected', guildName:'Guild Name', password:'Access Password (for encryption)',
-    masterKey:'jsonbin.io Master Key (for guild leader)',
+    
     pullData:'Pull', pullTooltip:'Fetch the latest guild data from cloud. Members must pull before uploading, to avoid overwriting others.',
     upload:'Upload', uploadTooltip:'Sync local data to cloud. Leader overwrites the remote; member merges only their own entry by name.',
     uploadOk:'Uploaded to cloud', uploadFail:'Upload failed', uploading:'Uploading, please wait…',
     uploadConfirmTitle:'Confirm Upload', uploadSizeLabel:'Data size to upload: {size}',
     uploadSizeHint:'The leader will overwrite the cloud data. Upload starts after confirmation.',
     cancelUpload:'Cancel Upload', confirmUpload:'Confirm Upload',
-    uploadErrDetail:'Server says: ',
-    uploadErrUnknown:'Unknown error. Check your network and jsonbin settings.',
-    uploadErrBadRequest:'Bad request (400): the free plan allows max 100KB per record, or the monthly request quota is used up. Trim the data or upgrade to jsonbin Pro.',
-    uploadErrUnauthorized:'Unauthorized (401): X-Master-Key is missing or invalid, or this bin does not belong to your account. Check jsonbin.io API Keys.',
-    uploadErrForbidden:'Forbidden (403): this key cannot update the bin. Make sure you use the Master Key; if you use an Access Key, grant it the Bins Update permission and ensure the bin belongs to the same account.',
-    uploadErrNotFound:'Not found (404): the bin no longer exists. Please create the shared space again.',
-    uploadErrTooLarge:'Payload too large (413): exceeds the jsonbin per-record limit. Trim the data or upgrade your plan.',
-    uploadErrServer:'Cloud service error. Please retry later.',
-    uploadMergeFailHint:'Note: fetching remote data also failed (HTTP {status}): {msg}. This upload skipped merging and may overwrite others data.',
+    
+    
+    
+    
+    
+    
+    
+    
+    
     needClickUpload:'Click the top-right "Upload" button to sync to the cloud.',
     importDetail:'Import done: +{added} added, {updated} updated, {total} total locally.',
     updateLevels:'Update Levels',
@@ -1352,24 +1347,24 @@ const I18N = {
     currentUrl:'Current Share URL', createShare:'Create Share', closeBtn:'Close', saveBtn:'Save', cosConfigSaved:'Cloud function config saved',
     shareCreated:'Share space created! Copy the link to share with guild members.', linkCopied:'Link copied',
     enterPassword:'Enter access password:', fillAll:'Please fill in all fields',
-    createFailed:'Creation failed, please check Master Key', addMembersFirst:'Please add member data first',
-    migrateToCos:'Migrate to COS', migrateToCosTooltip:'Copy guild data from jsonbin to the Tencent Cloud COS bucket as-is (still encrypted)',
-    cosApiBase:'Cloud Function URL', cosToken:'Access Token (X-Auth)', migrateStart:'Start Migration', migrateExport:'Export File',
-    cosMigrateHint:'Guild {guild} (bin {bin}) → bucket {bucket} ({region})\nObject key: {key}\nData stays encrypted end-to-end; never decrypted.',
-    migrateNoData:'No data to migrate on jsonbin', migrateNeedApi:'Enter the Cloud Function URL first; or click "Export File" and upload it manually',
-    migrating:'Migrating, please wait…', migrateOk:'Migrated to Tencent Cloud COS', migrateFail:'Migration failed',
-    migrateExported:'Migration file exported. Upload it to this key in the bucket: {key}',
+    createFailed:'Creation failed; check cloud function settings', addMembersFirst:'Please add member data first',
+     
+    cosApiBase:'Cloud Function URL', cosToken:'Access Token (X-Auth)',  
+    
+     
+      
+    
     importBackup:'Import Backup', importBackupTooltip:'Import a backup.json snapshot ({guild, members, trials}); import locally or encrypt and upload to Tencent Cloud COS',
     backupInfo:'File: {name} ({size})\nGuild: {guild}　Members: {members}　Trials: {trials}',
     backupInvalid:'Invalid backup file: a members array is required',
-    backupMode:'Import mode', backupModeMerge:'Merge (by name, newest wins)', backupModeReplace:'Replace (overwrite everything)',
+    backupCloudHint:'Guild {guild} · shared space {space}\nUploads are validated and merged by the cloud function.', backupMode:'Import mode', backupModeMerge:'Merge (by name, newest wins)', backupModeReplace:'Replace (overwrite everything)',
     backupBin:'Cloud binId', backupPwd:'Guild password', backupPwdReady:'Session key already loaded, can be left blank',
     backupImportLocal:'Import locally only', backupImportUpload:'Import and upload to COS',
     backupNoApi:'Uploading to COS requires the Cloud Function URL', backupNeedBin:'Please enter the cloud binId', backupNeedPwd:'Please enter the guild password (used for encryption)',
     backupImported:'Backup imported locally', backupUploaded:'Backup imported and uploaded to Tencent Cloud COS', backupFail:'Backup import failed',
     pullDataCos:'Pull (COS)', pullTooltipCos:'Fetch the latest guild data from Tencent Cloud COS (via the Cloud Function; data stays encrypted)',
-    uploadDataCos:'Upload (COS)', uploadTooltipCos:'Encrypt and write local data to Tencent Cloud COS (leader overwrites, member merges by name)',
-    cosNeedApi:'Fill in and save the Cloud Function URL from the "Migrate to COS" or "Import Backup" dialog first',
+    uploadDataCos:'Upload (COS)', uploadTooltipCos:'Submit changes for server validation and merging; members update only their own profile',
+    cosNeedApi:'Save the Cloud Function URL in Share settings first',
     cosNoKey:'Missing decryption key: open the page with a share link that includes the pwd parameter', cosPullOk:'Latest data pulled from Tencent Cloud COS',
     cosNoData:'No such object in the COS bucket yet',
     downloadBackup:'Download Backup', downloadBackupTooltip:'Export the current guild data to backup.json (guild / members / trials / plan)',
@@ -2340,9 +2335,6 @@ let state = {
   binId: null,
   encKey: null,
   pwd: '',
-  // 默认云端通道：'jsonbin' | 'cos'。由分享链接的 src 参数决定（?src=cos）。
-  // 只影响"读"（页面初始化自动加载 + 「获取」按钮）；"写"始终由你点哪个上传按钮决定。
-  cloudSrc: 'jsonbin',
   isShared: false,
   // 配装列表头选中的 settingSuffix（PascalCase，如 Milking/Foraging/…/Goblin），
   // 决定成员表格里"配装"列每一行显示的是谁的哪套配装。默认挤奶。
@@ -2374,7 +2366,7 @@ let state = {
   // 角色名 → 该角色的职业列表（同一份 xlsx 解析而来）。profs.byName 的本地回退。
   professionsByName: {},
   // 云端职业数据：{ _ts, list:[职业合集], byName:{角色名:[职业...]}, sel:{角色名:当前出战职业} }。
-  // 随 saveData 本地保存、随上传整体上云（mergeState 按 _ts 新者胜）；个人端拉取即得，无需再导入 xlsx。
+  // 随 saveData 本地保存、随上传整体上云（由云函数合并）；个人端拉取即得，无需再导入 xlsx。
   profs: { _ts: 0, list: [], byName: {}, sel: {} },
   // 展示区域每行选中的职业：memberId → 职业（仅本地保存）。profs.sel（按角色名）的本地回退。
   displayProfessions: {},
@@ -3968,7 +3960,7 @@ function syncMemberViewTabs() {
   const leader = isGuildLeader();
   // 非会长端：不显示《成员数据》/《+ 添加成员》/《展示分配》/《技能配置》/《光环设置》。
   // 《光环数据》例外：所有成员可见（只读的光环等级表）。
-  // 只改内存 state 不写 localStorage：若之后拿到 Master Key 成为会长，原来的视图偏好还在。
+  // 只调整当前视图；管理员验证后可以恢复原来的视图偏好。
   if (!leader && state.memberView === 'members') state.memberView = 'assignment';
   if (!leader && state.displayMode) state.displayMode = false;
   if (!leader && state.skillConfigMode) state.skillConfigMode = false;
@@ -6507,10 +6499,6 @@ function updateStaticText() {
   document.getElementById('btn-add-member').textContent = '+ '+t('addMember');
   document.getElementById('btn-share').textContent = t('share');
   document.getElementById('btn-import-json').textContent = t('importData');
-  const mgLbl = document.getElementById('btn-migrate-cos-label');
-  if (mgLbl) mgLbl.textContent = t('migrateToCos');
-  const mgBtn0 = document.getElementById('btn-migrate-cos');
-  if (mgBtn0) mgBtn0.title = t('migrateToCosTooltip');
   const bkLbl = document.getElementById('btn-import-backup-label');
   if (bkLbl) bkLbl.textContent = t('importBackup');
   const bkBtn = document.getElementById('btn-import-backup');
@@ -6529,14 +6517,6 @@ function updateStaticText() {
   document.getElementById('btn-calculate').textContent = t('calculate');
   document.getElementById('btn-lang').textContent = t('language');
   document.getElementById('btn-theme').textContent = t('theme');
-  const pullLbl = document.getElementById('btn-pull-label');
-  if (pullLbl) pullLbl.textContent = t('pullData');
-  const pullBtn = document.getElementById('btn-pull');
-  if (pullBtn) pullBtn.title = t('pullTooltip');
-  const upLbl = document.getElementById('btn-upload-label');
-  if (upLbl) upLbl.textContent = t('upload');
-  const upBtn = document.getElementById('btn-upload');
-  if (upBtn) upBtn.title = t('uploadTooltip');
   const pcLbl = document.getElementById('btn-pull-cos-label');
   if (pcLbl) pcLbl.textContent = t('pullDataCos');
   const pcBtn = document.getElementById('btn-pull-cos');
@@ -6557,7 +6537,7 @@ function openTeamDoc() {
 // 顶部"未获取 / 已获取 hh:mm:ss"徽标 + 获取按钮的状态样式。个人端未拉取时按钮高亮闪烁。
 function updatePullStatus() {
   const badge = document.getElementById('pull-status');
-  const btn = document.getElementById('btn-pull');
+  const btn = document.getElementById('btn-pull-cos');
   if (!badge || !btn) return;
   if (!state.isShared) {
     badge.style.display = 'none';
@@ -6582,9 +6562,8 @@ function updatePullStatus() {
 
 function isGuildLeader() {
   try {
-    // 会长身份：COS 共享用 mwi_is_leader 标记（创建共享时写入）；旧 jsonbin 共享仍兼容 mwi_master_key。
-    const isLeader = !!(localStorage.getItem('mwi_is_leader') || '').trim()
-                  || !!(localStorage.getItem('mwi_master_key') || '').trim();
+    // 此标记仅控制编辑视图，管理请求仍由云函数验证管理员口令。
+    const isLeader = !!(localStorage.getItem('mwi_is_leader') || '').trim();
     // 离线模式（未连接共享空间）默认强制为会长端，方便本地管理成员。
     if (!state.isShared) return true;
     return isLeader;
@@ -7230,7 +7209,7 @@ function removeMember(id) {
 // 会长专属：把某个成员"插入"到新的 index 位置。
 //   - 老 index → 新 index 之间的成员整体向前/向后挪一位（典型的"拖拽插入"语义）。
 //   - 移动完成后重编所有 p.id = 0..N-1（数组下标），保证 id 与 UI index 完全一致。
-//   - 因为 mergeState 在会长端会强推本地，重编后的 id 上传会直接覆盖远端。
+//   - 展示序号重排由云函数更新名单索引，真实角色ID不变。
 function updateMemberIndex(oldId, newIdxRaw) {
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
   const N = state.members.length;
@@ -7383,7 +7362,7 @@ function parseMemberFromProfile(profile) {
   if (hasNewData) {
     // 新数据：装备通过 loadouts 精算，equipment 一律留空（UI 上的装备格失效）
     // 成就在导入时即压缩成 achievementsValue（Beginner/Adept 两档完成状态），不再保留原始布尔表，
-    // 以缩减 localStorage 与云端上传体积（jsonbin 免费档单条记录 100KB 上限）。
+    // 以缩减 localStorage 与云端上传体积。
     // 若脚本直接导出了 gameState 原始 dict，则保留 dict 走老路径（此时不生成 achievementsValue，避免覆盖 dict 语义）。
     const achDict = profile.achievementActionTypeBuffsDict;
     const hasAchDict = achDict && typeof achDict === 'object' && !Array.isArray(achDict) && Object.keys(achDict).length > 0;
@@ -7755,12 +7734,12 @@ function saveData() {
 // 顶栏"上传"按钮上加一个"有未上传的本地改动"的红点提示。
 function markDirty() {
   state.dirty = true;
-  const btn = document.getElementById('btn-upload');
+  const btn = document.getElementById('btn-upload-cos');
   if (btn) btn.classList.add('dirty');
 }
 function clearDirty() {
   state.dirty = false;
-  const btn = document.getElementById('btn-upload');
+  const btn = document.getElementById('btn-upload-cos');
   if (btn) btn.classList.remove('dirty');
 }
 function loadData() {
@@ -7771,8 +7750,7 @@ function loadData() {
   return false;
 }
 
-// === jsonbin.io ===
-const BIN_BASE = 'https://api.jsonbin.io/v3/b';
+// === 云端同步 ===
 let isUploading = false;
 
 // 上传瘦身：仍携带原始 achievements 布尔表的旧成员 → 换算成 achievementsValue 并删除布尔表。
@@ -7788,96 +7766,8 @@ function slimMemberForUpload(p) {
   return np;
 }
 
-// 统一上传入口：按当前通道自动分发。cloudSrc==='cos' → COS（腾讯云函数），
-// 否则 → jsonbin。发布试炼/调整技能/顶栏上传按钮都走它，避免 jsonbin 配额耗尽后写死通道导致全员无法上传。
-async function uploadToServerAuto() {
-  const cos = state.cloudSrc === 'cos';
-  console.log('[KUNPO计算器] 上传通道=' + (cos ? 'COS' : 'jsonbin') + ' guild=' + state.guild + ' bin=' + state.binId);
-  return cos ? uploadToServerCos() : uploadToServer();
-}
-// 用户点顶栏"上传"按钮触发的手动同步。个人端未拉取时拒绝，避免覆盖别人。
-async function uploadToServer() {
-  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return; }
-  if (!isGuildLeader() && !state.hasPulled) { alert(t('pullFirstAlert')); return; }
-  if (isUploading) { alert(t('uploading')); return; }
-  isUploading = true;
-  console.log('[KUNPO计算器] 上传通道=jsonbin guild=' + state.guild + ' bin=' + state.binId);
-  const btn = document.getElementById('btn-upload');
-  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
-  let uploadOk = false;
-  let mergeFail = null; // 记录拉取远端合并这一步的失败信息，便于排查 401/403。
-  try {
-    const localData = { guild:state.guild, members:(state.members||[]).map(slimMemberForUpload), trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) };
-    const mk = localStorage.getItem('mwi_master_key') || '';
-    // Fetch latest 做 merge（会长端下 mergeState 会强推本地，其他人走 name+_ts 合并）
-    let merged = localData;
-    try {
-      const rHeaders = mk ? {'X-Master-Key':mk} : {};
-      const resp = await fetch(BIN_BASE+'/'+state.binId+'/latest', { headers:rHeaders });
-      if (resp.ok) {
-        const json = await resp.json();
-        if (json.record && json.record.d) {
-          const dec = await decryptRecord(json.record, state.encKey);
-          const remote = JSON.parse(dec);
-          merged = mergeState(localData, remote);
-        }
-      } else {
-        mergeFail = { status: resp.status, message: await readServerMessage(resp) };
-      }
-    } catch(e) { mergeFail = { status: 0, message: String((e && e.message) || e) }; console.warn('Merge fetch failed, uploading without merge:', e); }
-    const rec = await encryptRecord(JSON.stringify(merged), state.encKey);
-    // 会长端：上传前弹窗显示本次上传数据大小，用户可取消。
-    if (isGuildLeader()) {
-      const sizeBytes = new Blob([JSON.stringify(rec)]).size;
-      const ok = await showUploadConfirmModal(sizeBytes);
-      if (!ok) throw { __uploadCancelled: true };
-    }
-    const pHeaders = {'Content-Type':'application/json'};
-    if (mk) pHeaders['X-Master-Key'] = mk;
-    const putResp = await fetch(BIN_BASE+'/'+state.binId, {
-      method:'PUT', headers:pHeaders, body: JSON.stringify(rec)
-    });
-    if (!putResp || !putResp.ok) {
-      const status = putResp ? putResp.status : 0;
-      const serverMsg = putResp ? await readServerMessage(putResp) : '';
-      const err = new Error(describeUploadError(status, serverMsg));
-      err.__uploadStatus = status;
-      err.__mergeFail = mergeFail;
-      throw err;
-    }
-    // 本地状态同步为 merged，让 UI 反映合并后（可能被"其他人的新数据"拉进来的）内容
-    const prevSig = (state.members || []).map(p => p && p.id).join(',');
-    state.members = merged.members;
-    state.trials = merged.trials;
-    const newSig = (state.members || []).map(p => p && p.id).join(',');
-    if (prevSig !== newSig) {
-      try { renderTableHeader(); renderMemberTable(); renderSummary(); } catch(e) {}
-    }
-    clearDirty();
-    // 同步合并结果里的排刀（个人端可能从远端带回了更新的 plan）。
-    state.plan = merged.plan || null;
-    const badge = document.getElementById('pull-status');
-    if (badge) { badge.textContent = t('uploadOk'); badge.className = 'pull-status ok'; clearTimeout(window.__mwiPullFlashTimer); window.__mwiPullFlashTimer = setTimeout(updatePullStatus, 1800); }
-    showUploadSuccessModal(t('uploadOk'));
-    uploadOk = true;
-  } catch(e) {
-    if (!(e && e.__uploadCancelled)) {
-      console.error('Upload failed:', e);
-      let msg = (e && e.message) ? e.message : String(e);
-      if (e && e.__mergeFail) {
-        msg += '\n\n' + t('uploadMergeFailHint')
-          .replace('{status}', String(e.__mergeFail.status))
-          .replace('{msg}', e.__mergeFail.message || '-');
-      }
-      alert(msg);
-    }
-  }
-  isUploading = false;
-  if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
-  return uploadOk;
-}
-// 兼容旧调用点（现在没人调）
-function saveToBin() {}
+// 上传统一交给新版云函数，由服务端核对权限并合并字段。
+async function uploadToServerAuto() { return uploadToServerCos(); }
 
 function showUploadSuccessModal(message) {
   const overlay = document.createElement('div');
@@ -7904,32 +7794,6 @@ function formatBytes(bytes) {
   if (b < 1024) return b + ' B';
   if (b < 1024 * 1024) return (b / 1024).toFixed(2) + ' KB';
   return (b / 1024 / 1024).toFixed(2) + ' MB';
-}
-
-// 读取响应体里的错误说明（jsonbin 以 { message: '...' } 返回失败原因）。
-async function readServerMessage(resp) {
-  try {
-    const txt = await resp.text();
-    if (!txt) return '';
-    try {
-      const j = JSON.parse(txt);
-      return (j && (j.message || j.error)) || txt.slice(0, 300);
-    } catch(e) { return txt.slice(0, 300); }
-  } catch(e) { return ''; }
-}
-
-// 根据 HTTP 状态码 + 服务器返回的 message，拼出可读的上传失败原因。
-function describeUploadError(status, serverMsg) {
-  let reason = t('uploadErrUnknown');
-  if (status === 400) reason = t('uploadErrBadRequest');
-  else if (status === 401) reason = t('uploadErrUnauthorized');
-  else if (status === 403) reason = t('uploadErrForbidden');
-  else if (status === 404) reason = t('uploadErrNotFound');
-  else if (status === 413) reason = t('uploadErrTooLarge');
-  else if (status >= 500) reason = t('uploadErrServer');
-  let msg = t('uploadFail') + ' (HTTP ' + status + ')\n\n' + reason;
-  if (serverMsg) msg += '\n\n' + t('uploadErrDetail') + serverMsg;
-  return msg;
 }
 
 // 会长端上传前确认弹窗：显示本次上传数据大小，可取消上传。
@@ -7960,201 +7824,178 @@ function showUploadConfirmModal(sizeBytes) {
   });
 }
 
-// 合并本地与远端 members / trials。
-//   * **会长端**：本地就是权威源，remote 全部丢弃，直接使用 local（保证会长端"改 index 并上传"能覆盖远端）。
-//   * **个人端**：
-//       - **name** 作主键去重；**id 作稳定索引**（沿用远端已有 id；新增才追加 max+1）。
-//       - 本人（state.selfName）无条件用本地版本覆盖，其它成员按 _ts 谁新用谁。
-//       - 输出按 id 升序。trials 按 _ts 时间戳合并。
-function mergeState(local, remote) {
-  if (!remote || !remote.members) return local;
-  // ── 会长端：本地权威，直接返回本地（不做任何合并），确保 index 重排、成员增删都能覆盖远端。
-  if (isGuildLeader()) {
-    return {
-      guild: local.guild || remote.guild,
-      members: (local.members || []).slice(),
-      trials: (local.trials || []).slice(),
-      plan: local.plan || null,
-      profs: local.profs || null
-    };
-  }
-  const selfName = ((state.selfName || '') + '').trim();
-  const byName = {}; // name -> member (远端优先)
-  const remoteIdByName = {}; // 记录远端已有的 id，用来给本地/本人这条稳定沿用
-
-  (remote.members || []).forEach(p => {
-    if (!p) return;
-    const n = ((p.name || '') + '').trim();
-    if (!n) return;
-    byName[n] = p;
-    if (typeof p.id === 'number' && isFinite(p.id)) remoteIdByName[n] = p.id;
-  });
-
-  (local.members || []).forEach(p => {
-    if (!p) return;
-    const n = ((p.name || '') + '').trim();
-    if (!n) return;
-    const remoteId = remoteIdByName[n];
-    if (selfName && n === selfName) {
-      // 本人：本地覆盖远端；id 沿用远端已有的稳定 id；远端没有 → 抹掉本地 id，让后面统一"追加分配"避免撞号
-      if (remoteId != null) p.id = remoteId; else delete p.id;
-      byName[n] = p;
-    } else {
-      const r = byName[n];
-      if (!r) {
-        // 远端不存在的新成员：清空本地 id 交给后面"追加分配"，避免与远端某人 id 撞车
-        delete p.id;
-        byName[n] = p;
-        return;
-      }
-      const lts = Number(p._ts || 0), rts = Number(r._ts || 0);
-      if (lts > rts) {
-        // 本地更新覆盖远端；id 沿用远端稳定 id
-        p.id = r.id;
-        byName[n] = p;
-      }
-    }
-  });
-
-  // 给还没有 id 的成员（比如从没上传过的新人）分配"追加 id"= 当前所有 id 的 max+1
-  const all = Object.values(byName);
-  let maxId = -1;
-  all.forEach(p => { if (typeof p.id === 'number' && isFinite(p.id) && p.id > maxId) maxId = p.id; });
-  all.forEach(p => {
-    if (typeof p.id !== 'number' || !isFinite(p.id)) p.id = ++maxId;
-  });
-
-  // 输出按 id 升序 —— UI 遍历数组的顺序即是 index 顺序，"index 不变"由此保证
-  const mergedMembers = all.slice().sort((a, b) => (a.id|0) - (b.id|0));
-
-  const mergedTrials = (local.trials || []).map((trial, i) => {
-    const r = remote.trials && remote.trials[i];
-    if (r && r._ts && (!trial._ts || r._ts > trial._ts)) return r;
-    return trial;
-  });
-  // 排刀（plan）：会长一次性发布的只读快照，个人端不产生 plan → 远端优先（_ts 新者胜）。
-  const rp = remote.plan, lp = local.plan;
-  const mergedPlan = (rp && (!lp || Number(rp._ts || 0) >= Number(lp._ts || 0))) ? rp : (lp || null);
-  // 职业数据（profs）：会长端维护（导入 xlsx / 改出战职业），个人端拉取即得；同样按 _ts 新者胜，
-  // 兼容旧云端数据无 profs 字段（undefined 视为远端没有 → 保留本地）。
-  const lp2 = local.profs, rp2 = remote.profs;
-  const mergedProfs = (rp2 && (!lp2 || Number(rp2._ts || 0) >= Number(lp2._ts || 0))) ? rp2 : (lp2 || null);
-  return { guild: local.guild || remote.guild, members: mergedMembers, trials: mergedTrials, plan: mergedPlan, profs: mergedProfs };
-}
-async function loadFromBin() {
-  try {
-    const mk = localStorage.getItem('mwi_master_key') || '';
-    const headers = mk ? {'X-Master-Key':mk} : {};
-    const resp = await fetch(BIN_BASE+'/'+state.binId+'/latest', { headers });
-    if (!resp.ok) {
-      console.error('Load HTTP', resp.status);
-      return false;
-    }
-    const json = await resp.json();
-    if (json.record && json.record.d) {
-      const dec = await decryptRecord(json.record, state.encKey);
-      const data = JSON.parse(dec);
-      Object.assign(state, data);
-      // plan：远端 bin 权威。bin 里没有 plan 字段时置 null（会长未发布），
-      // 避免 Object.assign 不覆盖 undefined、让本地旧过期 plan 残留而误触发「排刀未发布」。
-      state.plan = (data && Object.prototype.hasOwnProperty.call(data, 'plan')) ? (data.plan || null) : null;
-      // 防御性：如果服务端存的是旧数据（未按 id 排好或有缺 id），这里补齐 id 并按 id 排序。
-      if (Array.isArray(state.members)) {
-        let maxId = -1;
-        state.members.forEach(p => { if (typeof p.id === 'number' && isFinite(p.id) && p.id > maxId) maxId = p.id; });
-        state.members.forEach(p => { if (typeof p.id !== 'number' || !isFinite(p.id)) p.id = ++maxId; });
-        state.members.sort((a, b) => (a.id|0) - (b.id|0));
-      }
-      state.hasPulled = true;
-      state.lastPullTs = Date.now();
-      return true;
-    }
-  } catch(e) { console.error('Load failed:', e); }
-  return false;
-}
-async function createBin(guild, password, masterKey) {
-  const encKey = await deriveKey(password, guild);
-  const data = JSON.stringify({ guild, members:(state.members||[]).map(slimMemberForUpload), trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) });
-  const rec = await encryptRecord(data, encKey);
-  const resp = await fetch(BIN_BASE, {
-    method:'POST',
-    headers:{'Content-Type':'application/json','X-Master-Key':masterKey,'X-Bin-Name':'MWI_'+guild,'X-Bin-Private':'false'},
-    body: JSON.stringify(rec)
-  });
-  const json = await resp.json();
-  if (!resp.ok) throw new Error('jsonbin '+resp.status+': '+(json && json.message ? json.message : resp.statusText));
-  return json.metadata ? json.metadata.id : null;
-}
-
-// === 腾讯云 COS 迁移（jsonbin → COS） ===
-// 桶：kunpo-mwi-1315858741（ap-shanghai）；对象路径 mwi/{guild}/{binId}.json。
-// 浏览器不能直写 COS（不能暴露 SecretId/SecretKey），因此统一走云函数代理：
-//   POST {apiBase}            body {action:'put', guild, bin, d}  header X-Auth
-//   GET  {apiBase}?guild=&bin=                                    header X-Auth → {record:{d}}
-// 所有数据都是 encryptRecord 产生的密文 { d }，云函数与 COS 都看不到明文。
-const COS_BUCKET = 'kunpo-mwi-1315858741';
-const COS_REGION = 'ap-shanghai';
-let isMigrating = false;
+// === 新版公会云端 ===
 function getCosApiBase() { try { return localStorage.getItem('mwi_cos_api') || ''; } catch(e) { return ''; } }
 function getCosToken() { try { return localStorage.getItem('mwi_cos_token') || ''; } catch(e) { return ''; } }
-function cosObjectKey(guild, bin) { return 'mwi/'+String(guild||'default')+'/'+String(bin||'')+'.json'; }
-function cosMigrateHintText() {
-  return t('cosMigrateHint')
-    .replace('{guild}', state.guild || '-')
-    .replace('{bin}', state.binId || '-')
-    .replace('{bucket}', COS_BUCKET)
-    .replace('{region}', COS_REGION)
-    .replace('{key}', cosObjectKey(state.guild, state.binId));
+
+// BEGIN GUILD CLOUD WEB
+// Shared browser/userscript transport. Session credentials and private keys stay in memory.
+function createGuildCloudTransport(config) {
+  let session = null;
+  const utf8 = value => new TextEncoder().encode(value);
+  const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+  const base64 = value => { let out = ''; for (const byte of new Uint8Array(value)) out += String.fromCharCode(byte); return btoa(out); };
+  async function call(body, extraHeaders = {}) {
+    if (!config.api || !config.token) throw new Error('请配置云函数地址和口令');
+    const url = new URL(config.api); url.searchParams.set('api', 'v2');
+    if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('云函数地址必须使用HTTPS');
+    const response = await config.post(url.toString(), JSON.stringify({ guild: config.guild, ...body }), { 'Content-Type': 'application/json', 'X-Auth': config.token, ...extraHeaders });
+    let result; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {}
+    let status = response.status;
+    if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {} }
+    if (status < 200 || status >= 300 || !result?.ok) {
+      const error = new Error(result?.message || '云端操作失败（HTTP ' + status + '）'); error.status = status; throw error;
+    }
+    return result;
+  }
+  async function open(parts) {
+    const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
+    const encoded = base64(await crypto.subtle.exportKey('spki', pair.publicKey));
+    const publicKey = '-----BEGIN PUBLIC KEY-----\n' + encoded.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----';
+    const result = config.readerAdmin
+      ? await call({ action: 'grant', type: 'reader', parts, publicKey }, { Authorization: 'Bearer ' + config.readerAdmin })
+      : await call({ action: 'reader-open', bin: config.bin, password: config.password, parts, publicKey });
+    const claim = JSON.parse(new TextDecoder().decode(bytes(result.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))));
+    session = { ...result, pair, publicKey, jti: claim.jti, parts: [...parts] };
+    return session;
+  }
+  async function read(parts = ['trials-all'], selection = {}) {
+    let reader = session;
+    if (!reader || reader.expiresAt <= Date.now() + 30000 || parts.some(part => !reader.parts.includes(part))) reader = await open(parts);
+    let offset = 0, combined = null, rosterRevision = null;
+    do {
+      const requestId = base64(crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, '_');
+      let envelope;
+      try { envelope = await call({ action: 'read', parts, publicKey: reader.publicKey, requestId, offset, limit: 20, ...selection }, { Authorization: 'Bearer ' + reader.token }); }
+      catch (error) { if (error.status === 401) session = null; throw error; }
+      const aad = 'mwi-guild-v2|' + reader.jti + '|' + requestId;
+      if (envelope.algorithm !== 'RSA-OAEP-256+A256GCM' || envelope.requestId !== requestId || envelope.aad !== aad) throw new Error('云端加密响应不匹配');
+      const rawKey = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, reader.pair.privateKey, bytes(envelope.wrappedKey));
+      const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
+      const data = bytes(envelope.d), tag = bytes(envelope.tag), ciphertext = new Uint8Array(data.length + tag.length); ciphertext.set(data); ciphertext.set(tag, data.length);
+      const page = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv), additionalData: utf8(aad) }, key, ciphertext)));
+      if (page.guild !== config.guild.toUpperCase()) throw new Error('返回数据不属于当前公会');
+      if (rosterRevision && page.pagination?.rosterRevision !== rosterRevision) throw new Error('读取期间成员名单改变，请重新读取');
+      rosterRevision = page.pagination?.rosterRevision || null;
+      if (!combined) combined = page;
+      else {
+        for (const part of ['members', 'planner']) if (page.datasets[part]) combined.datasets[part].push(...page.datasets[part]);
+        if (page.datasets.profs) { Object.assign(combined.datasets.profs.byName, page.datasets.profs.byName); Object.assign(combined.datasets.profs.sel, page.datasets.profs.sel); combined.datasets.profs._ts = Math.max(combined.datasets.profs._ts || 0, page.datasets.profs._ts || 0); }
+        combined.pagination = page.pagination;
+      }
+      offset = page.pagination?.nextOffset ?? null;
+    } while (offset !== null);
+    return combined;
+  }
+  return { call, read };
 }
 
-// --- COS 统一调用层 ---
-// 函数 URL 有两种响应形态：集成响应（原生 body）与透传（外层再包一层 statusCode/headers/body）。
-// 这里统一拆包，避免以后改配置又要动业务代码。
-function unwrapScfResponse(json) {
-  if (json && typeof json === 'object' && typeof json.body === 'string' && typeof json.statusCode === 'number') {
-    try { return JSON.parse(json.body); } catch(e) { return json; }
-  }
-  return json;
+let guildWebCache = null, guildWebAdmin = { signature: '', value: '' };
+function guildWebOptions() {
+  return { api: getCosApiBase(), token: getCosToken(), guild: String(state.guild || '').toUpperCase(), bin: state.binId, password: state.pwd,
+    post: async (url, body, headers) => { const response = await fetch(url, { method: 'POST', headers, body, credentials: 'omit', cache: 'no-store' }); return { status: response.status, responseText: await response.text() }; } };
 }
-async function cosApiCall(method, query, payload) {
-  const apiBase = getCosApiBase().replace(/\/+$/, '');
-  if (!apiBase) throw new Error(t('cosNeedApi'));
-  const qs = query ? ('?' + new URLSearchParams(query).toString()) : '';
-  const headers = { 'X-Auth': getCosToken() };
-  if (payload) headers['Content-Type'] = 'application/json';
-  const resp = await fetch(apiBase + qs, {
-    method: method,
-    headers: headers,
-    body: payload ? JSON.stringify(payload) : undefined
+function guildWebClient() {
+  const options = guildWebOptions(), signature = JSON.stringify([options.api, options.token, options.guild, options.bin, options.password]);
+  if (!guildWebCache || guildWebCache.signature !== signature) guildWebCache = { signature, client: createGuildCloudTransport(options) };
+  return guildWebCache.client;
+}
+async function guildWebAdminPassword(allowLogin = false) {
+  if (!allowLogin && !isGuildLeader()) throw new Error('请先在共享设置中完成管理员验证');
+  const signature = JSON.stringify([getCosApiBase(), state.guild]);
+  if (guildWebAdmin.signature === signature && guildWebAdmin.value) return guildWebAdmin.value;
+  const value = await new Promise((resolve, reject) => {
+    const overlay = document.createElement('div'); overlay.className = 'modal-overlay';
+    const panel = document.createElement('div'); panel.className = 'modal-dialog'; panel.style.maxWidth = '440px';
+    const title = document.createElement('div'); title.className = 'modal-title'; title.textContent = '管理员验证';
+    const note = document.createElement('p'); note.textContent = '发布排刀或修改公用数据需要管理员口令（MWI_V2_ADMIN_TOKEN）。仅在当前页内存中保留，不写入分享链接或本地存储。';
+    const input = document.createElement('input'); input.type = 'password'; input.autocomplete = 'off'; input.style.width = '100%';
+    const submit = document.createElement('button'), cancel = document.createElement('button'); submit.className = 'btn btn-primary'; cancel.className = 'btn'; submit.textContent = '继续'; cancel.textContent = '取消';
+    submit.onclick = () => { const value = input.value.trim(); if (!value) return; input.value = ''; overlay.remove(); resolve(value); };
+    cancel.onclick = () => { input.value = ''; overlay.remove(); reject({ __uploadCancelled: true }); };
+    panel.append(title, note, input, submit, cancel); overlay.appendChild(panel); document.body.appendChild(overlay); input.focus();
   });
-  const raw = await resp.text();
-  let json = null;
-  try { json = raw ? JSON.parse(raw) : null; } catch(e) { json = null; }
-  json = unwrapScfResponse(json);
-  const status = (json && typeof json.statusCode === 'number') ? json.statusCode : resp.status;
-  if (status === 404) return { status: 404, json: json };
-  if (status < 200 || status >= 300) {
-    const msg = (json && json.message) ? json.message : String(raw || '').slice(0, 200);
-    throw new Error('COS HTTP ' + status + '：' + msg);
-  }
-  return { status: status, json: json };
+  guildWebAdmin = { signature, value }; return value;
 }
-// 读取云端记录；对象不存在时返回 null（不抛错）
-async function cosGetRecord() {
-  const r = await cosApiCall('GET', { guild: state.guild || 'default', bin: state.binId || '' }, null);
-  if (r.status === 404) return null;
-  if (r.json && r.json.record) return r.json;
-  if (r.json && typeof r.json.body === 'string') {
-    try { const inner = JSON.parse(r.json.body); if (inner && inner.record) return inner; } catch(e) {}
-  }
-  return null;
+async function openCloudAdminLogin() {
+  try {
+    const secret = await guildWebAdminPassword(true);
+    await guildWebClient().call({ action: 'admin-check' }, { Authorization: 'Bearer ' + secret });
+    localStorage.setItem('mwi_is_leader', '1'); syncMemberViewTabs(); closeShareDialog(); renderAll();
+    alert('管理员验证成功，公共设置与排刀编辑已启用');
+  } catch (error) { guildWebAdmin.value = ''; if (!error.__uploadCancelled) alert(error.message); }
 }
-// 写入云端记录（密文 d）
-async function cosPutRecord(d) {
-  return cosApiCall('POST', null, { action:'put', guild: state.guild, bin: state.binId, d: d });
+async function guildWebReadRecord() {
+  const result = await guildWebClient().read(['trials-all']);
+  return { guild: result.guild, ...result.datasets, _cloudSharedBaseline: result._cloudSharedBaseline };
+}
+async function guildWebPutRecord(data) {
+  if (isGuildLeader()) {
+    const secret = await guildWebAdminPassword();
+    try { return await guildWebClient().call({ action: 'trial-update', bin: state.binId, password: state.pwd, data }, { Authorization: 'Bearer ' + secret }); }
+    catch (error) { if (error.status === 403) guildWebAdmin.value = ''; throw error; }
+  }
+  const name = String(state.selfName || '').trim();
+  const member = data.members?.find(member => member.name === name);
+  if (!name || !member?.characterId || !member.server) throw new Error('请先获取云端数据并选择本人角色；也可直接使用KUNPO插件上传');
+  const allowed = 'levels equipment loadouts houseRoomLevels achievements achievementsValue shrines auras actionTypeBuffs achievementActionTypeBuffsDict'.split(' ');
+  const profile = Object.fromEntries(allowed.filter(key => member[key] !== undefined).map(key => [key, member[key]]));
+  const professions = {};
+  if (data.profs?.byName?.[name]) professions.list = data.profs.byName[name];
+  if (typeof data.profs?.sel?.[name] === 'string') professions.selected = data.profs.sel[name];
+  return guildWebClient().call({ action: 'member-upload', name, server: member.server, characterId: member.characterId, observedAt: Date.now(), baseline: member._cloudBaseline, patch: { profile, ...(Object.keys(professions).length ? { professions } : {}) } });
+}
+function openCloudDataDialog() {
+  document.getElementById('cloud-data-dialog')?.remove();
+  const overlay = document.createElement('div'); overlay.id = 'cloud-data-dialog'; overlay.className = 'modal-overlay';
+  const panel = document.createElement('div'); panel.className = 'modal-dialog'; panel.style.cssText = 'width:640px;max-width:96vw';
+  const title = document.createElement('div'); title.className = 'modal-title'; title.textContent = '分项读取云端数据';
+  const choices = document.createElement('div'); choices.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap';
+  const entries = [['trials-all', '试炼全部'], ['planner', '模拟器仓库（管理员）'], ['member', '成员详细'], ['trials', '试炼配置'], ['plan', '排刀'], ['profs', '职业'], ['skills', '技能设置'], ['auras', '光环设置']];
+  const inputs = entries.map(([value, text], index) => { const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.value = value; input.checked = index === 0; label.append(input, document.createTextNode(text)); choices.appendChild(label); return input; });
+  const select = document.createElement('select'); select.style.cssText = 'display:block;width:100%;margin:12px 0';
+  const all = document.createElement('option'); all.value = ''; all.textContent = '当前公会全部有效成员'; select.appendChild(all);
+  (state.members || []).filter(row => row.characterId && row.server).forEach(row => { const option = document.createElement('option'); option.value = row.server + '|' + row.characterId; option.textContent = row.name + ' · ID ' + row.characterId; select.appendChild(option); });
+  const note = document.createElement('p'); note.textContent = '普通试炼读取沿用共享空间访问密码；仓库读取需管理员验证。返回数据在云端加密，再由当前页面解密。';
+  const output = document.createElement('textarea'); output.rows = 12; output.readOnly = true; output.style.cssText = 'width:100%;box-sizing:border-box';
+  const status = document.createElement('p'), read = document.createElement('button'), save = document.createElement('button'), close = document.createElement('button');
+  read.className = 'btn btn-primary'; save.className = close.className = 'btn'; read.textContent = '读取'; save.textContent = '导出JSON'; close.textContent = '关闭'; save.disabled = true; let result = null;
+  read.onclick = async () => {
+    read.disabled = true; save.disabled = true;
+    try {
+      const parts = inputs.filter(input => input.checked).map(input => input.value); if (!parts.length) throw new Error('请选择数据类别');
+      status.textContent = '正在加密读取…';
+      const selection = select.value ? (() => { const [server, id] = select.value.split('|'); return { server, characterId: Number(id) }; })() : {};
+      const client = parts.includes('planner') ? createGuildCloudTransport({ ...guildWebOptions(), readerAdmin: await guildWebAdminPassword() }) : guildWebClient();
+      result = await client.read(parts, selection); output.value = JSON.stringify(result, null, 2); save.disabled = false; status.textContent = '读取完成';
+    } catch (error) { status.textContent = error.__uploadCancelled ? '已取消' : error.message; }
+    finally { read.disabled = false; }
+  };
+  save.onclick = () => { if (!result) return; const href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' })), anchor = document.createElement('a'); anchor.href = href; anchor.download = 'MWI-分项云端数据.json'; anchor.click(); setTimeout(() => URL.revokeObjectURL(href), 5000); };
+  close.onclick = () => overlay.remove(); panel.append(title, choices, select, note, output, status, read, save, close); overlay.appendChild(panel); document.body.appendChild(overlay);
 }
 
-// 从 COS 拉取并解密进 state（行为对齐 loadFromBin：补齐 id、按 id 排序、标记已拉取）
+// END GUILD CLOUD WEB
+
+
+
+
+
+
+
+
+async function cosGetRecord() {
+  const data = await guildWebReadRecord();
+  if (!state.encKey) throw new Error('共享空间解密密钥尚未就绪');
+  return { record: await encryptRecord(JSON.stringify(data), state.encKey) };
+}
+async function cosPutRecord(d) {
+  const data = JSON.parse(await decryptRecord({ d }, state.encKey));
+  if (data._cloudSharedBaseline === undefined) data._cloudSharedBaseline = state._cloudSharedBaseline;
+  return { status: 200, json: await guildWebPutRecord(data) };
+}
+
+// 从 COS 拉取并解密进 state（补齐 id、按 id 排序、标记已拉取）
 async function loadFromCos() {
   state.__cosErr = '';
   try {
@@ -8179,156 +8020,26 @@ async function loadFromCos() {
   }
 }
 
-// 上传到 COS：会长端覆盖、个人端按 name+_ts 合并（逻辑对齐 uploadToServer，只是换通道）
+// V2上传：管理员提交变化字段；成员仅提交本人，由云函数校验并合并。
 async function uploadToServerCos() {
-  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return; }
-  if (!getCosApiBase()) { alert(t('cosNeedApi')); return; }
-  if (!isGuildLeader() && !state.hasPulled) { alert(t('pullFirstAlert')); return; }
-  if (isUploading) { alert(t('uploading')); return; }
+  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return false; }
+  if (!getCosApiBase()) { alert(t('cosNeedApi')); return false; }
+  if (isUploading) return false;
   isUploading = true;
-  console.log('[KUNPO计算器] 上传通道=COS guild=' + state.guild + ' bin=' + state.binId);
-  const btn = document.getElementById('btn-upload-cos');
-  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
-  let mergeFail = null;
+  const btn = document.getElementById('btn-upload-cos'); if (btn) { btn.disabled = true; btn.classList.add('busy'); }
   try {
-    const localData = { guild:state.guild, members:(state.members||[]).map(slimMemberForUpload), trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) };
-    let merged = localData;
-    try {
-      const remoteRec = await cosGetRecord();
-      if (remoteRec && remoteRec.record && remoteRec.record.d) {
-        const dec = await decryptRecord(remoteRec.record, state.encKey);
-        merged = mergeState(localData, JSON.parse(dec));
-      }
-    } catch(e) {
-      mergeFail = { status:0, message:String((e && e.message) || e) };
-      console.warn('COS merge failed, uploading without merge:', e);
-    }
-    const rec = await encryptRecord(JSON.stringify(merged), state.encKey);
-    if (isGuildLeader()) {
-      const sizeBytes = new Blob([JSON.stringify(rec)]).size;
-      const ok = await showUploadConfirmModal(sizeBytes);
-      if (!ok) throw { __uploadCancelled: true };
-    }
-    await cosPutRecord(rec.d);
-    // 本地状态同步为 merged，让 UI 反映合并后（可能被"其他人的新数据"拉进来的）内容
-    const prevSig = (state.members || []).map(p => p && p.id).join(',');
-    state.members = merged.members;
-    state.trials = merged.trials;
-    const newSig = (state.members || []).map(p => p && p.id).join(',');
-    if (prevSig !== newSig) {
-      try { renderTableHeader(); renderMemberTable(); renderSummary(); } catch(e) {}
-    }
+    const data = { guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline };
+    if (isGuildLeader() && !await showUploadConfirmModal(new Blob([JSON.stringify(data)]).size)) return false;
+    const result = await guildWebPutRecord(data);
     clearDirty();
-    const badge = document.getElementById('pull-status');
-    if (badge) { badge.textContent = t('uploadOk'); badge.className = 'pull-status ok'; clearTimeout(window.__mwiPullFlashTimer); window.__mwiPullFlashTimer = setTimeout(updatePullStatus, 1800); }
-    showUploadSuccessModal(t('uploadOk'));
-  } catch(e) {
-    if (!(e && e.__uploadCancelled)) {
-      console.error('COS upload failed:', e);
-      let msg = (e && e.message) ? e.message : String(e);
-      if (e && e.__mergeFail) {
-        msg += '\n\n' + t('uploadMergeFailHint')
-          .replace('{status}', String(e.__mergeFail.status))
-          .replace('{msg}', e.__mergeFail.message || '-');
-      }
-      alert(msg);
-    }
-  }
-  isUploading = false;
-  if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
-}
-
-// 从 jsonbin 拉取最新记录（原样返回 { d } 密文，不解密）
-async function fetchJsonbinRecord() {
-  const mk = localStorage.getItem('mwi_master_key') || '';
-  const headers = mk ? {'X-Master-Key':mk} : {};
-  const resp = await fetch(BIN_BASE+'/'+state.binId+'/latest', { headers });
-  if (!resp.ok) throw new Error('jsonbin HTTP '+resp.status+'：'+(await readServerMessage(resp)));
-  const json = await resp.json();
-  if (!(json && json.record && json.record.d)) throw new Error(t('migrateNoData'));
-  return json.record;
-}
-
-// 顶栏按钮入口
-function migrateJsonbinToCos() {
-  if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
-  openCosMigrateDialog();
-}
-function closeCosMigrateDialog() { const o = document.getElementById('cos-migrate-overlay'); if (o) o.remove(); }
-function openCosMigrateDialog() {
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  overlay.id = 'cos-migrate-overlay';
-  overlay.onclick = (e) => { if (e.target === overlay) closeCosMigrateDialog(); };
-  overlay.innerHTML = '<div class="modal-dialog" style="max-width:480px">'+
-    '<div class="modal-title"><span>'+escHtml(t('migrateToCos'))+'</span><button class="modal-close" onclick="closeCosMigrateDialog()">&times;</button></div>'+
-    '<div class="share-field"><label>'+escHtml(t('cosApiBase'))+'</label><input type="text" id="cos-api" value="'+escHtml(getCosApiBase())+'" placeholder="https://service-xxxx.gz.apigw.tencentcs.com/release/mwi"></div>'+
-    '<div class="share-field"><label>'+escHtml(t('cosToken'))+'</label><input type="text" id="cos-token" value="'+escHtml(getCosToken())+'" placeholder=""></div>'+
-    '<div style="font-size:11px;color:var(--text-muted);margin:8px 0;white-space:pre-wrap">'+escHtml(cosMigrateHintText())+'</div>'+
-    '<div class="modal-actions">'+
-      '<button class="btn" onclick="closeCosMigrateDialog()">'+escHtml(t('closeBtn'))+'</button>'+
-      '<button class="btn" onclick="exportCosMigrateFile()">'+escHtml(t('migrateExport'))+'</button>'+
-      '<button class="btn btn-primary" onclick="runCosMigrate()">'+escHtml(t('migrateStart'))+'</button>'+
-    '</div>'+
-  '</div>';
-  document.body.appendChild(overlay);
-}
-
-// 一键迁移：jsonbin → 云函数 → COS
-async function runCosMigrate() {
-  const apiEl = document.getElementById('cos-api');
-  const tokEl = document.getElementById('cos-token');
-  const apiBase = (apiEl ? apiEl.value.trim() : getCosApiBase()).replace(/\/+$/, '');
-  const token = tokEl ? tokEl.value.trim() : getCosToken();
-  try { localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token); } catch(e) {}
-  if (!apiBase) { alert(t('migrateNeedApi')); return; }
-  if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
-  if (isMigrating) { alert(t('migrating')); return; }
-  isMigrating = true;
-  const btn = document.getElementById('btn-migrate-cos');
-  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
-  try {
-    const record = await fetchJsonbinRecord();
-    const body = JSON.stringify({ action:'put', guild:state.guild, bin:state.binId, d:record.d });
-    const ok = await showUploadConfirmModal(new Blob([body]).size);
-    if (!ok) return;
-    const resp = await fetch(apiBase, {
-      method:'POST',
-      headers:{'Content-Type':'application/json','X-Auth':token},
-      body: body
-    });
-    if (!resp.ok) throw new Error('HTTP '+resp.status+'：'+(await readServerMessage(resp)));
-    // 成功上云后，本浏览器默认通道切到 COS：下次「获取」走桶，分享链接自动带 src=cos
-    state.cloudSrc = 'cos';
-    try { localStorage.setItem('mwi_cloud_src', 'cos'); } catch(e) {}
-    closeCosMigrateDialog();
-    showUploadSuccessModal(t('migrateOk'));
-  } catch(e) {
-    console.error('COS migrate failed:', e);
-    alert(t('migrateFail')+'：'+((e && e.message) ? e.message : String(e)));
-  } finally {
-    isMigrating = false;
-    if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
-  }
-}
-
-// 无云函数时的兜底：把密文导出成文件，手动上传到 COS
-async function exportCosMigrateFile() {
-  try {
-    const record = await fetchJsonbinRecord();
-    const key = cosObjectKey(state.guild, state.binId);
-    const blob = new Blob([JSON.stringify({ d: record.d })], { type:'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = key.replace(/\//g, '_');
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    alert(t('migrateExported').replace('{key}', key));
-  } catch(e) {
-    console.error('COS export failed:', e);
-    alert(t('migrateFail')+'：'+((e && e.message) ? e.message : String(e)));
-  }
+    const loaded = await loadFromCos();
+    if (loaded) { try { renderAll(); } catch (error) { console.error('云端刷新显示失败', error); } }
+    if (result.skippedMembers?.length) alert('已上传；以下角色不在当前公会名单内，未写入：' + result.skippedMembers.join('、'));
+    if (!loaded) alert('上传成功，重新获取数据失败：' + (state.__cosErr || '请稍后点击获取'));
+    else showUploadSuccessModal(t('uploadOk'));
+    return true;
+  } catch (error) { if (!error.__uploadCancelled) alert(error.message || String(error)); return false; }
+  finally { isUploading = false; if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
 }
 
 // === 备份导入（backup.json → 本地 / 腾讯云 COS）===
@@ -8361,17 +8072,10 @@ function backupMode() {
   const r = document.querySelector('input[name="backup-mode"]:checked');
   return r ? r.value : 'merge';
 }
-// 弹窗底部的对象路径预览：按输入框实时计算。不能直接用 cosMigrateHintText()，
-// 那是拿当时的 state 算的，导入前 state.guild / state.binId 可能还没填。
+// 导入预览使用当前云函数和共享空间配置。
 function backupHintText() {
-  const g = String((__mwiBackup && __mwiBackup.data && __mwiBackup.data.guild) || state.guild || '-');
-  const bin = backupVal('bk-bin') || state.binId || '-';
-  return t('cosMigrateHint')
-    .replace('{guild}', g)
-    .replace('{bin}', bin)
-    .replace('{bucket}', COS_BUCKET)
-    .replace('{region}', COS_REGION)
-    .replace('{key}', cosObjectKey(g, bin));
+  const guild = String(__mwiBackup?.data?.guild || state.guild || '-');
+  return t('backupCloudHint').replace('{guild}', guild).replace('{space}', backupVal('bk-bin') || state.binId || '-');
 }
 function refreshBackupHint() {
   const el = document.getElementById('bk-hint');
@@ -8493,17 +8197,10 @@ async function runBackupImport(withUpload) {
       applyBackupToState(mode);
       const payload = JSON.stringify({ guild:state.guild, members:(state.members||[]).map(slimMemberForUpload), trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) });
       const rec = await encryptRecord(payload, key);
-      const resp = await fetch(apiBase, {
-        method:'POST',
-        headers:{'Content-Type':'application/json','X-Auth':token},
-        body: JSON.stringify({ action:'put', guild:state.guild, bin:bin, d:rec.d })
-      });
-      if (!resp.ok) throw new Error('HTTP '+resp.status+'：'+(await readServerMessage(resp)));
+      await cosPutRecord(rec.d);
       // 已经落桶 = 已同步，dirty 红点与顶栏连接状态都要跟上（applyBackupToState 里的 saveData 会把 dirty 置 true）
       state.isShared = true;
       // 成功上云后，本浏览器默认通道切到 COS：下次「获取」走桶，分享链接自动带 src=cos
-      state.cloudSrc = 'cos';
-      try { localStorage.setItem('mwi_cloud_src', 'cos'); } catch(e) {}
       clearDirty();
       closeBackupImportDialog();
       try { updateConnectionStatus(); renderExportScriptLinks(); } catch(e) {}
@@ -8632,6 +8329,8 @@ function openShareDialog() {
     '<div class="share-field"><label>'+escHtml(t('cosApiBase'))+'</label><input type="text" id="share-cos-api" value="'+escHtml(cosApi)+'" placeholder="https://service-xxxx.gz.apigw.tencentcs.com/release/mwi"></div>'+
     '<div class="share-field"><label>'+escHtml(t('cosToken'))+'</label><input type="text" id="share-cos-token" value="'+escHtml(cosTok)+'" placeholder=""></div>'+
     '<div style="font-size:11px;color:var(--text-muted);margin:8px 0">'+t('shareHint')+'</div>'+
+    '<button class="btn" onclick="openCloudAdminLogin()">管理员验证</button>'+
+    '<button class="btn" onclick="openCloudDataDialog()">分项读取 / 导出云端数据</button>'+
     (shared ? '<div class="share-field"><label>'+t('currentUrl')+'</label><div class="share-url" onclick="copyShareUrl()">'+escHtml(getShareUrl())+'</div></div>' : '')+
     '<div class="modal-actions">'+
       '<button class="btn" onclick="closeShareDialog()">'+t('closeBtn')+'</button>'+
@@ -8648,11 +8347,8 @@ function getShareUrl() {
   url.searchParams.set('guild', state.guild);
   url.searchParams.set('bin', state.binId);
   if (state.pwd) url.searchParams.set('pwd', state.pwd);
-  // 当前走 COS 通道时，分享出去的链接带上 src=cos，成员打开就自动从桶拉，无需改操作习惯
-  if (state.cloudSrc === 'cos') url.searchParams.set('src', 'cos');
-  else url.searchParams.delete('src');
-  // const mk = localStorage.getItem('mwi_master_key');
-  // if (mk) url.searchParams.set('mk', mk);
+  url.searchParams.delete('src');
+  url.searchParams.delete('mk');
   return url.toString();
 }
 function copyShareUrl() {
@@ -8668,16 +8364,15 @@ async function createShare() {
     // 保存云函数配置（COS 通道）：地址 + X-Auth 口令
     localStorage.setItem('mwi_cos_api', apiBase);
     localStorage.setItem('mwi_cos_token', token);
-    // 标记创建者为会长（COS 共享不再用 jsonbin Master Key 判定身份）
+    // 创建共享时启用本地编辑视图；服务端写入仍验证管理员口令。
     try { localStorage.setItem('mwi_is_leader', '1'); } catch(e) {}
     state.guild = guild;
-    // COS 通道没有「创建桶」这一步：binId 本地生成，作为对象路径 mwi/{guild}/{binId}.json 的一部分
+    // 共享空间ID在本地生成，用于云函数访问校验，不直接创建存储桶。
     if (!state.binId) state.binId = 'mwi-' + Math.random().toString(36).slice(2, 10);
-    // 访问密码仍用于派生数据解密密钥（端到端加密，与 X-Auth 口令无关）
+    // 访问密码用于共享读取校验及本地兼容封装，与X-Auth上传口令分开。
     state.encKey = await deriveKey(password, guild);
     state.pwd = password;
     state.isShared = true;
-    state.cloudSrc = 'cos';
     saveData();
     closeShareDialog();
     openShareDialog();
@@ -8697,7 +8392,6 @@ function saveShareCosConfig() {
     if (apiBase) localStorage.setItem('mwi_cos_api', apiBase);
     if (token) localStorage.setItem('mwi_cos_token', token);
   } catch(e) {}
-  if (apiBase) { state.cloudSrc = 'cos'; try { localStorage.setItem('mwi_cloud_src', 'cos'); } catch(e) {} }
   saveData();
   closeShareDialog();
   openShareDialog();
@@ -8708,42 +8402,20 @@ function saveShareCosConfig() {
 // 顶栏连接状态文本。唯一来源，避免 renderAll 与 updateConnectionStatus 两处写法不一致互相覆盖。
 function connStatusText() {
   if (!state.isShared) return t('offlineMode');
-  return t('connected')+': '+state.guild+(state.cloudSrc === 'cos' ? ' (COS)' : '');
+  return t('connected')+': '+state.guild;
 }
 function updateConnectionStatus() {
   const el = document.getElementById('conn-status');
-  const pullBtn = document.getElementById('btn-pull');
-  const upBtn = document.getElementById('btn-upload');
-  const mgBtn = document.getElementById('btn-migrate-cos');
-  const pcBtn = document.getElementById('btn-pull-cos');
-  const ucBtn = document.getElementById('btn-upload-cos');
-  if (state.isShared) {
-    el.textContent = connStatusText();
-    if (pullBtn) pullBtn.style.display = '';
-    if (upBtn) upBtn.style.display = '';
-    if (mgBtn) mgBtn.style.display = '';
-    if (pcBtn) pcBtn.style.display = '';
-    if (ucBtn) ucBtn.style.display = '';
-  } else {
-    el.textContent = t('offlineMode');
-    if (pullBtn) pullBtn.style.display = 'none';
-    if (upBtn) upBtn.style.display = 'none';
-    if (mgBtn) mgBtn.style.display = 'none';
-    if (pcBtn) pcBtn.style.display = 'none';
-    if (ucBtn) ucBtn.style.display = 'none';
-  }
-  applyHiddenButtons();
-  updatePullStatus();
+  if (el) el.textContent = state.isShared ? connStatusText() : t('offlineMode');
+  for (const id of ['btn-pull-cos', 'btn-upload-cos']) { const button = document.getElementById(id); if (button) button.style.display = state.isShared ? '' : 'none'; }
+  applyHiddenButtons(); updatePullStatus();
 }
-// 界面精简：已全面切到 COS 通道后，以下入口不再日常使用，统一隐藏。
+// 界面精简：已全面切到 COS 通道后，以下入口保留为可选功能，统一隐藏。
 // 需要临时用某个功能时，把 HIDE_BUTTON_IDS 里对应的 id 删掉即可（或控制台执行
 // document.getElementById('xxx').style.display='' 临时显示）。
 const HIDE_BUTTON_IDS = [
-  'btn-migrate-cos',    // 迁移到腾讯桶（一次性迁移已完成）
   'btn-import-backup',  // 导入备份（需要恢复时再开）
   'btn-open-team-doc',  // 打开组队文档
-  'btn-pull',           // 获取（jsonbin）
-  'btn-upload',         // 上传（jsonbin）
 ];
 function applyHiddenButtons() {
   for (const id of HIDE_BUTTON_IDS) {
@@ -8754,19 +8426,17 @@ function applyHiddenButtons() {
 
 // 手动从云端拉取最新数据。个人端必须先执行过此函数（或 init 时自动 load 成功）才允许后续上传，
 // 这样保证本地数据是在服务端"最新版本"之上做的增量修改，"本人这条以 name 为主键覆盖同名条目"不会把别人抹掉。
-async function pullFromServer(provider) {
-  // 未显式指定时跟随当前链接的 src（?src=cos），这样成员点「获取」拿到的和初始化加载的是同一处数据
-  const useCos = (provider || state.cloudSrc) === 'cos';
+async function pullFromServer() {
   if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
-  if (useCos && !getCosApiBase()) { alert(t('cosNeedApi')); return; }
+  if (!getCosApiBase()) { alert(t('cosNeedApi')); return; }
   // 关键：如果本地有未上传的改动（比如刚 import 完的本人数据），
   // 先把它快照出来，pull 完成后按 name 合并回去，不允许云端把本地编辑冲掉。
   const localHasDirty = !!state.dirty;
   const localMembersSnap = localHasDirty ? (state.members || []).slice() : null;
   const localTrialsSnap  = localHasDirty ? (state.trials  || []).slice() : null;
   state.__cosErr = '';
-  const ok = useCos ? await loadFromCos() : await loadFromBin();
-  if (!ok) { alert(t('pullFailed') + (useCos && state.__cosErr ? '\n' + state.__cosErr : '')); return; }
+  const ok = await loadFromCos();
+  if (!ok) { alert(t('pullFailed') + (state.__cosErr ? '\n' + state.__cosErr : '')); return; }
   if (localMembersSnap) {
     // 云端 pull 下来后的 state.members = 云端最新；这里把 localMembersSnap 里的每一条按 name 合并回去
     const remoteByName = {};
@@ -8876,14 +8546,6 @@ async function init() {
   const guild = params.get('guild');
   const bin = params.get('bin');
   const pwd = params.get('pwd');
-  const mk = params.get('mk');
-  const src = params.get('src');
-  if (mk) localStorage.setItem('mwi_master_key', mk);
-  // src=cos → 本链接默认走腾讯云 COS 通道（只影响"读"：初始化自动加载 + 「获取」按钮）
-  // 优先级：URL 的 src 参数 > localStorage 里上次成功上云后记住的通道 > 默认 jsonbin
-  try { if (localStorage.getItem('mwi_cloud_src') === 'cos') state.cloudSrc = 'cos'; } catch(e) {}
-  if (src === 'cos') state.cloudSrc = 'cos';
-  else if (src === 'jsonbin') state.cloudSrc = 'jsonbin';
   if (guild && bin) {
     state.guild = guild; state.binId = bin; state.isShared = true;
     let loadedFromShare = false;
@@ -8891,8 +8553,8 @@ async function init() {
       state.pwd = pwd;
       state.encKey = await deriveKey(pwd, guild);
     }
-    // 按 src 决定初始化时从哪条通道加载（COS 通道失败会退回本地数据，不阻塞页面）
-    loadedFromShare = (state.cloudSrc === 'cos') ? await loadFromCos() : await loadFromBin();
+    // 共享数据只从新版云函数读取，失败时保留本地数据。
+    loadedFromShare = await loadFromCos();
     updateConnectionStatus();
     if (!state.trials) state.trials = [{skill:0,max:20,targetLevel:START_LV},{skill:1,max:20,targetLevel:START_LV},{skill:2,max:20,targetLevel:START_LV},{skill:3,max:20,targetLevel:START_LV}];
     state.trials.forEach(t => { if (!t.targetLevel) t.targetLevel = START_LV; });
@@ -8905,7 +8567,7 @@ async function init() {
     renderAll();
   }
   // 数据导出脚本直送：若 URL hash 带 #mwiImport=...，走与"导入 JSON"相同的合并逻辑
-  // 放在 loadFromBin/loadData 之后，保证直送数据在共享模式下合并到最新云端快照上。
+  // 放在 loadFromCos/loadData 之后，保证直送数据在共享模式下合并到最新云端快照上。
   tryImportFromHash();
   startSignupReceiver(); // 接收《抓取报名状态》书签推来的报名数据
 }
