@@ -3878,6 +3878,7 @@ function svgIcon(id, w, h) {
 // 配装查看数据独立于成员资料，不能作为成员更新上传或改变试炼计算。
 let memberPlannerLoadoutCache = {signature:'', records:[], status:'empty'};
 const memberLoadoutSelections = new Map();
+const MEMBER_LABYRINTH_SUFFIXES = ['ShadowArcher','PyreHunter','FrostSniper','Siren','Salamander','Dryad','GiantScorpion','GiantMantis','Cyclops','Mimic'];
 function memberLoadoutIdentity(person) {
   return person.server && person.characterId ? person.server+':'+person.characterId : 'local:'+person.id+':'+person.name;
 }
@@ -3900,6 +3901,19 @@ function loadoutSuffixLabel(suffix) {
   if(index>=0)return skillLabel(index)+t('loadoutSuffix');
   return ((I18N[state.lang].extraLoadoutLabels || {})[suffix] || suffix)+t('loadoutSuffix');
 }
+function currentMemberLoadoutSuffix() {
+  const selected=state.selectedLoadoutSuffix || 'Milking';
+  return [...SKILL_KEYS.map(skillIdToPascalCase),...MEMBER_LABYRINTH_SUFFIXES].includes(selected)?selected:'Milking';
+}
+function memberLoadoutConfigKey(config) {
+  const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value && typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
+  return canonical({equipment:config.equipment || {},abilities:config.abilities || [],triggerMap:config.triggerMap || {}});
+}
+function memberLoadoutLabel(choice) {
+  const prefixes=(choice.suffixes || []).filter(suffix=>MEMBER_LABYRINTH_SUFFIXES.includes(suffix));
+  const labels=I18N[state.lang].extraLoadoutLabels || {};
+  return (prefixes.length?'【'+prefixes.map(suffix=>labels[suffix] || suffix).join('、')+'】':'')+choice.name;
+}
 function memberAvailableLoadouts(person) {
   const choices=[], byKey=new Map();
   for(const [index,entry] of (Array.isArray(person.loadouts)?person.loadouts:[]).entries()) {
@@ -3915,49 +3929,39 @@ function memberAvailableLoadouts(person) {
   for(const loadout of snapshot?.loadouts || []) {
     const key='combat:'+loadout.id;
     if(byKey.has(key))continue;
-    const choice={key,name:String(loadout.name || '#'+loadout.id),group:'模拟器战斗配装',suffixes:[],equipment:loadout.equipment || {}};
+    const choice={key,name:String(loadout.name || '#'+loadout.id),group:'模拟器战斗配装',suffixes:[],equipment:loadout.equipment || {},configKey:memberLoadoutConfigKey(loadout)};
     choices.push(choice);byKey.set(key,choice);
   }
   for(const [hrid,loadout] of Object.entries(snapshot?.labyrinth?.loadouts || {})) {
     const suffix=monsterLoadoutSuffix(hrid);
-    choices.push({key:'labyrinth:'+hrid,name:loadoutSuffixLabel(suffix)+(loadout.name?' · '+loadout.name:''),
-      group:'模拟器迷宫战斗配装',suffixes:[suffix],equipment:loadout.equipment || {}});
+    const configKey=memberLoadoutConfigKey(loadout);
+    const matching=choices.filter(choice=>choice.group==='模拟器战斗配装' && choice.configKey===configKey);
+    // 快照未保存迷宫引用的配装ID，按名称与完整可比配置匹配，不能只按相同装备合并。
+    let choice=matching.find(choice=>choice.name===String(loadout.name || ''));
+    if(!choice && !loadout.name && matching.length===1)choice=matching[0];
+    if(choice){if(!choice.suffixes.includes(suffix))choice.suffixes.push(suffix);}
+    else choices.push({key:'labyrinth:'+hrid,name:String(loadout.name || loadoutSuffixLabel(suffix)),
+      group:'模拟器战斗配装',suffixes:[suffix],equipment:loadout.equipment || {},configKey});
   }
   return choices;
 }
 function selectedMemberLoadout(person, choices=memberAvailableLoadouts(person)) {
   const key=String(state.guild || '')+'|'+memberLoadoutIdentity(person);
   if(memberLoadoutSelections.has(key))return choices.find(row=>row.key===memberLoadoutSelections.get(key)) || null;
-  const selected=state.selectedLoadoutSuffix || 'Milking';
-  if(selected.startsWith('loadout-name:'))return choices.find(row=>row.name===selected.slice('loadout-name:'.length)) || null;
-  return choices.find(row=>row.suffixes.includes(selected)) || null;
-}
-function collectLoadoutSuffixesFromMembers() {
-  const suffixes=new Set();
-  for(const person of state.members)for(const choice of memberAvailableLoadouts(person))for(const suffix of choice.suffixes)suffixes.add(suffix);
-  return suffixes;
+  const selected=currentMemberLoadoutSuffix();
+  const group=MEMBER_LABYRINTH_SUFFIXES.includes(selected)?'模拟器战斗配装':'试炼资料配装';
+  return choices.find(row=>row.group===group && row.suffixes.includes(selected)) || null;
 }
 function renderLoadoutSelectHtml() {
-  const known=SKILL_KEYS.map(skillIdToPascalCase), order=I18N[state.lang].extraLoadoutOrder || [];
-  const extras=[...collectLoadoutSuffixesFromMembers()].filter(suffix=>!known.includes(suffix)).sort((a,b)=>{
-    const ai=order.indexOf(a),bi=order.indexOf(b);
-    return ai>=0 && bi>=0 ? ai-bi : ai>=0 ? -1 : bi>=0 ? 1 : a.localeCompare(b);
-  });
-  const suffixes=[...known,...extras];
-  const current=state.selectedLoadoutSuffix || 'Milking';
+  const suffixes=[...SKILL_KEYS.map(skillIdToPascalCase),...MEMBER_LABYRINTH_SUFFIXES];
+  const current=currentMemberLoadoutSuffix();
   const options=suffixes.map(suffix=>'<option value="'+escHtml(suffix)+'"'+(suffix===current?' selected':'')+'>'+escHtml(loadoutSuffixLabel(suffix))+'</option>');
-  const names=[...new Set(state.members.flatMap(person=>memberAvailableLoadouts(person).map(row=>row.name)))].sort((a,b)=>a.localeCompare(b,'zh-Hans-CN'));
-  if(names.length)options.push('<optgroup label="按配装名称统一切换">'+names.map(name=>{
-    const key='loadout-name:'+name;
-    return '<option value="'+escHtml(key)+'"'+(key===current?' selected':'')+'>'+escHtml(name)+'</option>';
-  }).join('')+'</optgroup>');
-  if(!suffixes.includes(current) && !(current.startsWith('loadout-name:') && names.includes(current.slice(13))))options.push('<option value="'+escHtml(current)+'" selected>'+escHtml(current.startsWith('loadout-name:')?current.slice(13):loadoutSuffixLabel(current))+'</option>');
   return '<select class="loadout-select" aria-label="统一切换所有成员配装" onchange="updateSelectedLoadoutSuffix(this.value)">'+options.join('')+'</select>';
 }
 function renderMemberLoadoutSelect(person,rowIndex,choices,selected) {
   let options='<option value=""'+(!selected?' selected':'')+'>'+escHtml(t('noLoadout'))+'</option>';
-  for(const group of [...new Set(choices.map(row=>row.group))])options+='<optgroup label="'+escHtml(group)+'">'+choices.filter(row=>row.group===group).map(row=>'<option value="'+escHtml(row.key)+'"'+(selected?.key===row.key?' selected':'')+'>'+escHtml(row.name)+'</option>').join('')+'</optgroup>';
-  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?.name || t('noLoadout'))+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>';
+  for(const group of [...new Set(choices.map(row=>row.group))])options+='<optgroup label="'+escHtml(group)+'">'+choices.filter(row=>row.group===group).map(row=>'<option value="'+escHtml(row.key)+'"'+(selected?.key===row.key?' selected':'')+'>'+escHtml(memberLoadoutLabel(row))+'</option>').join('')+'</optgroup>';
+  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?memberLoadoutLabel(selected):t('noLoadout'))+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>';
 }
 function memberLoadoutEquipment(choice) {
   if(!choice)return null;
@@ -3984,6 +3988,7 @@ function updateMemberLoadoutSelection(rowIndex,value) {
 }
 function updateSelectedLoadoutSuffix(suffix) {
   state.selectedLoadoutSuffix=String(suffix || 'Milking');
+  state.selectedLoadoutSuffix=currentMemberLoadoutSuffix();
   memberLoadoutSelections.clear();
   try{localStorage.setItem('mwi_loadout_suffix',state.selectedLoadoutSuffix);}catch(_){}
   renderTableHeader();renderMemberTable();
