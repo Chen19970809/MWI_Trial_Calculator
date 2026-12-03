@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.1.5
+// @version      0.1.6
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -4031,15 +4031,7 @@
         // 代币缺口下方显示待开箱和缺少的宝箱数量。
         // 返回缺口清单中新的尾行元素（宝箱行或原代币行），保证后续缺口行插在其后。
         static updateTokenChestRow(requiredItem, lastElement) {
-            const pair = this.getTokenChestPair(requiredItem.itemHrid);
-            const shortage = requiredItem.shortageCount || 0;
-            // 冗余按常规开出量折算，极限按最大开出量折算（缺失时回退常规值）；非映射物品直接跳过。
-            const perChest = pair
-                ? (this.materialPlanningMode === 'limit' ? (pair.perChestMax ?? pair.perChest) : pair.perChest)
-                : 0;
-            const total = pair && shortage > 0 ? Math.ceil(shortage / perChest) : 0;
-            const owned = pair ? MWI_Calculator_ItemsMap.getCount(pair.chestHrid) : 0;
-            const need = Math.max(0, total - owned);
+            const { pair, shortage, perChest, total, owned, toOpen, need } = this.getTokenChestPlan(requiredItem);
             if (!(total > 0)) {
                 requiredItem.chestRowElement?.remove();
                 requiredItem.chestRowElement = null;
@@ -4062,6 +4054,7 @@
                         iconHref: MWI_Calculator_Utils.getIconHrefByItemHrid(pair.chestHrid),
                         displayName: chestName,
                         navigationKind: index === 0 ? 'pending-chest' : 'missing-chest',
+                        sourceItemHrid: requiredItem.itemHrid,
                     };
                     this.createShortageItemDisplayElement(displayItem, null);
                     const name = displayItem.itemJumpButton.querySelector('span');
@@ -4099,9 +4092,11 @@
                 });
                 requiredItem.chestRowElement = element;
             }
-            [owned, need].forEach((count, index) => {
+            [toOpen, need].forEach((count, index) => {
                 const row = requiredItem.chestRowSpan[index];
-                const text = MWI_Calculator_Utils.formatNumber(count);
+                const text = index === 0
+                    ? MWI_Calculator_Utils.formatNumber(toOpen) + '/' + MWI_Calculator_Utils.formatNumber(owned)
+                    : MWI_Calculator_Utils.formatNumber(count);
                 const name = `└${labels[index]}`;
                 if (row.count.textContent !== text) row.count.textContent = text;
                 if (row.name.textContent !== name) row.name.textContent = name;
@@ -4420,22 +4415,36 @@
             this.tokenChestCache.set(itemHrid, pair);
             return pair;
         }
+        // 展示与点击共用一套折算：需开箱数向上取整，本次最多开现有库存。
+        static getTokenChestPlan(requiredItem) {
+            const pair = this.getTokenChestPair(requiredItem?.itemHrid);
+            const shortage = Math.max(0, requiredItem?.shortageCount || 0);
+            const perChest = pair
+                ? (this.materialPlanningMode === 'limit' ? (pair.perChestMax ?? pair.perChest) : pair.perChest)
+                : 0;
+            const total = perChest > 0 ? Math.ceil(shortage / perChest) : 0;
+            const owned = pair ? Math.max(0, MWI_Calculator_ItemsMap.getCount(pair.chestHrid)) : 0;
+            return { pair, shortage, perChest, total, owned,
+                toOpen: Math.min(total, owned), need: Math.max(0, total - owned) };
+        }
         // 特殊规则命中后即结束；没有宝箱也不回退到市场或制作。
         static navigateShortageItem(item, onNavigate = null) {
             if (onNavigate) return onNavigate();
             if (item.navigationKind === 'inherit' || item.navigationKind === 'missing-chest') return false;
-            if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid);
+            if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid, item.sourceItemHrid);
             if (item.navigationKind === 'downgrade') return this.gotoDowngradeEnhancing(item.navigationItem);
             if (this.getTokenChestPair(item.itemHrid)) return this.gotoTokenChestInventory(item.itemHrid);
             return this.houseAcquisitionMode === 'buy'
                 ? this.TryGotoMarketplaceByRequiredItem(item)
                 : this.TryGotoActionDetailByRequiredItem(item);
         }
-        // 待开箱行：按点击时的实时库存添加对应开箱目标，重复点击更新数量，不累加。
-        static addPendingChestOpenTarget(chestHrid) {
+        // 待开箱行：按当前缺口和实时库存添加本次需开的数量，重复点击更新，不累加。
+        static addPendingChestOpenTarget(chestHrid, sourceItemHrid) {
             if (!this.canUseCharacterData()) return false;
-            const count = MWI_Calculator_ItemsMap.getCount(chestHrid);
-            if (!(count > 0)) return false;
+            const requiredItem = this.requiredItemsMap.get(sourceItemHrid);
+            const plan = this.getTokenChestPlan(requiredItem);
+            if (plan.pair?.chestHrid !== chestHrid || !(plan.toOpen > 0)) return false;
+            const count = plan.toOpen;
             const targetHrid = '/open_chests/' + chestHrid.split('/').pop();
             this.addTargetChestOpenItem(targetHrid, count);
             const category = this.targetItemsMap.get(targetHrid)?.categoryHrid;

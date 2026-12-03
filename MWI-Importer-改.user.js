@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.4.24
+// @version      2.4.28
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -29,6 +29,7 @@
     let profile_arr = new Array();
     const AUTO_IMPORT_TEAM_DEFAULT = false; // 菜单可切换；默认只选中队伍，不自动覆盖模拟器配置。
     const IMPORTER_AUTO_TEAM_KEY = "mwi_importer_auto_team";
+    const IMPORTER_HIDE_LOADOUT_BUTTONS_KEY = "mwi_importer_hide_loadout_buttons_v1";
     const IMPORTER_ACTIVE_CHARACTER_KEY = "mwi_importer_active_character_v1";
     const IMPORTER_GAME_CHARACTER_KEY = "mwi_importer_game_character_v1";
     const IMPORTER_SIM_CHARACTER_KEY = "mwi_importer_sim_character_v1";
@@ -177,6 +178,17 @@
     }
     registerClearCacheMenu();
     registerAutoTeamImportMenu();
+    registerLoadoutButtonsMenu();
+
+    function registerLoadoutButtonsMenu() {
+        if (typeof GM_registerMenuCommand !== 'function') return;
+        GM_registerMenuCommand('隐藏配装页功能按钮', () => {
+            const hidden = GM_getValue(IMPORTER_HIDE_LOADOUT_BUTTONS_KEY, false) !== true;
+            GM_setValue(IMPORTER_HIDE_LOADOUT_BUTTONS_KEY, hidden);
+            if (document.URL.includes('milkywayidle')) syncLoadoutCopyButton();
+            showLoadoutToast(hidden ? '配装页功能按钮已隐藏，再次点击此菜单可恢复。' : '配装页功能按钮已显示。');
+        });
+    }
 
     // ── 油猴菜单：删除本脚本全部缓存数据（GM 存储，不影响游戏本体与其它脚本的存储）──
     function registerClearCacheMenu() {
@@ -3659,6 +3671,17 @@
         if (typeof value === 'string') return translateSelfComparisonName(value) || '空';
         return String(value);
     }
+    function formatCompactCombatTriggers(value) {
+        const conditions = Array.isArray(value) ? value : value?.combatTriggers || [];
+        if (!conditions.length) return '冷却结束后立即使用';
+        return conditions.map(condition => {
+            const target = translateSelfComparisonName(condition.dependencyHrid || '');
+            const name = translateSelfComparisonName(condition.conditionHrid || '');
+            const comparator = translateSelfComparisonName(condition.comparatorHrid || '');
+            const isState = /\/(?:is_active|is_inactive)$/.test(condition.comparatorHrid || '');
+            return target + name + comparator + (isState ? '' : condition.value ?? '');
+        }).join('；');
+    }
     function selectSelfClipboardData(text, position) {
         const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
         const root = decode(JSON.parse(text));
@@ -3720,7 +3743,7 @@
     }
     function groupSelfDataDifferences(simulator, current) {
         const left = normalizeSelfComparison(simulator), right = normalizeSelfComparison(current);
-        const rows = [], consumedTriggers = new Set();
+        const rows = [];
         function add(path, a, b, priority, order = 0) {
             if (JSON.stringify(a) !== JSON.stringify(b)) rows.push({path, simulator:a, current:b, priority, order});
         }
@@ -3730,7 +3753,6 @@
                 const value = data[field][i];
                 const hrid = field === 'abilities' ? value?.abilityHrid : value;
                 if (!hrid) return undefined;
-                consumedTriggers.add(hrid);
                 return {...(field === 'abilities' ? value : {itemHrid:hrid}), combatTriggers:data.triggerMap[hrid] || []};
             };
             for (let i = 0; i < Math.max(left[field].length, right[field].length); i++) {
@@ -3741,11 +3763,7 @@
         for (const slot of new Set([...Object.keys(aEquipment), ...Object.keys(bEquipment)])) {
             add('player / equipment / ' + slot, aEquipment[slot], bEquipment[slot], 2);
         }
-        // 未装备技能或消耗品的残留触发条件也保留显示，避免漏掉差异。
-        for (const hrid of new Set([...Object.keys(left.triggerMap), ...Object.keys(right.triggerMap)])) {
-            if (!consumedTriggers.has(hrid)) add('triggerMap / ' + hrid, left.triggerMap[hrid], right.triggerMap[hrid],
-                hrid.startsWith('/abilities/') ? 0 : hrid.startsWith('/items/') ? 1 : 3, 1000);
-        }
+        // 仅比较当前技能、食物和饮料槽对应的条件，不展示未使用项目的历史设置。
         for (const value of [left,right]) {
             delete value.abilities; delete value.food; delete value.drinks;
             delete value.player.equipment; delete value.triggerMap;
@@ -3769,38 +3787,67 @@
         };
         const changed = (x,y) => JSON.stringify(x) !== JSON.stringify(y);
         const root = element('div', undefined, 'mwi-comparison-page');
-        const style = element('style', `.mwi-comparison-page{color:#152334;font-size:14px;line-height:1.5}.mwi-comparison-page *{box-sizing:border-box}.mwi-comparison-page .mwi-layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(400px,2fr);gap:20px}.mwi-comparison-page .mwi-bottom{display:grid;grid-template-columns:minmax(260px,1fr) minmax(360px,1.5fr);gap:24px;margin-top:20px}.mwi-comparison-page h4{margin:0 0 12px;font-size:15px;color:#152334}.mwi-comparison-page .mwi-line{display:grid;grid-template-columns:75px minmax(0,1fr);gap:10px;align-items:start;margin:7px 0}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:60px minmax(0,1fr) 110px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:28px minmax(0,1fr) 75px 84px}.mwi-comparison-page .mwi-consumable-line{grid-template-columns:26px minmax(0,1fr) 84px}.mwi-comparison-page .mwi-value{border:1px solid #ced4da;border-radius:5px;padding:7px 10px;min-height:36px;background:#fff;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-changed{color:#e02020!important;border-color:#ff7777!important;background:#fff1f1!important;font-weight:700}.mwi-comparison-page .mwi-current{display:block;color:#666;font-size:12px;font-weight:400;margin:3px 0 6px;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-trigger summary{cursor:pointer;list-style:none;background:#087dff;color:white;border-radius:5px;padding:8px 5px;text-align:center;font-size:12px}.mwi-comparison-page .mwi-trigger[open]{grid-column:1/-1}.mwi-comparison-page .mwi-extra{margin:9px 0}.mwi-comparison-page .mwi-extra>summary{background:#087dff;color:#fff;padding:7px 12px;border-radius:5px;cursor:pointer}.mwi-comparison-page .mwi-trigger-text{padding:9px;background:#f6f8fa;white-space:pre-wrap;overflow-wrap:anywhere}.mwi-comparison-page .mwi-column-head{font-weight:700;margin-bottom:10px}@media(max-width:780px){.mwi-comparison-page .mwi-layout,.mwi-comparison-page .mwi-bottom{grid-template-columns:minmax(0,1fr)}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:50px minmax(0,1fr) 75px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:20px minmax(0,1fr) 55px 75px}}`);
+        const style = element('style', `.mwi-comparison-page{color:#152334;font-size:14px;line-height:1.5}.mwi-comparison-page *{box-sizing:border-box}.mwi-comparison-page .mwi-layout{display:grid;grid-template-columns:minmax(220px,1fr) minmax(400px,2fr);gap:20px}.mwi-comparison-page .mwi-bottom{display:grid;grid-template-columns:minmax(260px,1fr) minmax(360px,1.5fr);gap:24px;margin-top:20px}.mwi-comparison-page h4{margin:0 0 12px;font-size:15px;color:#152334}.mwi-comparison-page .mwi-line{display:grid;grid-template-columns:75px minmax(0,1fr);gap:10px;align-items:start;margin:7px 0}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:60px minmax(0,1fr) 110px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:28px minmax(0,1fr) 75px 84px}.mwi-comparison-page .mwi-consumable-line{grid-template-columns:26px minmax(0,1fr) 84px}.mwi-comparison-page .mwi-value{border:1px solid #ced4da;border-radius:5px;padding:7px 10px;min-height:36px;background:#fff;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-changed{color:#e02020!important;border-color:#ff7777!important;background:#fff1f1!important;font-weight:700}.mwi-comparison-page .mwi-current{display:inline;color:#666;font-size:12px;font-weight:400;margin-left:6px;overflow-wrap:anywhere;white-space:pre-wrap}.mwi-comparison-page .mwi-trigger{display:contents}.mwi-comparison-page .mwi-trigger>button{cursor:pointer;background:#087dff;color:white;border:1px solid transparent;border-radius:5px;padding:7px 5px;min-height:36px;margin:0;text-align:center;font-size:12px;line-height:20px;white-space:nowrap;align-self:start}.mwi-comparison-page .mwi-trigger-text[hidden]{display:none!important}.mwi-comparison-page .mwi-extra{margin:9px 0}.mwi-comparison-page .mwi-extra>summary{background:#087dff;color:#fff;padding:7px 12px;border-radius:5px;cursor:pointer}.mwi-comparison-page .mwi-trigger-text{padding:9px;background:#f6f8fa;white-space:pre-wrap;overflow-wrap:anywhere}.mwi-comparison-page .mwi-column-head{font-weight:700;margin-bottom:10px}@media(max-width:780px){.mwi-comparison-page .mwi-layout,.mwi-comparison-page .mwi-bottom{grid-template-columns:minmax(0,1fr)}.mwi-comparison-page .mwi-equipment-line{grid-template-columns:50px minmax(0,1fr) 75px}.mwi-comparison-page .mwi-ability-line{grid-template-columns:20px minmax(0,1fr) 55px 75px}}`);
         root.appendChild(style);
         function valueCell(x,y) {
             const holder = element('div');
             const different = changed(x,y);
-            holder.appendChild(element('div', formatSelfComparisonValue(x), 'mwi-value' + (different ? ' mwi-changed' : '')));
-            if (different) holder.appendChild(element('span', '当前：' + formatSelfComparisonValue(y), 'mwi-current'));
+            const box = element('div', formatSelfComparisonValue(x), 'mwi-value' + (different ? ' mwi-changed' : ''));
+            if (different) box.appendChild(element('span', '（当前：' + formatSelfComparisonValue(y) + '）', 'mwi-current'));
+            holder.appendChild(box);
             return holder;
         }
         function triggerCell(x,y) {
-            const details = element('details', undefined, 'mwi-trigger');
+            const details = element('div', undefined, 'mwi-trigger');
             const different = changed(x,y);
-            details.appendChild(element('summary', '触发条件', different ? 'mwi-changed' : ''));
+            const toggle = element('button', different ? '有改动' : '触发条件', different ? 'mwi-changed' : '');
+            toggle.type = 'button';
+            toggle.setAttribute('aria-expanded', 'false');
+            details.appendChild(toggle);
             const body = element('div', undefined, 'mwi-trigger-text');
-            body.style.cssText = 'padding:12px;background:#fff;white-space:normal;max-width:440px';
-            const field = value => element('div', formatSelfComparisonValue(value), 'mwi-value' + (different ? ' mwi-changed' : ''));
-            if (!x.length) body.appendChild(field('无额外条件（冷却结束后立即使用）'));
+            body.hidden = true;
+            body.style.cssText = 'grid-column:2/-1;justify-self:start;width:min(100%,300px);min-width:0;padding:8px 0;background:#fff;white-space:normal;font-size:12px';
+            toggle.addEventListener('click', () => {
+                body.hidden = !body.hidden;
+                toggle.setAttribute('aria-expanded', String(!body.hidden));
+            });
+            const field = (value, isChanged) => {
+                const node = element('div', formatSelfComparisonValue(value), 'mwi-value' + (isChanged ? ' mwi-changed' : ''));
+                node.style.cssText = 'font-size:12px;min-height:26px;padding:4px 7px';
+                return node;
+            };
+            // 先匹配完全相同的条件，再匹配相同目标和条件，避免排序导致误标红。
+            const used = new Set();
+            const matches = x.map(condition => {
+                const index = y.findIndex((other,i) => !used.has(i) && !changed(condition,other));
+                if (index >= 0) used.add(index);
+                return index;
+            });
+            for (let i=0;i<x.length;i++) {
+                if (matches[i] >= 0) continue;
+                let match = y.findIndex((other,j) => !used.has(j) && ['dependencyHrid','conditionHrid','comparatorHrid'].every(key=>other[key]===x[i][key]));
+                if (match < 0) match = y.findIndex((other,j) => !used.has(j) && other.dependencyHrid===x[i].dependencyHrid && other.conditionHrid===x[i].conditionHrid);
+                if (match < 0) match = y.findIndex((_,j) => !used.has(j));
+                matches[i] = match;
+                if (match >= 0) used.add(match);
+            }
+            if (!x.length) body.appendChild(field('无额外条件（冷却结束后立即使用）',different));
             x.forEach((condition,index) => {
+                const previous = matches[index] >= 0 ? y[matches[index]] : null;
                 const group = element('div', undefined, 'mwi-trigger-condition');
-                group.style.cssText = 'display:grid;gap:7px;margin:0 0 14px';
+                group.style.cssText = 'display:grid;gap:4px;margin:0 0 8px';
                 const label = element('div', '使用条件' + (x.length > 1 ? ' ' + (index + 1) : '') + '：');
-                if (different) label.style.color = '#e02020';
                 group.appendChild(label);
-                group.appendChild(field(condition.dependencyHrid));
-                group.appendChild(field(condition.conditionHrid));
+                group.appendChild(field(condition.dependencyHrid,!previous || changed(condition.dependencyHrid,previous.dependencyHrid)));
+                group.appendChild(field(condition.conditionHrid,!previous || changed(condition.conditionHrid,previous.conditionHrid)));
                 const values = element('div');
-                values.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:7px';
-                values.appendChild(field(condition.comparatorHrid));
-                values.appendChild(field(condition.value));
+                values.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:5px';
+                values.appendChild(field(condition.comparatorHrid,!previous || changed(condition.comparatorHrid,previous.comparatorHrid)));
+                values.appendChild(field(condition.value,!previous || changed(condition.value,previous.value)));
                 group.appendChild(values);
                 body.appendChild(group);
             });
+            if (x.length && used.size < y.length) body.appendChild(field('模拟配置已移除 ' + (y.length-used.size) + ' 条条件',true));
             details.appendChild(body);
             return details;
         }
@@ -3895,7 +3942,27 @@
         heading.style.cssText = 'margin:0;font-size:16px';
         heading.textContent = '单人数据对比 · ' + name + '（队伍第 ' + (position + 1) + ' 位）';
         titleBar.appendChild(heading);
-        titleBar.appendChild(closeButton);
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:8px;flex-shrink:0';
+        const exportButton = document.createElement('button');
+        exportButton.type = 'button';
+        exportButton.textContent = '导出数据';
+        exportButton.title = '复制此处展示的本角色模拟配置，可用于配装页“导入模拟器数据”';
+        exportButton.style.cssText = closeButton.style.cssText;
+        const exportPayload = JSON.stringify(simulator);
+        exportButton.addEventListener('click', async () => {
+            exportButton.disabled = true;
+            try {
+                await writeClipboard(exportPayload);
+                exportButton.textContent = '已复制';
+                showLoadoutToast('已导出「' + name + '」的模拟配置，可在配装页导入');
+            } catch (error) {
+                showLoadoutToast('导出失败：' + error.message, 'error');
+            } finally { exportButton.disabled = false; }
+        });
+        actions.appendChild(exportButton);
+        actions.appendChild(closeButton);
+        titleBar.appendChild(actions);
         panel.appendChild(titleBar);
         let drag = null;
         titleBar.addEventListener('pointerdown', event => {
@@ -3925,7 +3992,7 @@
         status.textContent = source + '。' + (rows.length ? '发现 ' + rows.length + ' 项差异：' : '未发现角色数据差异。');
         content.appendChild(status);
         const legend = document.createElement('p');
-        legend.textContent = '以下展示剪贴板模拟配置（只读）。红色标出改动，字段下方显示当前值；触发条件仅显示模拟值，房屋、神龛及成就可展开查看。';
+        legend.textContent = '以下展示剪贴板模拟配置（只读）。红色标出改动，同一行括号注明当前值；触发条件仅显示模拟值，房屋、神龛及成就可展开查看。';
         legend.style.cssText = 'font-size:12px;color:#666;margin:0 0 16px';
         content.appendChild(legend);
         renderSelfComparisonPage(content, simulator, current);
@@ -4179,6 +4246,8 @@
         document.body.appendChild(el);
         el.style.whiteSpace = 'pre-line';
         el.style.maxWidth = 'min(480px, calc(100vw - 32px))';
+        el.style.maxHeight = '60vh';
+        el.style.overflowY = 'auto';
         setTimeout(() => el.remove(), duration);
     }
     // ── 配装页《导入模拟器数据》：把剪贴板里的模拟器 JSON 逐槽位写进当前选中的配装 ──
@@ -4204,7 +4273,7 @@
         for (const lo of allLoadouts) {
             for (const hash of Object.values(lo.wearableMap || {})) {
                 const parts = String(hash || "").split("::");
-                if (parts.length === 4 && parts[2] === itemHrid && (Number(parts[3]) || 0) === (enhancementLevel || 0)) {
+                if (parts.length === 4 && parts[2] === itemHrid && (Number(parts[3]) || 0) === Number(enhancementLevel || 0)) {
                     return hash;
                 }
             }
@@ -4213,9 +4282,9 @@
     }
     // 从 init_character_data.characterItems 里找道具实例（同 hrid 优先同强化，其次最高强化）
     function findIdentifierFromItems(snapshot, itemHrid, enhancementLevel) {
-        const items = (snapshot.characterItems || []).filter(it => it.itemHrid === itemHrid);
+        const items = getCollectionValues(snapshot.characterItems).filter(it => it.itemHrid === itemHrid);
         if (!items.length) return null;
-        const exact = items.find(it => (it.enhancementLevel || 0) === (enhancementLevel || 0));
+        const exact = items.find(it => Number(it.enhancementLevel || 0) === Number(enhancementLevel || 0));
         const pick = exact || items.reduce((a, b) => ((b.enhancementLevel || 0) > (a.enhancementLevel || 0) ? b : a), items[0]);
         const iid = pick.id != null ? pick.id : pick.itemId;
         if (iid == null) return null;
@@ -4234,44 +4303,13 @@
         importSimInFlight = true;
         try {
             await importSimulatorDataToLoadoutInner();
+        } catch (error) {
+            showLoadoutToast('导入失败：' + error.message, 'error', 8000);
         } finally {
             importSimInFlight = false;
         }
     }
-    async function importSimulatorDataToLoadoutInner() {
-        // 1) 定位当前选中的配装（与复制按钮同一套定位逻辑）
-        const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
-        const detailsEl = panel ? panel.querySelector(LOADOUT_COPY_SELECTORS.loadoutDetails) : null;
-        const reactData = getLoadoutReactData(detailsEl);
-        const name = getLoadoutName(detailsEl);
-        const reactLoadouts = getCollectionValues(reactData?.characterLoadoutDict);
-        const loadouts = reactLoadouts.length ? reactLoadouts : getCollectionValues(getGameHost()?.state?.characterLoadoutMap);
-        const target = loadouts.find(item => item?.name === name);
-        if (!target || (target.id == null && target.characterLoadoutId == null)) {
-            showLoadoutToast("未找到当前选中的配装", "error");
-            return;
-        }
-        const targetId = target.id != null ? target.id : target.characterLoadoutId;
-        // 2) 读剪贴板
-        let payload;
-        try {
-            const text = await navigator.clipboard.readText();
-            payload = JSON.parse(text);
-        } catch (error) {
-            showLoadoutToast("读取剪贴板失败: " + (error?.message || error), "error");
-            return;
-        }
-        if (!payload || !Array.isArray(payload.player?.equipment)) {
-            showLoadoutToast("剪贴板内容不是模拟器导入数据", "error");
-            return;
-        }
-        // 3) 组装槽位更新
-        let snapshot = {};
-        let allLoadouts = loadouts;
-        try {
-            snapshot = JSON.parse(GM_getValue("init_character_data", "null")) || {};
-            if (!allLoadouts.length) allLoadouts = getCollectionValues(snapshot.characterLoadoutMap || {});
-        } catch (_) { snapshot = {}; }
+    function buildLoadoutImportPlan(target, payload, allLoadouts, snapshot) {
         const updates = [];
         const warnings = [];
         // 3a. 装备：先清空剪贴板里没有的槽位，再写入
@@ -4287,13 +4325,16 @@
         for (const [loc, eq] of Object.entries(payloadSlots)) {
             if (isIgnoredEquipmentSlot(loc)) continue; // 饰品槽位忽略改动
             const curItem = getItemByHash(target.wearableMap?.[loc] || "");
-            if (curItem && curItem.itemHrid === eq.itemHrid && (curItem.enhancementLevel || 0) === (eq.enhancementLevel || 0)) {
+            if (curItem && curItem.itemHrid === eq.itemHrid && Number(curItem.enhancementLevel || 0) === Number(eq.enhancementLevel || 0)) {
                 continue; // 与当前配装一致，可忽略
             }
             const identifier = findIdentifierFromLoadouts(allLoadouts, eq.itemHrid, eq.enhancementLevel)
                 || findIdentifierFromItems(snapshot, eq.itemHrid, eq.enhancementLevel);
-            if (identifier) updates.push({ slotType: "equipment", slotKey: loc, itemIdentifier: identifier });
-            else warnings.push(loc + " 缺少 " + eq.itemHrid);
+            if (identifier) {
+                const picked = getItemByHash(identifier);
+                if (Number(picked?.enhancementLevel || 0) !== Number(eq.enhancementLevel || 0)) warnings.push(translateSelfComparisonName(eq.itemHrid) + ' 未找到 +' + Number(eq.enhancementLevel || 0) + '，使用现有 +' + Number(picked?.enhancementLevel || 0));
+                if (!curItem || curItem.itemHrid !== picked?.itemHrid || Number(curItem.enhancementLevel || 0) !== Number(picked?.enhancementLevel || 0)) updates.push({ slotType: "equipment", slotKey: loc, itemIdentifier: identifier });
+            } else warnings.push(translateSelfComparisonName(loc) + ' 缺少 ' + translateSelfComparisonName(eq.itemHrid));
         }
         // 3b. 技能书：payload 第 0 位=特殊技能，其余普通；写入当前配装对应键位
         const abilityDetailMap = GM_getValue("initData_abilityDetailMap") || {};
@@ -4371,24 +4412,98 @@
                 combatTriggers: desired,
             });
         }
-        // 4) 无实际改动则不发送
+        return {updates, warnings};
+    }
+    function readSelectedImportLoadout() {
+        const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
+        const details = panel?.querySelector(LOADOUT_COPY_SELECTORS.loadoutDetails);
+        const name = getLoadoutName(details);
+        const react = getLoadoutReactData(details);
+        const host = getGameHost();
+        const fromReact = getCollectionValues(react?.characterLoadoutDict);
+        const loadouts = fromReact.length ? fromReact : getCollectionValues(host?.state?.characterLoadoutMap);
+        const target = loadouts.find(item => item?.name === name);
+        if (!target || (target.id ?? target.characterLoadoutId) == null) throw new Error('未找到当前选中的配装');
+        return {target, loadouts, host};
+    }
+    function importUpdateStillNeeded(target, update) {
+        if (update.slotType === 'equipment') {
+            const current = getItemByHash(target.wearableMap?.[update.slotKey] || '');
+            const desired = getItemByHash(update.itemIdentifier);
+            return (current?.itemHrid || '') !== (desired?.itemHrid || '')
+                || Number(current?.enhancementLevel || 0) !== Number(desired?.enhancementLevel || 0);
+        }
+        if (update.slotType === 'ability') return (target.abilityMap?.[update.slotKey] || '') !== update.itemIdentifier;
+        if (update.slotType === 'food' || update.slotType === 'drink') return ((update.slotType === 'food' ? target.foodItemHrids : target.drinkItemHrids)?.[update.slotKey] || '') !== update.itemIdentifier;
+        const triggers = {...target.abilityCombatTriggersMap, ...target.consumableCombatTriggersMap};
+        const signature = value => (Array.isArray(value) ? value : value?.combatTriggers || []).map(t =>
+            [t.dependencyHrid || '',t.conditionHrid || '',t.comparatorHrid || '',String(t.value)].join('|')).sort().join(';');
+        return signature(triggers[update.slotKey]) !== signature(update.combatTriggers);
+    }
+    function describeLoadoutImportUpdate(target, update) {
+        const item = value => {
+            const parsed = getItemByHash(value);
+            return parsed ? translateSelfComparisonName(parsed.itemHrid) + ' +' + Number(parsed.enhancementLevel || 0) : '空';
+        };
+        const named = value => value ? translateSelfComparisonName(value) : '空';
+        if (update.slotType === 'equipment') return translateSelfComparisonName(update.slotKey) + '：' + item(target.wearableMap?.[update.slotKey]) + ' → ' + item(update.itemIdentifier);
+        if (update.slotType === 'ability') return '技能槽 ' + (Number(update.slotKey) + 1) + '：' + named(target.abilityMap?.[update.slotKey]) + ' → ' + named(update.itemIdentifier);
+        if (update.slotType === 'food' || update.slotType === 'drink') {
+            const values = update.slotType === 'food' ? target.foodItemHrids : target.drinkItemHrids;
+            return (update.slotType === 'food' ? '食物槽 ' : '饮料槽 ') + (Number(update.slotKey) + 1) + '：' + named(values?.[update.slotKey]) + ' → ' + named(update.itemIdentifier);
+        }
+        return named(update.slotKey) + ' 触发条件 → ' + formatCompactCombatTriggers(update.combatTriggers);
+    }
+    function invalidateImportedComparisonCache(owner, loadoutId) {
+        if (typeof GM_listValues !== 'function') return;
+        for (const key of GM_listValues()) {
+            if (!String(key).startsWith('mwi_importer_owned_comparison_v1:')) continue;
+            const cached = parseCachedObject(key);
+            if (cached?._mwiOwnerName !== owner || cached?.profile?.sharableCharacter?.name !== owner
+                || String(cached._mwiPartyLoadoutId) !== String(loadoutId)) continue;
+            if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+            else GM_setValue(key, null);
+        }
+    }
+    async function importSimulatorDataToLoadoutInner() {
+        const owner = currentTabCharacter;
+        if (!owner) throw new Error('当前角色尚未加载完成，请刷新游戏后重试');
+        const initial = readSelectedImportLoadout();
+        const targetId = initial.target.id ?? initial.target.characterLoadoutId;
+        const text = await navigator.clipboard.readText();
+        const payload = JSON.parse(text);
+        if (!Array.isArray(payload?.player?.equipment)) throw new Error('剪贴板内容不是单人模拟器导入数据');
+        // 读取剪贴板后重新读取当前配装，避免等待期间切换配装或角色。
+        const selected = readSelectedImportLoadout();
+        if (currentTabCharacter !== owner || String(selected.target.id ?? selected.target.characterLoadoutId) !== String(targetId)) throw new Error('当前角色或所选配装已变化，请重新导入');
+        const own = getCharacterSnapshot(owner) || {};
+        const state = selected.host?.state;
+        const ownState = state?.character?.name === owner ? state : {};
+        const snapshot = {...own, ...ownState, characterItems:getCollectionValues(ownState.characterItems || own.characterItems)};
+        const target = JSON.parse(JSON.stringify(selected.target));
+        const {updates, warnings} = buildLoadoutImportPlan(target, payload, selected.loadouts, snapshot);
         if (!updates.length) {
-            showLoadoutToast("配装与剪贴板一致，无需改动");
+            showLoadoutToast(warnings.length ? '没有可执行的配装改动。\n提醒：' + warnings.join('；') : '配装与剪贴板一致，无需改动', warnings.length ? 'error' : 'success', warnings.length ? 10000 : 2500);
             return;
         }
-        // 5) 依次发送，每次改动间隔 0.5~1.5 秒随机
+        const changes = [];
         try {
-            for (let i = 0; i < updates.length; i++) {
-                const u = updates[i];
-                if (i > 0) await sleep(500 + Math.floor(Math.random() * 1000));
-                sendLoadoutSlotUpdate(targetId, u.slotType, u.slotKey, u.itemIdentifier, u.combatTriggers);
+            for (const update of updates) {
+                if (changes.length) await sleep(500 + Math.floor(Math.random() * 1000));
+                const latest = readSelectedImportLoadout().target;
+                if (currentTabCharacter !== owner || String(latest.id ?? latest.characterLoadoutId) !== String(targetId)) throw new Error('角色或所选配装已变化，已停止后续导入');
+                if (!importUpdateStillNeeded(latest, update)) continue;
+                const description = describeLoadoutImportUpdate(latest, update);
+                sendLoadoutSlotUpdate(targetId, update.slotType, update.slotKey, update.itemIdentifier, update.combatTriggers);
+                changes.push(description);
+                if (changes.length === 1) invalidateImportedComparisonCache(owner, targetId);
             }
         } catch (error) {
-            showLoadoutToast("发送失败: " + (error?.message || error), "error");
+            showLoadoutToast('导入中止：' + error.message + (changes.length ? '\n已发送的改动：\n' + changes.join('\n') : ''), 'error', 15000);
             return;
         }
-        showLoadoutToast("已写入 " + updates.length + " 个槽位到配装「" + (target.name || name) + "」"
-            + (warnings.length ? "（缺失: " + warnings.join("、") + "）" : ""));
+        showLoadoutToast((changes.length ? '已向配装「' + target.name + '」发送 ' + changes.length + ' 项改动：\n' + changes.join('\n') : '当前配装已一致，无需改动')
+            + (warnings.length ? '\n提醒：' + warnings.join('；') : ''), 'success', changes.length || warnings.length ? 15000 : 2500);
     }
     async function copyCombatSimulatorData() {
         const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
@@ -4416,6 +4531,10 @@
     }
     // 战斗配装页注入按钮；非战斗配装或离开页面时移除（每秒轮询同步）
     function syncLoadoutCopyButton() {
+        if (GM_getValue(IMPORTER_HIDE_LOADOUT_BUTTONS_KEY, false) === true) {
+            document.querySelector('.mwi-copy-combat-row')?.remove();
+            return;
+        }
         const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
         const detailsEl = panel ? panel.querySelector(LOADOUT_COPY_SELECTORS.loadoutDetails) : null;
         const combatIcon = detailsEl?.querySelector('[class*="metadata"] svg use')?.getAttribute('href')?.split('#').pop();
