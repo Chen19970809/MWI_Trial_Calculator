@@ -128,12 +128,8 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .aura-config-table th, .aura-config-table td { border:1px solid var(--border); padding:4px 10px; text-align:center; font-size:12px; }
 .aura-config-table th { background:var(--table-header); color:var(--text-muted); font-weight:600; white-space:nowrap; }
 .aura-config-table .aura-battle-cell svg { width:40px; height:40px; vertical-align:middle; }
-.aura-idx-input { width:64px; text-align:center; padding:2px 4px; border:1px solid var(--border); border-radius:3px; background:var(--input-bg); color:var(--text); font-size:12px; }
-.aura-idx-input:focus { outline:none; border-color:var(--accent); }
-.aura-name-cell { min-width:72px; height:28px; color:var(--text); white-space:nowrap; }
 .aura-level-label { color:var(--text-muted); font-weight:600; white-space:nowrap; }
 .aura-level-cell { color:var(--accent); font-weight:600; }
-.aura-assignment-cell svg { vertical-align:middle; margin:0 2px; }
 /* 光环数据模式：所有成员的光环等级表 */
 #aura-data-area { flex:1 1 auto; min-height:0; max-height:100%; display:flex; align-items:flex-start; padding:10px; background:var(--surface); border:1px solid var(--border); border-radius:8px; overflow:auto; overscroll-behavior:contain; }
 .aura-data-table { border-collapse:collapse; }
@@ -415,6 +411,22 @@ table.member-table tbody td.sticky-l.assign-T4 { background:var(--assign-t4-bg);
 table.member-table tbody tr:hover td.sticky-l.idx-cell,
 table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(--table-hover); }
 
+/* 成员更新时间与数据大小 */
+.member-name-with-time { position:relative; padding-bottom:18px !important; }
+.member-updated { position:absolute; bottom:2px; right:6px; font-size:9px; line-height:12px; font-weight:normal; opacity:.65; white-space:nowrap; pointer-events:none; }
+.member-name-with-time .member-updated { pointer-events:auto; }
+.data-size-dialog { width:min(660px,94vw); max-width:660px; max-height:85vh; overflow:auto; }
+.data-size-table { border-collapse:collapse; width:100%; margin:8px 0 14px; font-size:12px; }
+.data-size-table td { padding:7px 9px; border:1px solid var(--border); }
+.data-size-table td:last-child { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.data-size-note { color:var(--text-muted); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.data-size-dialog summary { cursor:pointer; padding:5px 0; }
+.aura-config-block { max-width:100%; overflow-x:auto; }
+.aura-member-select { width:192px; max-width:34vw; min-width:135px; padding:5px 4px; border:1px solid var(--border); border-radius:4px; background:var(--input-bg); color:var(--text); font-size:12px; }
+.aura-member-select:focus { outline:1px solid var(--accent); }
+.aura-member-select.aura-invalid { border-color:var(--danger); }
+.aura-invalid-note { color:var(--danger); font-size:10px; margin-top:4px; }
+.aura-profession-cell { font-size:11px; color:var(--text-muted); }
 </style>
 </head>
 <body>
@@ -931,6 +943,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn" id="btn-import-backup" onclick="importBackupFile()" title="">📥 <span id="btn-import-backup-label">导入备份</span></button>
     <button class="btn" id="btn-import-json" onclick="importJson()">导入</button>
     <button class="btn" id="btn-download-backup" onclick="downloadBackup()" title="">💾 <span id="btn-download-backup-label">下载备份</span></button>
+    <button class="btn" id="btn-data-size" onclick="showDataSizeDialog()">数据大小</button>
     <button class="btn" id="btn-open-team-doc" onclick="openTeamDoc()" title="">打开组队文档</button>
     <button class="btn" id="btn-update-levels" onclick="updateLevelsFromCsv()" style="display:none" title="">更新等级</button>
     <span id="export-script-links" class="export-script-links"></span>
@@ -4426,12 +4439,7 @@ function toggleSkillDropdown(key, ev) {
 }
 
 // ══ 光环设置模式（展示分配的子模式，与技能配置互斥）══
-// 上方仍是展示设置；下方为战斗试炼1/2 各生成一个块，块内表格 3 行 × 6 列：
-//   第1行（列头）：战斗 | 速度光环 | 暴击光环 | 物理光环 | 元素光环 | 守护光环
-//   第2行：战斗列显示该试炼当前选择的战斗 ICON；光环列为序号输入框（int，对应成员表中的成员序号）
-//   第3行：输入有效序号后显示成员表中该序号玩家的 name（即该光环由谁携带）
-//   第4行：该序号玩家在「光环数据」中对应光环的等级
-//   第5行：该序号玩家当前分配的战斗图标（与展示分配一致）
+// 每个试炼配置五个携带者下拉列表，下方显示已选成员的出战职业与对应光环等级。
 // 《光环设置》的 5 个可配置光环列，按「光环数据」(AURA_DATA_COLS) 显示顺序排列：
 // 速度 → 暴击 → 物理 → 元素 → 守护（invincible/revive/insanity 不在此配置）。每项含 key 与 icon。
 const AURA_CONFIG_COLS = [
@@ -4486,93 +4494,68 @@ function toggleAuraConfigMode() {
   renderDisplayMode();
   syncMemberViewTabs();
 }
-// 复用展示分配的最终结果，包含单独修改、平均分配和生效排刀。
-function auraMemberBattleHtml(p) {
-  if (!p) return '';
-  const names = battleTrialIconNames();
-  const icons = displayMemberBattleIcons(p);
-  return icons.length ? icons.map(function(idx) {
-    return '<span title="'+escHtml(names[idx] || BATTLE_TRIAL_ICONS[idx])+'">'+svgIcon(BATTLE_TRIAL_ICONS[idx], 24, 24)+'</span>';
-  }).join('') : '<span title="'+escHtml(t('noAssign'))+'">-</span>';
+// 候选人以最终分配（包含发布排刀和单独修改）筛选，值仍保存成员数组下标以兼容原配置。
+function auraCandidates(block, column) {
+  const icon = state.displayBattleTrialIcons[block] || 0;
+  const col = AURA_CONFIG_COLS[column];
+  if (!col) return [];
+  return (state.members || []).map((person,index) => ({person,index,level:memberAuraLevel(person,col.key)}))
+    .filter(row => row.level > 25 && displayMemberBattleIcons(row.person).includes(icon))
+    .sort((a,b) => b.level-a.level || a.index-b.index);
 }
-// 仅更新战斗位置单元格，保留正在输入的序号和输入焦点。
+function auraCandidateLabel(row) {
+  const profession = displayMemberProfession(row.person) || '未选职业';
+  return row.level+'：'+row.person.name+'（序号 '+row.index+'） · '+profession;
+}
 function refreshAuraBattleAssignments() {
-  for (let b = 0; b < 2; b++) {
-    const vals = state.auraConfigValues[b] || [];
-    AURA_CONFIG_COLS.forEach(function(col, ci) {
-      const cell = document.getElementById('aura-assignment-' + b + '-' + ci);
-      if (cell) cell.innerHTML = auraMemberBattleHtml(auraMemberByIndex(vals[ci]));
-    });
-  }
+  if (state.auraConfigMode) renderAuraConfigArea();
 }
 function renderAuraConfigArea() {
   const area = document.getElementById('aura-config-area');
   if (!area) return;
+  const scrollTop = area.scrollTop, scrollLeft = area.scrollLeft;
   const names = battleTrialIconNames();
   let html = '';
   for (let b = 0; b < 2; b++) {
     const iconIdx = state.displayBattleTrialIcons[b] || 0;
-    const iconId = BATTLE_TRIAL_ICONS[iconIdx] || BATTLE_TRIAL_ICONS[0];
     const vals = state.auraConfigValues[b] || [];
-    const headCells = '<th>'+escHtml(t('battleCol'))+'</th>'+
-      AURA_CONFIG_COLS.map(function(col) { return '<th>'+escHtml(auraColLabel(col))+'</th>'; }).join('');
-    const inputCells = '<td class="aura-battle-cell" title="'+escHtml(names[iconIdx])+'">'+svgIcon(iconId, 40, 40)+'</td>'+
-      AURA_CONFIG_COLS.map(function(col, ci) {
-        const v = vals[ci];
-        return '<td><input class="aura-idx-input" type="number" min="0" max="'+Math.max(0, (state.members||[]).length-1)+'" step="1"'+
-          ' value="'+(v === null || v === undefined ? '' : v)+'"'+
-          ' oninput="onAuraInput('+b+','+ci+',this.value)"></td>';
-      }).join('');
-    const nameCells = '<td></td>'+
-      AURA_CONFIG_COLS.map(function(col, ci) {
-        const v = vals[ci];
-        const p = auraMemberByIndex(v);
-        return '<td class="aura-name-cell" id="aura-name-'+b+'-'+ci+'">'+(p ? escHtml(p.name) : '')+'</td>';
-      }).join('');
-    // 第三行：该序号玩家在「光环数据」中对应光环（col.key）的等级。
-    const levelCells = '<td class="aura-level-label">等级</td>'+
-      AURA_CONFIG_COLS.map(function(col, ci) {
-        const v = vals[ci];
-        const p = auraMemberByIndex(v);
-        const lv = p ? memberAuraLevel(p, col.key) : 0;
-        return '<td class="aura-level-cell" id="aura-lv-'+b+'-'+ci+'">'+(lv ? lv : '')+'</td>';
-      }).join('');
-    const battleCells = '<td class="aura-level-label">'+escHtml(t('battleCol'))+'</td>'+
-      AURA_CONFIG_COLS.map(function(col, ci) {
-        return '<td class="aura-assignment-cell" id="aura-assignment-'+b+'-'+ci+'">'+auraMemberBattleHtml(auraMemberByIndex(vals[ci]))+'</td>';
-      }).join('');
-    html += '<div class="aura-config-block">'+
-      '<div class="aura-config-title">'+escHtml(t('battleTrial'))+' '+(b+1)+'</div>'+
-      '<table class="aura-config-table">'+
-        '<thead><tr>'+headCells+'</tr></thead>'+
-        '<tbody><tr>'+inputCells+'</tr><tr>'+nameCells+'</tr><tr>'+levelCells+'</tr><tr>'+battleCells+'</tr></tbody>'+
-      '</table>'+
-    '</div>';
+    const head = '<th>'+escHtml(t('battleCol'))+'</th>'+AURA_CONFIG_COLS.map(col=>'<th>'+escHtml(auraColLabel(col))+'</th>').join('');
+    const cells = '<td class="aura-battle-cell" title="'+escHtml(names[iconIdx])+'">'+svgIcon(BATTLE_TRIAL_ICONS[iconIdx] || BATTLE_TRIAL_ICONS[0],40,40)+'</td>'+AURA_CONFIG_COLS.map(function(col,ci) {
+      const current = vals[ci], person = auraMemberByIndex(current);
+      const candidates = auraCandidates(b,ci);
+      const eligible = candidates.some(row=>row.index === current);
+      const invalid = person && !eligible;
+      let options = '<option value=""'+(!person?' selected':'')+'>未选择</option>';
+      if (invalid) options += '<option value="saved-invalid" selected disabled>原选择不符条件：'+escHtml(person.name)+'（序号 '+current+'）</option>';
+      options += candidates.map(row=>'<option value="'+row.index+'"'+(row.index===current?' selected':'')+'>'+escHtml(auraCandidateLabel(row))+'</option>').join('');
+      return '<td><select class="aura-member-select'+(invalid?' aura-invalid':'')+'" aria-label="'+escHtml(t('battleTrial')+' '+(b+1)+' '+auraColLabel(col))+'" title="仅当前战斗出战且光环等级大于25的成员，按等级降序；选择格式：等级：名字（序号） · 职业" onchange="onAuraInput('+b+','+ci+',this.value)">'+options+'</select>'+
+        (invalid?'<div class="aura-invalid-note">已保留原配置，请重新选择</div>':'')+'</td>';
+    }).join('');
+    const professions = '<td class="aura-level-label">出战职业</td>'+AURA_CONFIG_COLS.map(function(col,ci) {
+      const person=auraMemberByIndex(vals[ci]);
+      return '<td class="aura-profession-cell">'+escHtml(person ? displayMemberProfession(person) || '未选职业' : '—')+'</td>';
+    }).join('');
+    const levels = '<td class="aura-level-label">等级</td>'+AURA_CONFIG_COLS.map(function(col,ci) {
+      const person=auraMemberByIndex(vals[ci]);
+      return '<td class="aura-level-cell" id="aura-lv-'+b+'-'+ci+'">'+(person?memberAuraLevel(person,col.key):'—')+'</td>';
+    }).join('');
+    html += '<div class="aura-config-block"><div class="aura-config-title">'+escHtml(t('battleTrial'))+' '+(b+1)+'</div><table class="aura-config-table"><thead><tr>'+head+'</tr></thead><tbody><tr>'+cells+'</tr><tr>'+professions+'</tr><tr>'+levels+'</tr></tbody></table></div>';
   }
   area.innerHTML = html;
+  area.scrollTop = scrollTop; area.scrollLeft = scrollLeft;
 }
-// 输入序号 → 存储并更新第三行对应单元格的玩家 name（不整体重渲染，保持输入焦点）。
 function onAuraInput(b, ci, raw) {
-  if (!state.auraConfigValues[b]) state.auraConfigValues[b] = [null, null, null, null, null];
-  const s = String(raw == null ? '' : raw).trim();
-  const n = s === '' ? null : Math.floor(Number(s));
-  const valid = n !== null && Number.isFinite(n) && !!auraMemberByIndex(n);
-  state.auraConfigValues[b][ci] = valid ? n : null;
-  try { localStorage.setItem('mwi_aura_config_values', JSON.stringify(state.auraConfigValues)); } catch(e) {}
-  const cell = document.getElementById('aura-name-' + b + '-' + ci);
-  if (cell) {
-    const p = valid ? auraMemberByIndex(n) : null;
-    cell.textContent = p ? p.name : '';
-  }
-  const lvCell = document.getElementById('aura-lv-' + b + '-' + ci);
-  if (lvCell) {
-    const p = valid ? auraMemberByIndex(n) : null;
-    const lv = p ? memberAuraLevel(p, AURA_CONFIG_COLS[ci].key) : 0;
-    lvCell.textContent = lv ? String(lv) : '';
-  }
-  const battleCell = document.getElementById('aura-assignment-' + b + '-' + ci);
-  if (battleCell) battleCell.innerHTML = auraMemberBattleHtml(valid ? auraMemberByIndex(n) : null);
+  if (!isGuildLeader()) return;
+  if (!Number.isInteger(b) || b<0 || b>1 || !AURA_CONFIG_COLS[ci]) return;
+  const text = String(raw == null ? '' : raw).trim();
+  const value = text === '' ? null : Number(text);
+  if (value !== null && !auraCandidates(b,ci).some(row=>row.index === value)) return;
+  if (!state.auraConfigValues[b]) state.auraConfigValues[b] = [null,null,null,null,null];
+  state.auraConfigValues[b][ci] = value;
+  try {localStorage.setItem('mwi_aura_config_values',JSON.stringify(state.auraConfigValues));} catch (_) {}
+  renderAuraConfigArea();
 }
+
 
 // ══ 光环数据模式（展示分配的子模式，与其他子模式互斥）══
 // 所有成员的光环等级表：序号 | 角色名 | 8 个光环（表头只显示 ICON，不显示文字）。
@@ -6900,7 +6883,7 @@ function renderScoreEstimateTableBody(tbody) {
     return '<tr>'+
       '<td class="idx-cell">'+rowIdx+'</td>'+
       '<td class="assign-cell '+est.assignClass+'">'+est.assignContent+'</td>'+
-      '<td class="name-cell">'+escHtml(p.name)+'</td>'+
+      '<td class="name-cell member-name-with-time">'+escHtml(p.name)+memberUpdatedHtml(p)+'</td>'+ 
       levelScoreCell+
       levelNeededCell+
       levelRatioCell+
@@ -7039,7 +7022,7 @@ function renderAssignmentTableBody(tbody) {
     return '<tr>'+
       '<td class="idx-cell">'+rowIdx+'</td>'+
       '<td class="assign-cell '+assignClass+'">'+assignContent+'</td>'+
-      '<td class="name-cell">'+escHtml(p.name)+'</td>'+
+      '<td class="name-cell member-name-with-time">'+escHtml(p.name)+memberUpdatedHtml(p)+'</td>'+ 
       trialCells+
     '</tr>';
   }).join('');
@@ -7112,7 +7095,7 @@ function renderMemberTable() {
     return '<tr>'+
       idxCell +
       '<td class="assign-cell '+assignClass+'">'+assignContent+'</td>'+
-      '<td class="name-cell"><input type="text" value="'+escHtml(p.name)+'" onchange="updateMemberName('+p.id+',this.value)"></td>'+
+      '<td class="name-cell member-name-with-time"><input type="text" value="'+escHtml(p.name)+'" onchange="updateMemberName('+p.id+',this.value)">'+memberUpdatedHtml(p)+'</td>'+ 
       skillCells + loadoutCell + equipCells +
       '<td><button class="btn btn-sm btn-danger" onclick="removeMember('+p.id+')">'+t('deleteBtn')+'</button></td>'+
     '</tr>';
@@ -7905,6 +7888,7 @@ function saveData() {
   const fixedLife = refreshLockedLifeResults();
   const data = JSON.stringify({ guild:state.guild, members:state.members, trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) });
   try { localStorage.setItem(getStorageKey(), data); } catch(e) {}
+  refreshMemberUpdatedTimes();
   markDirty();
   if (fixedLife) renderAssignmentResults();
 }
@@ -7973,6 +7957,96 @@ function closeUploadSuccessModal() {
   const o = document.getElementById('upload-success-overlay');
   if (o) o.remove();
 }
+
+// BEGIN CALCULATOR DATA DETAILS
+// 成员时间与数据体积仅供查看，不写入分配或上传内容。
+function memberUpdatedHtml(person) {
+  const stamp = Number(person && person._ts);
+  const date = new Date(stamp);
+  const valid = stamp > 0 && Number.isFinite(date.getTime());
+  const pad = n => String(n).padStart(2, '0');
+  const full = valid ? date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) : '暂无时间记录';
+  return '<small class="member-updated" data-member-update="'+escHtml(person.id)+'" title="'+escHtml('成员资料最后更新时间：'+full)+'">'+escHtml(full)+'</small>';
+}
+function refreshMemberUpdatedTimes() {
+  if (!document.querySelectorAll) return;
+  const members = new Map((state.members || []).map(p => [String(p.id), p]));
+  document.querySelectorAll('[data-member-update]').forEach(function(node) {
+    const person = members.get(node.getAttribute('data-member-update'));
+    if (person) node.outerHTML = memberUpdatedHtml(person);
+  });
+}
+function dataJsonBytes(value) {
+  return new TextEncoder().encode(JSON.stringify(value === undefined ? null : value)).length;
+}
+function dataSizeSummary(data, planner) {
+  const memberData = {members:data.members || [], trials:data.trials || [], plan:data.plan || null, profs:data.profs || null};
+  const memberBytes = dataJsonBytes(memberData);
+  const plannerBytes = Array.isArray(planner) ? dataJsonBytes(planner) : null;
+  const plan = {...(memberData.plan || {})};
+  const skills = plan.s || {}, auras = plan.au || {};
+  delete plan.s; delete plan.au;
+  const components = [
+    ['成员个人资料', dataJsonBytes(memberData.members)],
+    ['试炼配置', dataJsonBytes(memberData.trials)],
+    ['排刀分配', dataJsonBytes(memberData.plan ? plan : null)],
+    ['技能设置', dataJsonBytes(skills)],
+    ['光环携带设置', dataJsonBytes(auras)],
+    ['职业数据', dataJsonBytes(memberData.profs)]
+  ];
+  // 分类拆出对象时会改变 JSON 外壳开销，因此不把分类近似值冒充可加总的精确值。
+  const largest = memberData.members.map(p => ({name:p.name || '', id:p.id, bytes:dataJsonBytes(p)}))
+    .sort((a,b) => b.bytes-a.bytes).slice(0,10);
+  const plannerParts = Array.isArray(planner) ? ['skills','items','abilities','rooms','shrines','achievements','consumableStock','loadouts','currentCombat','labyrinth','communityBuffs']
+    .map(key => [key, planner.reduce((sum,row) => sum+(row[key] === undefined ? 0 : dataJsonBytes(row[key])),0)]) : [];
+  return {memberBytes, plannerBytes, totalBytes:plannerBytes === null ? null : memberBytes+plannerBytes,
+    components, largest, plannerParts, members:memberData.members.length, snapshots:Array.isArray(planner)?planner.length:null};
+}
+function closeDataSizeDialog() {
+  document.getElementById('data-size-overlay')?.remove();
+}
+function renderDataSizeReport(overlay, data, planner, note) {
+  const report = dataSizeSummary(data, planner);
+  const amount = value => value === null ? '未读取' : formatBytes(value)+'（'+value.toLocaleString()+' 字节）';
+  const row = (name,value) => '<tr><td>'+escHtml(name)+'</td><td>'+escHtml(amount(value))+'</td></tr>';
+  const labels = {skills:'技能与经验',items:'装备库存',abilities:'能力等级',rooms:'房屋',shrines:'公会增益',achievements:'成就',consumableStock:'消耗品库存',loadouts:'战斗配装',currentCombat:'当前战斗配置',labyrinth:'迷宫配置',communityBuffs:'社区增益'};
+  overlay.innerHTML = '<div class="modal-dialog data-size-dialog">'+
+    '<div class="modal-title"><span>数据大小</span><button class="modal-close" onclick="closeDataSizeDialog()">&times;</button></div>'+
+    '<p class="data-size-note" role="status">'+escHtml(note)+'</p>'+
+    '<table class="data-size-table"><tbody>'+row('总数据 = 成员总数据 + 柆雨模拟器数据',report.totalBytes)+
+    row('成员总数据（'+report.members+' 人，含试炼配置与设置）',report.memberBytes)+
+    row('柆雨模拟器数据（'+(report.snapshots === null ? '未读取' : report.snapshots+' 份快照')+'）',report.plannerBytes)+'</tbody></table>'+
+    '<details open><summary>成员总数据细分</summary><table class="data-size-table"><tbody>'+report.components.map(pair=>row(...pair)).join('')+'</tbody></table></details>'+
+    (planner ? '<details><summary>柆雨模拟器数据细分</summary><table class="data-size-table"><tbody>'+report.plannerParts.map(([key,value])=>row(labels[key],value)).join('')+'</tbody></table></details>' : '')+
+    '<details><summary>资料体积最大的成员（最多 10 人）</summary><table class="data-size-table"><tbody>'+report.largest.map(p=>row(p.name+' · 序号 '+p.id,p.bytes)).join('')+'</tbody></table></details>'+
+    '<p class="data-size-note">统计未压缩 JSON 的 UTF-8 字节数。成员总数据包含成员资料、试炼、排刀、技能、光环及职业设置；总数据按两大部分相加。分项单独序列化，外壳开销略有差异，不能直接相加。此处不代表云端加密文件、历史记录或传输流量的实际大小。</p>'+
+    '<div class="modal-actions"><button class="btn" onclick="closeDataSizeDialog()">关闭</button></div></div>';
+}
+async function showDataSizeDialog() {
+  closeDataSizeDialog();
+  const overlay = document.createElement('div');
+  overlay.id = 'data-size-overlay'; overlay.className = 'modal-overlay';
+  overlay.onclick = event => {if(event.target === overlay) closeDataSizeDialog();};
+  document.body.appendChild(overlay);
+  renderDataSizeReport(overlay,state,null,'当前页面数据；正在检查云端读取配置…');
+  const options = guildWebOptions();
+  const password = guildWebAdminInputValue();
+  if (!options.api || !options.token || !options.guild || !password) {
+    renderDataSizeReport(overlay,state,null,'当前页面数据。读取全部云端数据需在共享设置中保存云函数地址、口令和管理员密码；模拟器数据尚未读取，不计为零。');
+    return;
+  }
+  const signature = guildWebAdminSignature(options.api,options.guild);
+  try {
+    const result = await createGuildCloudTransport({...options,readerAdmin:password}).read(['trials-all','planner']);
+    if (document.getElementById(overlay.id) !== overlay) return;
+    if (signature !== guildWebAdminSignature()) throw new Error('读取期间公会或云函数配置已切换，请重新打开');
+    renderDataSizeReport(overlay,result.datasets,result.datasets.planner || [],'云端最新数据 · '+new Date().toLocaleString()+'。仅查看大小，不覆盖当前页面的编辑或分配。');
+  } catch (error) {
+    if (document.getElementById(overlay.id) === overlay) renderDataSizeReport(overlay,state,null,'云端读取失败：'+feedbackZh(error.message)+'。以下仅为当前页面数据，模拟器大小未知。');
+  }
+}
+
+// END CALCULATOR DATA DETAILS
 
 // 把字节数格式化为可读文本（B / KB / MB）。
 function formatBytes(bytes) {
