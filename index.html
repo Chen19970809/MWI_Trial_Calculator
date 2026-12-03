@@ -1235,6 +1235,8 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
 
 
 
+
+
 // 版本号：发版时改这里即可（显示在标题“MWI 试炼计算器”后面）。
 const APP_VERSION = '1.0.0';
 
@@ -8087,6 +8089,18 @@ function guildWebUseAdmin(session) {
   guildWebAdmin = session;
   if (session.value) localStorage.setItem('mwi_is_leader', '1');
 }
+async function guildWebInitializeSpace(session, options) {
+  if (!session.value) return;
+  const client = createGuildCloudTransport(options);
+  try {
+    // Check separately so older deployed functions also give an actionable message.
+    await client.call({ action: 'roster-get' }, { Authorization: 'Bearer ' + session.value });
+    return await client.call({ action: 'initialize-space', bin: options.bin, password: options.password }, { Authorization: 'Bearer ' + session.value });
+  } catch (error) {
+    if (error.status === 403 && /名单|roster/i.test(error.message)) throw new Error('管理员密码已验证，但云端尚无公会成员名单。请先在KUNPO插件点击“上传成员名单”，填写管理员密码并上传成功后，再回网页保存设置并获取数据。');
+    throw error;
+  }
+}
 async function guildWebAdminPassword() {
   const value = guildWebAdminInputValue();
   if (value) return value;
@@ -8126,6 +8140,7 @@ async function guildWebPutRecord(data) {
 }
 
 // END GUILD CLOUD WEB
+
 
 
 
@@ -8527,10 +8542,11 @@ async function saveShareCosConfig() {
   const button = document.getElementById('share-save'); if (button) button.disabled = true;
   try {
     const session = await guildWebCheckAdmin(admin, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
+    await guildWebInitializeSpace(session, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
     localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
     guildWebUseAdmin(session); rememberSharedConnection(); saveData();
     closeShareDialog(); syncMemberViewTabs(); renderAll(); updateConnectionStatus(); renderExportScriptLinks();
-    alert(t('cosConfigSaved'));
+    alert(session.value ? '云函数配置已保存，共享空间已初始化，可以点击“获取”读取数据。' : t('cosConfigSaved'));
   } catch (error) { alert(error.message || String(error)); }
   finally { if (button) button.disabled = false; }
 }
