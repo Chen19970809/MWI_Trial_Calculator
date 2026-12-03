@@ -1148,10 +1148,6 @@ const feedbackChinese = Object.assign(Object.create(null), {
   'Trials must be an array': '试炼配置必须为列表',
   'Invalid profession catalog': '公共职业目录格式不正确',
   'No changes': '没有需要保存的变更',
-  'Previous warehouse listing failed': '原仓库数据目录读取失败',
-  'Invalid previous warehouse key': '原仓库数据路径不正确',
-  'Previous warehouse read failed': '原仓库数据读取失败',
-  'Previous warehouse identity mismatch': '原仓库数据与当前角色不一致',
   'Read scope denied': '没有读取所选数据的权限',
   'Read key does not match credential': '读取公钥与授权不一致，请重新获取数据',
   'Invalid request ID': '请求标识不正确，请刷新后重试',
@@ -1160,8 +1156,6 @@ const feedbackChinese = Object.assign(Object.create(null), {
   'Invalid read pagination': '读取分页参数不正确',
   'Response too large; reduce page size': '本次返回数据超过4MB，请减少每页人数后重试',
   'Invalid trial state': '试炼总数据格式不正确',
-  'Invalid legacy record': '原共享记录格式不正确',
-  'Legacy record exceeds limit': '原共享记录解压后超过大小限制，无法导入',
   'V2 API has not been enabled': '新版接口尚未启用，请在云函数中设置MWI_V2_ENABLED=1',
   'Use POST for V2 API': '新版接口需要使用正确的提交方式，请更新插件或网页',
   'Missing COS credentials': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
@@ -1169,8 +1163,6 @@ const feedbackChinese = Object.assign(Object.create(null), {
   'Invalid JSON': '提交的数据无法解析，请检查数据格式',
   'Invalid request': '请求格式不正确',
   'Unknown V2 action': '不支持此操作，请更新插件、网页和云函数',
-  'Legacy upload replaced by member-upload / trial-update': '旧版整包上传接口已停用，请更新云函数、插件和网页后重试',
-  'Legacy API disabled; use scoped V2 credentials': '旧接口已关闭，请使用新版插件和网页',
   'invalid X-Auth': '云函数访问口令不正确，请检查共享设置',
   'missing COS credential': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
   'NoSuchKey': '云端尚无对应数据，请先由管理员初始化',
@@ -1232,6 +1224,19 @@ const alert = value => window.alert(feedbackZh(value));
 const confirm = value => window.confirm(feedbackZh(value));
 const prompt = (message, value) => window.prompt(feedbackZh(message), value);
 // END CHINESE FEEDBACK
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -1304,7 +1309,7 @@ const I18N = {
     deleteBtn:'删', selectEquip:'选择装备', searchEquip:'搜索装备...',
     enhanceLevel:'强化等级', clear:'清除', cancel:'取消', confirm:'确认',
     noEquip:'未选择装备', passes:'次通关', people:'人', offlineMode:'离线模式',
-    adminPassword:'管理员密码（选填）', adminPasswordPlaceholder:'管理排刀或公共设置时填写', adminPasswordHint:'保存时验证管理员密码，仅当前页面有效。下次进入网页会自动获取全部试炼数据。', adminPasswordInvalid:'管理员密码不正确，请核对后重试',
+    adminPassword:'管理员密码（选填）', adminPasswordPlaceholder:'管理排刀或公共设置时填写', adminPasswordHint:'管理员密码按云函数地址和公会保存在当前浏览器，下次自动使用。进入网页自动获取全部试炼数据。', adminPasswordInvalid:'管理员密码不正确，请核对后重试',
     connected:'已连接', guildName:'公会名称', password:'访问密码（用于读取共享数据）',
     
     pullData:'获取', pullTooltip:'从云端拉取当前公会最新数据。个人端必须先获取才能上传，避免覆盖别人。',
@@ -1364,14 +1369,14 @@ const I18N = {
     backupInfo:'文件：{name}（{size}）\n公会：{guild}　成员 {members} 位　试炼 {trials} 条',
     backupInvalid:'备份文件格式不正确：需要包含 members 数组',
     backupCloudHint:'公会 {guild} · 共享空间 {space}\n上传由新版云函数验证并合并。', backupMode:'导入方式', backupModeMerge:'合并（按角色名，谁新用谁）', backupModeReplace:'覆盖（整份替换）',
-    backupBin:'云端空间 binId', backupPwd:'公会密码', backupPwdReady:'本次会话已有密钥，可留空',
+    backupBin:'云端空间 binId', backupPwd:'公会密码', backupPwdReady:'本次会话已有访问密码，可留空',
     backupImportLocal:'仅导入本地', backupImportUpload:'导入并上传到腾讯桶',
     backupNoApi:'上传到腾讯桶需要填写云函数地址', backupNeedBin:'请填写云端空间 binId', backupNeedPwd:'请填写公会密码（用于加密上传）',
     backupImported:'备份已导入本地', backupUploaded:'备份已导入并上传到腾讯云 COS', backupFail:'备份导入失败',
     pullDataCos:'获取', pullTooltipCos:'从腾讯云 COS 拉取当前公会最新数据（经云函数中转，数据保持加密）',
     uploadDataCos:'上传', uploadTooltipCos:'上传修改的数据，由云端检查权限并合并；个人只更新本人资料',
     cosNeedApi:'请先在「共享」中填写并保存云函数地址',
-    cosNoKey:'缺少解密密钥：请用带 pwd 参数的分享链接打开页面', cosPullOk:'已从腾讯云 COS 拉取最新数据',
+    cosPullOk:'已获取最新公会数据',
     cosNoData:'腾讯桶里还没有这份数据（对象不存在）',
     downloadBackup:'下载备份', downloadBackupTooltip:'把当前公会数据导出成 backup.json（含 guild / members / trials / plan）保存到本地',
     backupDownloaded:'备份已导出：{name}\n成员 {n} 位',
@@ -1469,7 +1474,7 @@ const I18N = {
     deleteBtn:'Del', selectEquip:'Select Equipment', searchEquip:'Search equipment...',
     enhanceLevel:'Enhancement Level', clear:'Clear', cancel:'Cancel', confirm:'Confirm',
     noEquip:'No equipment selected', passes:'passes', people:'people', offlineMode:'Offline',
-    adminPassword:'Administrator Password (optional)', adminPasswordPlaceholder:'For assignments and shared settings', adminPasswordHint:'Validated on save, for this page session only. Trial data is fetched automatically when you open the page.', adminPasswordInvalid:'Incorrect administrator password',
+    adminPassword:'Administrator Password (optional)', adminPasswordPlaceholder:'For assignments and shared settings', adminPasswordHint:'Administrator password is saved for this cloud endpoint and guild in this browser. Trial data loads automatically.', adminPasswordInvalid:'Incorrect administrator password',
     connected:'Connected', guildName:'Guild Name', password:'Access Password (shared data reading)',
     
     pullData:'Pull', pullTooltip:'Fetch the latest guild data from cloud. Members must pull before uploading, to avoid overwriting others.',
@@ -1529,14 +1534,14 @@ const I18N = {
     backupInfo:'File: {name} ({size})\nGuild: {guild}　Members: {members}　Trials: {trials}',
     backupInvalid:'Invalid backup file: a members array is required',
     backupCloudHint:'Guild {guild} · shared space {space}\nUploads are validated and merged by the cloud function.', backupMode:'Import mode', backupModeMerge:'Merge (by name, newest wins)', backupModeReplace:'Replace (overwrite everything)',
-    backupBin:'Cloud binId', backupPwd:'Guild password', backupPwdReady:'Session key already loaded, can be left blank',
+    backupBin:'Cloud binId', backupPwd:'Guild password', backupPwdReady:'Session access password is available; may be left blank',
     backupImportLocal:'Import locally only', backupImportUpload:'Import and upload to COS',
     backupNoApi:'Uploading to COS requires the Cloud Function URL', backupNeedBin:'Please enter the cloud binId', backupNeedPwd:'Please enter the guild password (used for encryption)',
     backupImported:'Backup imported locally', backupUploaded:'Backup imported and uploaded to Tencent Cloud COS', backupFail:'Backup import failed',
     pullDataCos:'Pull (COS)', pullTooltipCos:'Fetch the latest guild data from Tencent Cloud COS (via the Cloud Function; data stays encrypted)',
     uploadDataCos:'Upload (COS)', uploadTooltipCos:'Submit changes for server validation and merging; members update only their own profile',
     cosNeedApi:'Save the Cloud Function URL in Share settings first',
-    cosNoKey:'Missing decryption key: open the page with a share link that includes the pwd parameter', cosPullOk:'Latest data pulled from Tencent Cloud COS',
+    cosPullOk:'Latest guild data fetched',
     cosNoData:'No such object in the COS bucket yet',
     downloadBackup:'Download Backup', downloadBackupTooltip:'Export the current guild data to backup.json (guild / members / trials / plan)',
     backupDownloaded:'Backup exported: {name}\nMembers: {n}',
@@ -2504,7 +2509,6 @@ let state = {
   assignment: null,
   result: null,
   binId: null,
-  encKey: null,
   pwd: '',
   isShared: false,
   // 配装列表头选中的 settingSuffix（PascalCase，如 Milking/Foraging/…/Goblin），
@@ -5459,7 +5463,7 @@ window.addEventListener('scroll', function(ev) {
 // 《发布试炼》按钮：构建 plan → 本地保存 → 走统一的上传通道（含大小确认弹窗）。
 async function publishDisplayPlan() {
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
-  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return; }
+  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return; }
   const input = document.getElementById('display-plan-deadline-input');
   const raw = input ? String(input.value || '').trim() : '';
   const dl = new Date(raw);
@@ -5476,14 +5480,14 @@ async function publishDisplayPlan() {
   renderDisplaySettings();
   renderBattleTrialOptions(); // 统计块切换为排刀数据
   renderDisplayArea();
-  const ok = await uploadToServerAuto();
+  const ok = await uploadToServerAuto('plan');
   if (ok) alert(t('planPublished').replace('{t}', formatPlanDeadline(state.plan.t)));
 }
 // 《调整技能》：发布试炼后，单独微调技能设置(s)与光环设置(au)并上传，
 // 保留原排刀的截止时间(t)/成员分配(m)/试炼映射(k)，避免重新选截止时间、也不会改动生活/战斗分配。
 async function adjustSkillAura() {
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
-  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return; }
+  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return; }
   if (!state.plan || !state.plan.t) { alert(t('adjustNeedPlan')); return; }
   const base = state.plan;
   // 技能配置：按战斗1/战斗2 拆分（s[战斗slug][职业]），仅光环非空的职业
@@ -5500,7 +5504,7 @@ async function adjustSkillAura() {
   state.plan = Object.assign({}, base, { _ts: Date.now(), s: s, au: au, bi: planBattleTrialIcons(base) });
   saveData();
   renderDisplaySettings();
-  const ok = await uploadToServerAuto();
+  const ok = await uploadToServerAuto('skills');
   if (ok) alert(t('adjustOk'));
 }
 // 展示设置行的排刀状态文字。
@@ -7604,6 +7608,7 @@ function computeMergedMembers(membersData) {
     if (nm && parsedByName[nm]) {
       const np = parsedByName[nm];
       np.id = old.id; // 关键：沿用旧 id，UI 里 index 不动
+      preserveCloudMemberMetadata(np, old);
       auraChanges += countAuraChanges(old.auras, np.auras);
       merged.push(np);
       delete parsedByName[nm];
@@ -7938,12 +7943,20 @@ function slimMemberForUpload(p) {
   return np;
 }
 
+// Imported game profiles do not contain the V2 identity and conflict baseline.
+// Keep the baseline the user edited against; a refresh must not silently rebase stale edits.
+function preserveCloudMemberMetadata(target, source) {
+  for (const key of ['characterId', 'server', 'revision', '_cloudBaseline']) {
+    if (source[key] !== undefined && target[key] === undefined) target[key] = source[key];
+  }
+}
+
 // 上传统一交给新版云函数，由服务端核对权限并合并字段。
-async function uploadToServerAuto() { return uploadToServerCos(); }
+async function uploadToServerAuto(scope) { return uploadToServerCos(scope); }
 
 function showUploadSuccessModal(message) {
   message = feedbackZh(message);
-  const overlay = document.createElemenfeedbackZh(t('div'));
+  const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.id = 'upload-success-overlay';
   overlay.onclick = (e) => { if (e.target === overlay) closeUploadSuccessModal(); };
@@ -7973,7 +7986,7 @@ function formatBytes(bytes) {
 // 返回 Promise<boolean>：true = 确认上传，false = 取消上传。
 function showUploadConfirmModal(sizeBytes) {
   return new Promise((resolve) => {
-    const overlay = document.createElemenfeedbackZh(t('div'));
+    const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     overlay.id = 'upload-confirm-overlay';
     const done = (ok) => {
@@ -8004,7 +8017,8 @@ function getCosToken() { try { return localStorage.getItem('mwi_cos_token') || '
 // BEGIN GUILD CLOUD WEB
 // Shared browser/userscript transport. Session credentials and private keys stay in memory.
 function createGuildCloudTransport(config) {
-  let session = null;
+  const sessions = new Map(), openings = new Map();
+  let keyPair = null;
   const utf8 = value => new TextEncoder().encode(value);
   const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
   const base64 = value => { let out = ''; for (const byte of new Uint8Array(value)) out += String.fromCharCode(byte); return btoa(out); };
@@ -8023,25 +8037,32 @@ function createGuildCloudTransport(config) {
   }
   async function call(body, extraHeaders = {}) { try { return await request(body, extraHeaders); } catch (error) { throw feedbackError(error); } }
   async function open(parts) {
-    const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
+    const signature = [...new Set(parts)].sort().join('|');
+    if (openings.has(signature)) return openings.get(signature);
+    const pending = (async () => {
+    if (!keyPair) keyPair = crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']).catch(error => { keyPair = null; throw error; });
+    const pair = await keyPair;
     const encoded = base64(await crypto.subtle.exportKey('spki', pair.publicKey));
     const publicKey = '-----BEGIN PUBLIC KEY-----\n' + encoded.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----';
     const result = config.readerAdmin
       ? await call({ action: 'grant', type: 'reader', parts, publicKey }, { Authorization: 'Bearer ' + config.readerAdmin })
-      : await call({ action: 'reader-open', bin: config.bin, password: config.password, parts, publicKey });
+      : await call({ action: 'reader-open', bin: config.bin, password: config.password, parts, publicKey, ...(config.actor ? {actor:config.actor} : {}) });
     const claim = JSON.parse(new TextDecoder().decode(bytes(result.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))));
-    session = { ...result, pair, publicKey, jti: claim.jti, parts: [...parts] };
+    const session = { ...result, pair, publicKey, jti: claim.jti, parts: [...parts] };
+    sessions.set(signature, session);
     return session;
+    })();
+    openings.set(signature, pending);
+    try { return await pending; } finally { if (openings.get(signature) === pending) openings.delete(signature); }
   }
   async function readEncrypted(parts = ['trials-all'], selection = {}) {
-    let reader = session;
-    if (!reader || reader.expiresAt <= Date.now() + 30000 || parts.some(part => !reader.parts.includes(part))) reader = await open(parts);
+    const reader = [...sessions.values()].find(session => session.expiresAt > Date.now() + 30000 && parts.every(part => session.parts.includes(part))) || await open(parts);
     let offset = 0, combined = null, rosterRevision = null;
     do {
       const requestId = base64(crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, '_');
       let envelope;
       try { envelope = await call({ action: 'read', parts, publicKey: reader.publicKey, requestId, offset, limit: 20, ...selection }, { Authorization: 'Bearer ' + reader.token }); }
-      catch (error) { if (error.status === 401) session = null; throw error; }
+      catch (error) { if (error.status === 401) for (const [signature, session] of sessions) if (session.token === reader.token) sessions.delete(signature); throw error; }
       const aad = 'mwi-guild-v2|' + reader.jti + '|' + requestId;
       if (envelope.algorithm !== 'RSA-OAEP-256+A256GCM' || envelope.requestId !== requestId || envelope.aad !== aad) throw new Error('云端加密响应不匹配');
       const rawKey = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, reader.pair.privateKey, bytes(envelope.wrappedKey));
@@ -8061,7 +8082,13 @@ function createGuildCloudTransport(config) {
     } while (offset !== null);
     return combined;
   }
-  async function read(parts = ['trials-all'], selection = {}) { try { return await readEncrypted(parts, selection); } catch (error) { throw feedbackError(error); } }
+  async function read(parts = ['trials-all'], selection = {}) {
+    try { return await readEncrypted(parts, selection); }
+    catch (error) {
+      if(error.status===401){try{return await readEncrypted(parts,selection);}catch(retryError){throw feedbackError(retryError);}}
+      throw feedbackError(error);
+    }
+  }
   return { call, read };
 }
 
@@ -8076,10 +8103,13 @@ function guildWebClient() {
   return guildWebCache.client;
 }
 function guildWebAdminSignature(api = getCosApiBase(), guild = state.guild) { return JSON.stringify([String(api).replace(/\/+$/, ''), String(guild || '').trim().toUpperCase()]); }
-function guildWebAdminInputValue() { return guildWebAdmin.signature === guildWebAdminSignature() ? guildWebAdmin.value : ''; }
+function guildWebStoredAdmin(signature) {
+  try { return JSON.parse(localStorage.getItem('mwi_admin_passwords_v2') || '{}')[signature] || ''; } catch (_) { return ''; }
+}
+function guildWebAdminInputValue() { const signature = guildWebAdminSignature(); return guildWebAdmin.signature === signature && guildWebAdmin.value ? guildWebAdmin.value : guildWebStoredAdmin(signature); }
 async function guildWebCheckAdmin(value, options) {
   const signature = guildWebAdminSignature(options.api, options.guild);
-  const password = String(value || '').trim();
+  const password = String(value || guildWebStoredAdmin(signature) || '').trim();
   if (!password) return guildWebAdmin.signature === signature ? guildWebAdmin : { signature, value: '' };
   try { await createGuildCloudTransport(options).call({ action: 'admin-check' }, { Authorization: 'Bearer ' + password }); }
   catch (error) { if (error.status === 403) throw new Error(t('adminPasswordInvalid')); throw error; }
@@ -8087,7 +8117,14 @@ async function guildWebCheckAdmin(value, options) {
 }
 function guildWebUseAdmin(session) {
   guildWebAdmin = session;
-  if (session.value) localStorage.setItem('mwi_is_leader', '1');
+  if (session.value) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem('mwi_admin_passwords_v2') || '{}'); } catch (_) { saved = {}; }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+    saved[session.signature] = session.value;
+    localStorage.setItem('mwi_admin_passwords_v2', JSON.stringify(saved));
+    localStorage.setItem('mwi_is_leader', '1');
+  }
 }
 async function guildWebInitializeSpace(session, options) {
   if (!session.value) return;
@@ -8103,7 +8140,10 @@ async function guildWebInitializeSpace(session, options) {
 }
 async function guildWebAdminPassword() {
   const value = guildWebAdminInputValue();
-  if (value) return value;
+  if (value) {
+    if (guildWebAdmin.signature !== guildWebAdminSignature() || guildWebAdmin.value !== value) guildWebUseAdmin(await guildWebCheckAdmin(value, guildWebOptions()));
+    return value;
+  }
   openShareDialog();
   document.getElementById('share-admin-password')?.focus();
   throw new Error('请在共享设置中填写管理员密码并保存');
@@ -8120,12 +8160,97 @@ function readSharedConnection() {
 }
 async function guildWebReadRecord() {
   const result = await guildWebClient().read(['trials-all']);
-  return { guild: result.guild, ...result.datasets, _cloudSharedBaseline: result._cloudSharedBaseline };
+  return { guild: result.guild, ...result.datasets, _cloudSharedBaseline: result._cloudSharedBaseline, _cloudRosterRevision: result.pagination?.rosterRevision };
 }
-async function guildWebPutRecord(data) {
+function guildWebCanonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(guildWebCanonical).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + guildWebCanonical(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+}
+async function guildWebHash(value) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(typeof value === 'string' ? value : guildWebCanonical(value)));
+  return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+async function guildWebChangedFields(values, baseline) {
+  const changed = {};
+  for (const [key, value] of Object.entries(values)) if (await guildWebHash(value) !== baseline?.[key]) changed[key] = value;
+  return changed;
+}
+async function guildWebAdminCalls(data, scope = 'all') {
+  const calls = [], changes = {}, baseline = data._cloudSharedBaseline || {}, shared = {};
+  const full = ['all', 'settings'].includes(scope);
+  if (full || scope === 'plan') {
+    if (Array.isArray(data.trials)) shared.trials = data.trials;
+    if (data.plan) shared.plan = Object.fromEntries(['t', 'm', 'k', 'bi','publishedAt'].filter(key => data.plan[key] !== undefined).map(key => [key, data.plan[key]]));
+  }
+  if ((full || ['plan', 'skills'].includes(scope)) && data.plan) { shared.skills = data.plan.s || {}; shared.auras = data.plan.au || {}; }
+  if ((full || scope === 'professions') && data.profs?.list) shared.profs = data.profs.list;
+  for (const [part, value] of Object.entries(await guildWebChangedFields(shared, baseline))) changes[part] = { set: part === 'plan' ? value : part === 'profs' ? { list: value } : { value } };
+  if(scope==='plan'&&shared.plan)changes.plan={set:shared.plan};
+  if (Object.keys(changes).length) {
+    const relevant = Object.fromEntries(Object.keys(changes).filter(part => baseline[part] !== undefined).map(part => [part, baseline[part]]));
+    calls.push({ action: 'shared-update', observedAt: Date.now(), ...(scope==='plan'?{publishPlan:true}:{}), ...(Object.keys(relevant).length === Object.keys(changes).length ? { baseline: relevant } : {}), changes });
+  }
+  const profiles = ['all', 'members'].includes(scope), professions = full || scope === 'professions';
+  const allowed = 'levels equipment loadouts houseRoomLevels achievements achievementsValue shrines auras actionTypeBuffs achievementActionTypeBuffsDict'.split(' ');
+  calls.skippedMembers = [];
+  for (const member of data.members || []) {
+    if (!profiles && !professions) break;
+    if (!member.characterId || !member.server) { calls.skippedMembers.push(member.name); continue; }
+    const patch = {};
+    if (profiles) {
+      const profile = Object.fromEntries(allowed.filter(key => member[key] !== undefined).map(key => [key, member[key]]));
+      const changed = await guildWebChangedFields(profile, member._cloudBaseline?.displayProfile || member._cloudBaseline?.profile);
+      if (Object.keys(changed).length) patch.profile = changed;
+    }
+    if (professions) {
+      const values = {};
+      if (Array.isArray(data.profs?.byName?.[member.name])) values.list = data.profs.byName[member.name];
+      if (typeof data.profs?.sel?.[member.name] === 'string') values.selected = data.profs.sel[member.name];
+      const changed = await guildWebChangedFields(values, member._cloudBaseline?.professions);
+      if (Object.keys(changed).length) patch.professions = changed;
+    }
+    if (Object.keys(patch).length) calls.push({ action: 'member-update', server: member.server, characterId: member.characterId, observedAt: Date.now(), ...(member._cloudBaseline ? { baseline: Object.fromEntries(Object.keys(patch).filter(part => member._cloudBaseline[part]).map(part => [part, member._cloudBaseline[part]])) } : {}), patch });
+  }
+  if (['all', 'members'].includes(scope) && data._cloudRosterRevision) {
+    const order = (data.members || []).filter(row => row.characterId && row.server && row.id !== row._cloudBaseline?.displayId).map(row => ({ server: row.server, characterId: row.characterId, displayId: row.id }));
+    if (order.length) calls.push({ action: 'display-order', baseRevision: data._cloudRosterRevision, order });
+  }
+  return calls;
+}
+function guildWebUploadScope() {
+  if (state.profMgrMode) return 'professions';
+  if (state.skillConfigMode || state.auraConfigMode) return 'skills';
+  if (state.memberView === 'members' && !state.displayMode) return 'members';
+  return 'settings';
+}
+async function guildWebRefreshScope(scope) {
+  if (scope === 'all' || scope === 'members') return loadFromCos();
+  try {
+    const remote = await guildWebReadRecord(), baseline = state._cloudSharedBaseline || (state._cloudSharedBaseline = {});
+    const parts = scope === 'skills' ? ['skills','auras'] : scope === 'plan' ? ['trials','plan','skills','auras'] : scope === 'professions' ? ['profs'] : ['trials','plan','skills','auras','profs'];
+    parts.forEach(part => { if (remote._cloudSharedBaseline?.[part] !== undefined) baseline[part] = remote._cloudSharedBaseline[part]; });
+    if (parts.includes('trials')) state.trials = remote.trials;
+    if (parts.includes('plan')) state.plan = remote.plan;
+    else if (parts.includes('skills') && state.plan) { state.plan.s = remote.plan?.s || {}; state.plan.au = remote.plan?.au || {}; }
+    if (parts.includes('profs')) {
+      state.profs = remote.profs;
+      for (const member of state.members || []) {
+        const row = remote.members?.find(row => row.characterId === member.characterId && row.server === member.server);
+        if (row && member._cloudBaseline) member._cloudBaseline.professions = row._cloudBaseline.professions;
+      }
+    }
+    return true;
+  } catch (error) { state.__cosErr = error.message; return false; }
+}
+async function guildWebPutRecord(data, scope = 'all') {
   if (isGuildLeader()) {
     const secret = await guildWebAdminPassword();
-    try { return await guildWebClient().call({ action: 'trial-update', bin: state.binId, password: state.pwd, data }, { Authorization: 'Bearer ' + secret }); }
+    const calls = await guildWebAdminCalls(data, scope);
+    try {
+      for (const body of calls) await guildWebClient().call(body, { Authorization: 'Bearer ' + secret });
+      return { ok: true, updatedRequests: calls.length, skippedMembers: calls.skippedMembers };
+    }
     catch (error) { if (error.status === 403) guildWebAdmin.value = ''; throw error; }
   }
   const name = String(state.selfName || '').trim();
@@ -8153,26 +8278,14 @@ async function guildWebPutRecord(data) {
 
 
 
-async function cosGetRecord() {
-  const data = await guildWebReadRecord();
-  if (!state.encKey) throw new Error('共享空间解密密钥尚未就绪');
-  return { record: await encryptRecord(JSON.stringify(data), state.encKey) };
-}
-async function cosPutRecord(d) {
-  const data = JSON.parse(await decryptRecord({ d }, state.encKey));
-  if (data._cloudSharedBaseline === undefined) data._cloudSharedBaseline = state._cloudSharedBaseline;
-  return { status: 200, json: await guildWebPutRecord(data) };
-}
-
 // 从 COS 拉取并解密进 state（补齐 id、按 id 排序、标记已拉取）
 async function loadFromCos() {
   state.__cosErr = '';
   try {
-    if (!state.encKey) { state.__cosErr = t('cosNoKey'); return false; }
-    const data = await cosGetRecord();
-    if (!data || !data.record || !data.record.d) { state.__cosErr = t('cosNoData'); return false; }
-    const dec = await decryptRecord(data.record, state.encKey);
-    Object.assign(state, JSON.parse(dec));
+    if (!state.pwd) { state.__cosErr = '请填写共享空间访问密码'; return false; }
+    const data = await guildWebReadRecord();
+    if (!data || !Array.isArray(data.members)) { state.__cosErr = t('cosNoData'); return false; }
+    Object.assign(state, data);
     if (Array.isArray(state.members)) {
       let maxId = -1;
       state.members.forEach(p => { if (typeof p.id === 'number' && isFinite(p.id) && p.id > maxId) maxId = p.id; });
@@ -8190,18 +8303,22 @@ async function loadFromCos() {
 }
 
 // V2上传：管理员提交变化字段；成员仅提交本人，由云函数校验并合并。
-async function uploadToServerCos() {
-  if (!state.isShared || !state.binId || !state.encKey) { alert(t('notShared')); return false; }
+async function uploadToServerCos(scope) {
+  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return false; }
   if (!getCosApiBase()) { alert(t('cosNeedApi')); return false; }
   if (isUploading) return false;
   isUploading = true;
+  scope = scope || guildWebUploadScope();
   const btn = document.getElementById('btn-upload-cos'); if (btn) { btn.disabled = true; btn.classList.add('busy'); }
   try {
-    const data = { guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline };
+    const data = { guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline, _cloudRosterRevision: state._cloudRosterRevision };
     if (isGuildLeader() && !await showUploadConfirmModal(new Blob([JSON.stringify(data)]).size)) return false;
-    const result = await guildWebPutRecord(data);
-    clearDirty();
-    const loaded = await loadFromCos();
+    const result = await guildWebPutRecord(data, scope);
+    const loaded = isGuildLeader() ? await guildWebRefreshScope(scope) : await loadFromCos();
+    if (loaded) {
+      if (isGuildLeader() && (await guildWebAdminCalls(state, 'all')).length) markDirty();
+      else clearDirty();
+    }
     if (loaded) { try { renderAll(); } catch (error) { console.error('云端刷新显示失败', error); } }
     if (result.skippedMembers?.length) alert('已上传；以下角色不在当前公会名单内，未写入：' + result.skippedMembers.join('、'));
     if (!loaded) alert('上传成功，重新获取数据失败：' + (state.__cosErr || '请稍后点击获取'));
@@ -8213,7 +8330,7 @@ async function uploadToServerCos() {
 
 // === 备份导入（backup.json → 本地 / 腾讯云 COS）===
 // backup.json 与 saveData() 的输出同构：{ guild, members, trials }。
-// 「仅导入本地」= 写 state + localStorage；「导入并上传」= 复用 encryptRecord 加密后经云函数写入 COS。
+// 「仅导入本地」写入当前浏览器；「导入并上传」通过当前云函数验证并合并。
 let __mwiBackup = null;
 
 function importBackupFile() {
@@ -8259,7 +8376,7 @@ function openBackupImportDialog() {
     .replace('{guild}', d.guild || '-')
     .replace('{members}', (d.members || []).length)
     .replace('{trials}', (d.trials || []).length);
-  const pwdPlaceholder = state.encKey ? t('backupPwdReady') : '';
+  const pwdPlaceholder = state.pwd ? t('backupPwdReady') : '';
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.id = 'backup-import-overlay';
@@ -8354,19 +8471,13 @@ async function runBackupImport(withUpload) {
     if (withUpload) {
       if (!apiBase) { alert(t('backupNoApi')); return; }
       if (!bin) { alert(t('backupNeedBin')); return; }
-      // 填了密码 → 以它为准重新派生；没填 → 复用会话密钥（但仅当公会一致时）
-      let key = null;
-      if (pwd) key = await deriveKey(pwd, guild);
-      else if (state.encKey && state.guild === guild) key = state.encKey;
-      if (!key) { alert(t('backupNeedPwd')); return; }
-      state.encKey = key;
-      if (pwd) state.pwd = pwd;
+            const password = pwd || (state.guild === guild ? state.pwd : '');
+      if (!password) { alert(t('backupNeedPwd')); return; }
+      state.pwd = password;
       state.guild = guild;
       state.binId = bin;
       applyBackupToState(mode);
-      const payload = JSON.stringify({ guild:state.guild, members:(state.members||[]).map(slimMemberForUpload), trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) });
-      const rec = await encryptRecord(payload, key);
-      await cosPutRecord(rec.d);
+      await guildWebPutRecord({ guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline });
       // 已经落桶 = 已同步，dirty 红点与顶栏连接状态都要跟上（applyBackupToState 里的 saveData 会把 dirty 置 true）
       state.isShared = true;
       // 成功上云后，本浏览器默认通道切到 COS：下次「获取」走桶，分享链接自动带 src=cos
@@ -8416,72 +8527,6 @@ function downloadBackup() {
   }
 }
 
-// === Compression (gzip) ===
-// Returns gzipped bytes, or the input unchanged if CompressionStream is unavailable (older browsers).
-async function gzipBytes(bytes) {
-  if (typeof CompressionStream === 'undefined') return bytes;
-  const cs = new CompressionStream('gzip');
-  const writer = cs.writable.getWriter();
-  writer.write(bytes); writer.close();
-  const ab = await new Response(cs.readable).arrayBuffer();
-  return new Uint8Array(ab);
-}
-async function gunzipBytes(bytes) {
-  if (typeof DecompressionStream === 'undefined') return bytes;
-  const ds = new DecompressionStream('gzip');
-  const writer = ds.writable.getWriter();
-  writer.write(bytes); writer.close();
-  const ab = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(ab);
-}
-
-// === Crypto ===
-async function deriveKey(password, salt) {
-  const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode(salt),iterations:100000,hash:'SHA-256'}, keyMaterial, {name:'AES-GCM',length:256}, false, ['encrypt','decrypt']);
-}
-// Chunked base64 to avoid call-stack overflow on large payloads
-function bytesToBase64(bytes) {
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
-}
-function base64ToBytes(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-async function encryptBytes(bytes, key) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, bytes);
-  const combined = new Uint8Array(iv.length + ct.byteLength);
-  combined.set(iv); combined.set(new Uint8Array(ct), iv.length);
-  return bytesToBase64(combined);
-}
-async function decryptBytes(b64, key) {
-  const combined = base64ToBytes(b64);
-  const iv = combined.slice(0, 12); const ct = combined.slice(12);
-  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv}, key, ct));
-}
-// gzip + encrypt. Always compressed. Returns { d }.
-async function encryptRecord(text, key) {
-  const bytes = new TextEncoder().encode(text);
-  const gz = await gzipBytes(bytes);
-  const d = await encryptBytes(gz, key);
-  return { d };
-}
-// Decrypt + gunzip. Returns the original JSON string.
-async function decryptRecord(rec, key) {
-  const bytes = await decryptBytes(rec.d, key);
-  const gz = await gunzipBytes(bytes);
-  return new TextDecoder().decode(gz);
-}
-
 // === Share Dialog ===
 function openShareDialog() {
   closeShareDialog();
@@ -8504,11 +8549,11 @@ function openShareDialog() {
 function closeShareDialog() { const o = document.getElementById('share-overlay'); if (o) o.remove(); }
 function getShareUrl() {
   const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
   url.searchParams.set('guild', state.guild);
   url.searchParams.set('bin', state.binId);
   if (state.pwd) url.searchParams.set('pwd', state.pwd);
-  url.searchParams.delete('src');
-  url.searchParams.delete('mk');
   return url.toString();
 }
 function copyShareUrl() {
@@ -8524,10 +8569,9 @@ async function createShare() {
   const button = document.getElementById('share-save'); if (button) button.disabled = true;
   try {
     const session = await guildWebCheckAdmin(admin, { ...guildWebOptions(), api: apiBase, token, guild });
-    const key = await deriveKey(password, guild);
     localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
     state.guild = guild; if (!state.binId) state.binId = 'mwi-' + Math.random().toString(36).slice(2, 10);
-    state.encKey = key; state.pwd = password; state.isShared = true;
+    state.pwd = password; state.isShared = true;
     localStorage.setItem('mwi_is_leader', '1'); guildWebUseAdmin(session); rememberSharedConnection();
     saveData(); closeShareDialog(); updateConnectionStatus(); renderExportScriptLinks(); syncMemberViewTabs();
     alert(t('shareCreated'));
@@ -8585,6 +8629,7 @@ async function pullFromServer() {
   const localHasDirty = !!state.dirty;
   const localMembersSnap = localHasDirty ? (state.members || []).slice() : null;
   const localTrialsSnap  = localHasDirty ? (state.trials  || []).slice() : null;
+  const localTrialsBaseline = localHasDirty ? state._cloudSharedBaseline?.trials : undefined;
   state.__cosErr = '';
   const ok = await loadFromCos();
   if (!ok) { alert(t('pullFailed') + (state.__cosErr ? '\n' + state.__cosErr : '')); return; }
@@ -8602,6 +8647,7 @@ async function pullFromServer() {
       if (remote) {
         // 本地是"最新编辑 / 刚导入"的版本，用本地覆盖云端；沿用云端稳定 id
         lp.id = remote.id;
+        preserveCloudMemberMetadata(lp, remote);
         const idx = merged.indexOf(remote);
         if (idx >= 0) merged[idx] = lp; else merged.push(lp);
       } else {
@@ -8612,7 +8658,10 @@ async function pullFromServer() {
     });
     merged.sort((a, b) => (a.id|0) - (b.id|0));
     state.members = merged;
-    if (localTrialsSnap && localTrialsSnap.length) state.trials = localTrialsSnap;
+    if (localTrialsSnap && localTrialsSnap.length) {
+      state.trials = localTrialsSnap;
+      if (localTrialsBaseline !== undefined && state._cloudSharedBaseline) state._cloudSharedBaseline.trials = localTrialsBaseline;
+    }
     // dirty 依然保留：本地这些改动仍未同步到云端，用户还得点"上传"
   } else {
     clearDirty();
@@ -8705,7 +8754,7 @@ async function init() {
     let loadedFromShare = false;
     if (pwd) {
       state.pwd = pwd;
-      state.encKey = await deriveKey(pwd, guild);
+      state.pwd = pwd;
     }
     // 共享数据只从新版云函数读取，失败时保留本地数据。
     loadedFromShare = await loadFromCos();
