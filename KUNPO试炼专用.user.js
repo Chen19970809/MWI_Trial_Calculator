@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KUNPO试炼专用
 // @namespace    https://www.milkywayidle.com/
-// @version      1.1.6
+// @version      1.1.7
 // @description  上传等级、成就、房屋、迷宫配装、神龛到计算器
 // @author       MonsterFC、MusoAlpha、KUNPO成员测试
 // @license      MIT
@@ -26,12 +26,13 @@
     // BEGIN USER MAINTAINED INFO
     // ══ 手动维护区：版本号、更新内容、DIY 插件分享 ══
     // 发布时请同时修改文件头 @version 和下方 SCRIPT_VERSION。
-    const SCRIPT_VERSION = '1.1.6';
+    const SCRIPT_VERSION = '1.1.7';
     // Performance revision for the 1.1.1 release.
     const PERFORMANCE_REVISION = '2026-09-30.1';
 
     // ── 更新日志：key = 版本号，value = 中文更新内容；发新版本时在顶部加一条即可 ──
     const CHANGELOG = {
+        '1.1.7': '周四提醒和强制弹窗改为每周四自动上传一次',
         '1.1.6': '1.新增《允许上传仓库数据到柆雨模拟器》！！！默认关闭、按角色授权'
             + '2.仅上传本人信息，由云函数核对管理员名单并合并，不再同时处理全部成员信息'
             + '2.按角色缓存本人排刀与全员光环，比较云端版本不一致才更新，新增《删除所有缓存》菜单'
@@ -725,9 +726,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
     }
 
     // ── 面板 intro 提示行 ───────────────────────────────────────────────
-    // 显示「上次上传配装时间」（按角色存在本地）；每周四额外显示上传提醒，
-    // 当天已经上传过则不提醒。
-    // 提醒统一按北京时间判断周四和当天，避免设备时区不同导致漏提醒。
+    // 显示当前角色上次上传时间与周四自动上传成功状态；日期按北京时间判断。
     function uploadDayKey(ts) {
         const value = Number(ts);
         if (!Number.isFinite(value) || value <= 0) return '';
@@ -744,61 +743,94 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const ts = lastUploadTimestamp();
         return ts > 0 && uploadDayKey(ts) === uploadDayKey(Date.now());
     }
-    function thursdayUploadPending() {
-        return !!currentCharacterName() && new Date(Date.now() + 8 * 3600e3).getUTCDay() === 4 && !uploadedToday() && isKunpoMember();
-    }
     function recordSuccessfulUpload(name) {
         // 网络请求期间可能切换角色；成功记录必须属于这次实际上传的角色。
         const keyName = String(name || '').trim();
         if (!keyName) return;
         try { localStorage.setItem(K_LAST_UPLOAD + '::' + keyName, String(Date.now())); } catch (_) {}
     }
-    const thursdayReminderState = { timer: 0, syncing: false, listening: false };
-    function manualTrialSilenceRequested() {
-        try { if (localStorage.getItem(TRIAL_END_OVERRIDE_KEY) === '1') return true; } catch (_) {}
-        return trialEndState.silenced && String(trialEndState.reason || '').indexOf('手动') >= 0;
+    // 北京时间周四自动上传；与面板展开、收起及试炼静默状态无关。
+    const thursdayAutoState = {timer:0,listening:false,running:false,retryAt:new Map(),completed:new Set()};
+    function thursdayAutoKey() {
+        const id=Number(state.character?.id),server=plannerServer().replace('milkywayidlecn.com','milkywayidle.com');
+        return Number.isSafeInteger(id) && id>0 && server?'kunpo_thursday_auto_v1::'+server+'::'+id:'';
     }
-    function syncThursdayUploadReminder() {
-        if (thursdayReminderState.syncing) return;
-        thursdayReminderState.syncing = true;
+    function thursdayAutoCompleted(key=thursdayAutoKey(),day=uploadDayKey(Date.now())) {
+        if(!key)return false;
+        if(thursdayAutoState.completed.has(key+'::'+day))return true;
+        try{return JSON.parse(localStorage.getItem(key) || 'null')?.day===day;}catch(_){return false;}
+    }
+    async function syncThursdayAutoUpload() {
+        if(thursdayAutoState.running)return;
+        const now=Date.now(),day=uploadDayKey(now),key=thursdayAutoKey();
+        if(new Date(now+8*3600e3).getUTCDay()!==4 || !key || !state.dataReady || !isKunpoMember() || uploadedToday() || thursdayAutoCompleted(key,day) || (thursdayAutoState.retryAt.get(key) || 0)>now)return;
+        thursdayAutoState.running=true;
+        const lockKey=key+'::lease',owner=String(now)+'-'+Math.random();
+        let claimed=false;
         try {
-            // 面板通常先于角色、公会数据创建，不能只在首次挂载时判断一次。
-            const gs = getGameState();
-            if (gs) updateGuildGate(gs);
-            if (document.visibilityState === 'hidden' || manualTrialSilenceRequested()) return;
-            if (!thursdayUploadPending()) { updateIntroLine(); return; }
-            // 上周自动静默可能收起甚至移除了窗口；只解除自动静默，保留手动静默。
-            if (trialEndState.silenced) resumeFromSilence();
-            if (!state.uiRoot || !state.panelEl || !state.iconButton) mountExportUi();
-            if (!state.uiRoot || !state.panelEl || !state.iconButton) return;
-            updateIntroLine();
-            if (state.uiRoot.dataset.collapsed !== 'false' || state.panelEl.style.display === 'none') applyCollapsed(false);
-        } catch (e) {
-            console.warn('[KUNPO] 周四上传提醒检查失败，将稍后重试：', e);
-        } finally { thursdayReminderState.syncing = false; }
-    }
-    function startThursdayUploadReminder() {
-        if (!thursdayReminderState.listening) {
-            window.addEventListener('focus', syncThursdayUploadReminder);
-            window.addEventListener('pageshow', syncThursdayUploadReminder);
-            document.addEventListener('visibilitychange', syncThursdayUploadReminder);
-            thursdayReminderState.listening = true;
+            const run=async()=>{
+                if(uploadedToday() || thursdayAutoCompleted(key,day))return;
+                try{
+                    const lease=JSON.parse(localStorage.getItem(lockKey) || 'null');
+                    if(lease && lease.until>Date.now())return;
+                    localStorage.setItem(lockKey,JSON.stringify({owner,until:Date.now()+300000}));
+                    if(JSON.parse(localStorage.getItem(lockKey) || 'null')?.owner!==owner)return;
+                    claimed=true;
+                }catch(_){claimed=true;}
+                const id=state.character?.id;
+                guildCloudAssertCurrent(id);
+                const gs=getGameState();
+                const liveSkills=plannerMap(gs,'characterSkillMap','characterSkillDict');
+                const liveAbilities=plannerMap(gs,'characterAbilityMap','characterAbilityDict');
+                if(!liveSkills || !liveAbilities)return;
+                const skillRows=plannerRows(liveSkills).map(({key,row})=>({skillHrid:row?.skillHrid || key,level:Number(row?.level || 0)})).filter(row=>PLANNER_SKILLS.includes(row.skillHrid) && Number.isFinite(row.level) && row.level>0);
+                if(new Set(skillRows.map(row=>row.skillHrid)).size!==17)return;
+                const profiles=buildMembersPayloadForBridge(),profile=profiles?.[0];
+                // 避免 WebSocket 初始化中途只有部分技能时上传不完整资料。
+                if(!profile || !Array.isArray(profile.characterSkills) || profile.characterSkills.length<17 || profile.sharableCharacter?.name!==currentCharacterName())return;
+                // 静默后 WebSocket 缓存可能不再更新，自动上传必须取当前游戏状态。
+                profile.characterSkills=skillRows;
+                const abilityLevels=new Map(plannerRows(liveAbilities).map(({key,row})=>[row?.abilityHrid || key,Number(row?.level || 0)]));
+                profile.auras=Object.fromEntries(Object.entries(AURA_MAP).map(([label,hrid])=>[label,abilityLevels.get(hrid) || 0]));
+                guildCloudAssertCurrent(id);
+                if(key!==thursdayAutoKey() || uploadedToday())return;
+                await guildV2Upload(profile,{automatic:true});
+                thursdayAutoState.completed.add(key+'::'+day);
+                try{localStorage.setItem(key,JSON.stringify({day,uploadedAt:Date.now()}));}catch(_){}
+                updateIntroLine();
+            };
+            if(typeof navigator!=='undefined' && navigator.locks?.request)await navigator.locks.request(key,{ifAvailable:true},lock=>lock?run():undefined);
+            else await run();
+        }catch(error){
+            thursdayAutoState.retryAt.set(key,Date.now()+300000);
+            console.warn('[KUNPO] 周四自动上传未完成，稍后重试：',error.message || error);
+        }finally{
+            if(claimed)try{if(JSON.parse(localStorage.getItem(lockKey) || 'null')?.owner===owner)localStorage.removeItem(lockKey);}catch(_){}
+            thursdayAutoState.running=false;
         }
-        if (!thursdayReminderState.timer) thursdayReminderState.timer = setInterval(syncThursdayUploadReminder, 30000);
-        syncThursdayUploadReminder();
     }
-    function stopThursdayUploadReminder() {
-        clearInterval(thursdayReminderState.timer);
-        thursdayReminderState.timer = 0;
-        if (thursdayReminderState.listening) {
-            window.removeEventListener('focus', syncThursdayUploadReminder);
-            window.removeEventListener('pageshow', syncThursdayUploadReminder);
-            document.removeEventListener('visibilitychange', syncThursdayUploadReminder);
-            thursdayReminderState.listening = false;
+    function startThursdayAutoUpload() {
+        if(!thursdayAutoState.listening){
+            window.addEventListener('focus',syncThursdayAutoUpload);
+            window.addEventListener('pageshow',syncThursdayAutoUpload);
+            document.addEventListener('visibilitychange',syncThursdayAutoUpload);
+            thursdayAutoState.listening=true;
+        }
+        if(!thursdayAutoState.timer)thursdayAutoState.timer=setInterval(syncThursdayAutoUpload,30000);
+        void syncThursdayAutoUpload();
+    }
+    function stopThursdayAutoUpload() {
+        clearInterval(thursdayAutoState.timer);thursdayAutoState.timer=0;
+        if(thursdayAutoState.listening){
+            window.removeEventListener('focus',syncThursdayAutoUpload);
+            window.removeEventListener('pageshow',syncThursdayAutoUpload);
+            document.removeEventListener('visibilitychange',syncThursdayAutoUpload);
+            thursdayAutoState.listening=false;
         }
     }
+
     function cleanupScriptTimers() {
-        stopThursdayUploadReminder();
+        stopThursdayAutoUpload();
         cleanupStatusPolling();
     }
     // 一次性迁移：本地还没有上传时间时，若本会话已拉到云端数据、且缓存里「自己」这条
@@ -841,13 +873,10 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         // 行首的数据状态：本会话是否已经从云端拉到过数据
         const statusTag = '【' + (cloudRecordCache.data ? '已缓存' : '准备就绪') + '】';
         text = statusTag + text;
-        // 与强制展开使用相同的角色、公会和北京时间条件
-        if (thursdayUploadPending()) {
-            text += '　📅 今天周四，记得上传本周配装！';
-            el.style.color = '#ffd75e';
-        } else {
-            el.style.color = '#c3d2f2';
-        }
+        if (thursdayAutoCompleted()) {
+            text += '　📅 今天已自动上传';
+            el.style.color = '#8fdbab';
+        } else { el.style.color = '#c3d2f2'; }
         el.textContent = text;
     }
 
@@ -866,7 +895,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         } else {
             state.iconButton.style.display = 'none';
             state.panelEl.style.display = '';
-            updateIntroLine();   // 每次展开都刷新时间/周四提醒
+            updateIntroLine();   // 每次展开都刷新时间/自动上传状态
             // 以 K 按钮的「上边中点」为定位点展开面板：面板水平中心对齐按钮水平中心、
             // 面板顶边对齐按钮顶边（先显示再测量尺寸，再钳制进视口）。
             const iconPos = readUiPosition()
@@ -1153,7 +1182,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         state.signupBtn = signupBtn;
 
         panel.append(collapseBtn, heading, intro, status, clickCountText, actions);
-        state.introEl = intro;   // 提示行：显示上次上传配装时间 / 周四上传提醒
+        state.introEl = intro;   // 提示行：显示上次上传配装时间 / 自动上传状态
         const settingsForm = buildSettingsForm();
         settingsForm.style.display = 'none';
         panel.appendChild(settingsForm);
@@ -1171,7 +1200,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         if (rosterReference?.parentNode) rosterReference.after(rosterBtn);
         else { const rosterRow = document.createElement('div'); rosterRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap'; rosterRow.appendChild(rosterBtn); actions.appendChild(rosterRow); }
         applyGuildActionVisibility();
-        updateIntroLine();   // 面板建好就填上次上传时间 / 周四提醒
+        updateIntroLine();   // 面板建好就填上次上传时间 / 自动上传状态
         document.body.appendChild(root);
         state.uiRoot = root;
         state.iconButton = icon;
@@ -1224,27 +1253,14 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             if (suppressClick) { suppressClick = false; return; }
             applyCollapsed(false);
         });
-        // 周四且当天还没上传配装：点「−」先正常收起，提醒后 0.5 秒自动弹回
-        // （上传成功后本拦截自动解除）。重复点击只保留一个待执行的弹回定时器。
-        let reopenTimer = 0;
-        collapseBtn.addEventListener('click', () => {
-            if (!thursdayUploadPending()) { applyCollapsed(true); return; }
-            applyCollapsed(true);
-            showAssignmentToast('上传配装后可关闭窗口~');
-            clearTimeout(reopenTimer);
-            reopenTimer = setTimeout(() => {
-                reopenTimer = 0;
-                if (!trialEndState.silenced && thursdayUploadPending()) applyCollapsed(false);
-            }, 500);
-        });
+        collapseBtn.addEventListener('click', () => applyCollapsed(true));
 
         // 视口尺寸变化时保持可见：收起态重新钳制图标；展开态重新钳制面板。
         uiResizeHandler = () => { clampPanelToViewport(); };
         window.addEventListener('resize', uiResizeHandler);
 
         // 默认收起为 K 图标；记住用户上次的展开/收起选择。
-        // 例外：周四且当前角色当天还没上传配装 → 无视记忆状态强制展开面板提醒上传。
-        applyCollapsed(thursdayUploadPending() ? false : localStorage.getItem(UI_COLLAPSED_KEY) !== '0');
+        applyCollapsed(localStorage.getItem(UI_COLLAPSED_KEY) !== '0');
         applyGuildActionVisibility();   // 建完面板立刻按开关决定各按钮显隐（含《显示排刀》）
         seedCosCredentials();           // 保存当前云函数默认地址和访问口令，供后续继续使用
         setStatus('等待人物数据');
@@ -1351,7 +1367,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             }
             scheduleLoadoutStatus();
             updateGuildGate(getGameState());   // 读到人物数据后校验公会
-            syncThursdayUploadReminder();
+            syncThursdayAutoUpload();
         }
     }
 
@@ -2488,12 +2504,13 @@ function createGuildCloudTransport(config) {
         const edited=profs._editedByName || {},name=String(state.character?.name || '').trim();
         return Object.prototype.hasOwnProperty.call(edited,name)?edited[name]===true:Object.keys(edited).length===0&&profs._localEdited===true;
     }
-    async function guildV2Upload(profile) {
+    async function guildV2Upload(profile, options = {}) {
         const me = { ...state.character }; guildCloudAssertCurrent(me.id);
         const cfg = assignmentConfig() || { guild: 'KUNPO' }, client = guildCloudClient(cfg);
         if (String(cfg.guild).toUpperCase() !== 'KUNPO') throw new Error('本人上传仅允许当前KUNPO共享空间');
         const member = profileToMember(profile); if (!member) throw new Error('本人资料未就绪');
         const { name, ...personal } = member, patch = { profile: personal };
+        personal.pluginVersion = SCRIPT_VERSION;
         const local = readLocalProfs(), professions = {}, ownName = String(me.name).trim();
         const submittedProfs=JSON.stringify([local.byName[ownName],local.sel[ownName]]);
         if (Array.isArray(local.byName[ownName])) professions.list = local.byName[ownName];
@@ -2518,7 +2535,7 @@ function createGuildCloudTransport(config) {
         if(Object.keys(professions).length&&String(state.character?.name || '').trim()===ownName){const saved=readLocalProfs();if(JSON.stringify([saved.byName[ownName],saved.sel[ownName]])===submittedProfs){saved._localEdited=false;saveLocalProfs(saved);}}
         recordSuccessfulUpload(ownName); updateIntroLine();
         const text = warning ? '本人资料已上传；仓库未同步：' + warning : snapshot ? '本人资料与仓库快照均已上传' : '本人资料已上传，已由云函数合并';
-        setStatus(text, warning ? 'error' : 'good'); showAssignmentToast(text, warning ? 8000 : 3500);
+        setStatus(text, warning ? 'error' : 'good'); if(!options.automatic)showAssignmentToast(text, warning ? 8000 : 3500);
     }
     function guildCloudCanManageRoster() {
         const info = guildRoleInfo(), gs = getGameState();
@@ -4677,7 +4694,6 @@ async function uploadLoadoutsToServer() {
             // 角色/公会未识别前不自动静默，避免提前卸载消息监听而永远等不到身份。
             if (override !== '1' && (!currentCharacterName() || !guildGate.known)) return;
             // 周四还没上传时保留可上传窗口；手动指定静默仍优先。
-            if (override !== '1' && thursdayUploadPending()) return;
             if (override === '1') result = { ended: true, reason: '手动 override=1' };
             else if (override === '0') result = { ended: false, reason: '' };
             else {
@@ -6243,7 +6259,7 @@ async function uploadLoadoutsToServer() {
     function boot() {
         checkLastSeenVersion();   // 版本升级弹窗（全局，所有角色共用一条记录）
         mountExportUi();
-        startThursdayUploadReminder();
+        startThursdayAutoUpload();
         initAssignment();
         addAuraRecoButton();
         ensureAuraHoverTooltip();   // 成员卡片悬停显示全部光环等级（仅启用光环推荐时生效）
