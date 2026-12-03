@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KUNPO试炼专用
 // @namespace    https://www.milkywayidle.com/
-// @version      1.1.5
+// @version      1.1.6
 // @description  上传等级、成就、房屋、迷宫配装、神龛到计算器
 // @author       MonsterFC、MusoAlpha、KUNPO成员测试
 // @license      MIT
@@ -15,7 +15,6 @@
 // @updateURL    https://raw.githubusercontent.com/Chen19970809/MWI_Trial_Calculator/refs/heads/main/KUNPO%E8%AF%95%E7%82%BC%E4%B8%93%E7%94%A8.user.js
 // @homepageURL https://github.com/Chen19970809/MWI_Trial_Calculator
 
-// @connect      api.jsonbin.io
 // @connect      1315858741-5moib0woaa.ap-shanghai.tencentscf.com
 // @connect      raw.githubusercontent.com
 // @connect      cdn.jsdelivr.net
@@ -24,12 +23,19 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.1.5';
+    // BEGIN USER MAINTAINED INFO
+    // ══ 手动维护区：版本号、更新内容、DIY 插件分享 ══
+    // 发布时请同时修改文件头 @version 和下方 SCRIPT_VERSION。
+    const SCRIPT_VERSION = '1.1.6';
     // Performance revision for the 1.1.1 release.
     const PERFORMANCE_REVISION = '2026-09-30.1';
 
     // ── 更新日志：key = 版本号，value = 中文更新内容；发新版本时在顶部加一条即可 ──
     const CHANGELOG = {
+        '1.1.6': '1.新增《允许上传仓库数据到柆雨模拟器》！！！默认关闭、按角色授权'
+            + '2.仅上传本人信息，由云函数核对管理员名单并合并，不再同时处理全部成员信息'
+            + '2.按角色缓存本人排刀与全员光环，比较云端版本不一致才更新，新增《删除所有缓存》菜单'
+            + '3.试炼资料仅上传十种生活迷宫配装，不再附带怪物房间配装；柆雨模拟器独立数据保持不变',
         '1.1.5': '1. fix bug，非KUNPO角色误上传',
         '1.1.4': '1. 修复周四上传提醒偶发不展开：补充数据就绪、跨日及返回页面检查；按角色核对上传记录；自动静默不再挡住上传提醒\n'
             + '2.内嵌全部45个技能与光环图标，移除外部图标服务器依赖；图标异常时保留提示',
@@ -62,7 +68,6 @@
             + '2. 隐藏手动显示排刀按钮（改自动了）\n'
             + '3. 本地存储云函数地址和口令，下次更新后隐藏，需要手动填',
         '1.0.6': '1.数据后台迁移到腾讯COS',
-        '1.0.5': '1.上传新增默认 Access Key',
         '1.0.4': '1.上传配装中新增光环数据\n'
             + '2. 会内组队光环推荐',
         '1.0.3': '1.新增日志\n'
@@ -102,8 +107,7 @@
         {
             name: 'KUNPO试炼专用极简版',
             url: 'https://github.com/Chen19970809/MWI_Trial_Calculator/raw/refs/heads/main/KUNPO%E8%AF%95%E7%82%BC%E4%B8%93%E7%94%A8%E6%9E%81%E7%AE%80%E7%89%88.user.js',
-            content: '-2026年9月30号17点34，梦想在QQ群说我把K写的太屎了，所以搞了个极简版\n'
-                + '-除了必须功能外没有多余功能',
+            content: '-除了上传排刀功能外没有多余功能\n',
         },
         {
             name: '铁牛计算器',
@@ -122,7 +126,7 @@
                 + '-配装页面生成配装预设(吃喝)\n'
                 + '-可以按比例监测预设，低与比例提醒\n'
                 + '-配合剪切板云存储数据一键导入导出计算器缓存\n'
-                + '-新增代币计算所需箱子\n'
+                + '-新增计算代币、精炼碎片所需箱子\n'
                 + '-新增“开箱关键字”\n',
         },
         {
@@ -131,10 +135,170 @@
             content: '-原插件功能：支持导入神龛、迷宫升级\n'
                 + '-不用进战斗即可导入\n'
                 + '-支持导入选了配装的配装（即使他穿着生活装）\n'
-                + '-配装页面支持导出模拟数据\n'
-                + '-配装页面支持导入模拟数据\n',
+                + '-配装页面支持导出、导入模拟数据\n'
+                + '-支持自动查看队员数据、快捷打开柆雨模拟器\n'
+                + '-支持原模拟器页面对比模拟数据并同时修改配装\n',
         },
     ]);
+
+    // END USER MAINTAINED INFO
+// BEGIN CHINESE FEEDBACK
+// Human-readable feedback only. Protocol keys, payloads and character names are not rewritten.
+const feedbackChinese = Object.assign(Object.create(null), {
+  'invalid planner identity': '模拟器数据的公会、服务器或角色ID不正确',
+  'unknown planner storage schema': '仓库数据格式不受支持，请更新云函数',
+  'invalid planner schema/privacy flag': '仓库快照格式或隐私标记不正确',
+  'invalid planner character': '仓库快照的角色资料不完整',
+  'invalid observedAt': '数据采集时间不正确，请检查设备时间',
+  'skills must contain all 17 skills': '必须提供全部17项技能的等级和精确经验',
+  'invalid skill/experience': '技能等级或经验数据不正确',
+  'invalid equipment array': '装备列表格式不正确',
+  'invalid equipment entry': '装备、强化等级、位置或数量不正确',
+  'invalid ownerProof': '角色归属证明格式不正确',
+  'snapshot exceeds 4MB': '仓库快照超过4MB，未上传',
+  'invalid/oversized snapshot': '仓库快照为空或超过4MB',
+  'planner storage write failed': '仓库数据保存失败，请稍后重试',
+  'planner read permission required': '没有仓库读取权限，请检查专用读取授权',
+  'planner listing failed': '仓库数据目录读取失败',
+  'planner character not found': '尚未找到该角色的仓库数据',
+  'unexpected planner key': '仓库存储路径异常，请检查云端数据',
+  'planner storage read failed': '仓库数据读取失败',
+  'MWI_V2_DATA_KEY must encode exactly 32 random bytes': '数据加密密钥格式不正确：MWI_V2_DATA_KEY必须为32字节随机值的64位十六进制或标准Base64',
+  'Invalid MWI_V2_DATA_KEY': '数据加密密钥格式不正确，请检查MWI_V2_DATA_KEY',
+  'Data structure too large': '数据结构过大或层级过深，请减少上传内容',
+  'Invalid number': '数据中存在无效数字',
+  'Text too long': '文本内容过长，请精简后重试',
+  'Array too large': '列表项目过多，请分批处理',
+  'Invalid JSON value': '数据格式不正确，无法处理',
+  'Unsafe object key': '数据包含不允许的字段名称',
+  'Guild not allowed': '当前公会未获准使用此云函数',
+  'Invalid real character identity': '服务器或真实角色ID不正确',
+  'Invalid encrypted record': '加密数据格式不正确',
+  'Storage read failed': '云端数据读取失败，请检查存储桶权限',
+  'Storage write failed': '云端数据保存失败，请检查存储桶权限',
+  'Storage listing failed': '云端数据目录读取失败，请检查列举权限',
+  'Invalid storage prefix': '云端数据目录异常',
+  'Partition history limit reached; administrator compaction required': '此部分的历史记录已达读取上限，请联系管理员整理云端数据',
+  'Invalid storage pagination': '云端数据分页异常，请稍后重试',
+  'Roster listing failed': '成员名单目录读取失败，请检查存储桶列举权限',
+  'Administrator has not uploaded a roster': '管理员尚未上传成员名单，请先在插件中同步名单',
+  'Invalid roster key': '成员名单存储路径异常',
+  'Invalid credential': '读取凭证无效，请重新获取数据',
+  'Expired/invalid credential': '读取凭证已过期或无效，请重新获取数据',
+  'Administrator credential required': '管理员密码不正确，或未提供管理员密码',
+  'Invalid shared-space ID': '共享空间ID不正确，请检查共享链接',
+  'Roster must be an array of at most 1000 members': '成员名单格式不正确，最多支持1000名成员',
+  'Roster CAS requires a COS bucket that has never enabled versioning; cannot safely update roster': '无法安全更新名单：请确认存储桶从未开启版本控制，并授予云函数查询版本状态的权限',
+  'Roster changed; reload before replacing': '成员名单已更新，请重新读取后再提交',
+  'Invalid initial roster revision': '首次上传名单的版本信息不正确',
+  'Invalid roster member flags': '成员状态或名单标记不正确',
+  'Duplicate identity/name or invalid member name': '名单中存在重复ID、重复名字或无效名字',
+  'displayId must be unique; it is not the game ID': '展示序号必须有效且唯一，请勿与游戏角色ID混用',
+  'Roster changed concurrently; reload before replacing': '其他管理操作已更新名单，请重新读取后再提交',
+  'Roster write failed': '成员名单保存失败，请检查存储桶写入权限',
+  'Invalid RSA public key': '读取加密公钥不正确，请刷新页面后重试',
+  'RSA key must be 2048–4096 bits': '读取加密公钥长度必须为2048至4096位',
+  'Invalid read scopes': '请求的数据读取范围不正确',
+  'Invalid reader subjects': '指定的读取角色范围不正确',
+  'Unknown credential type': '不支持此授权类型',
+  'Unexpected patch key': '云端变更记录路径异常',
+  'Patch integrity mismatch': '云端变更记录完整性检查失败，请联系管理员',
+  'observedAt must be a millisecond timestamp, at most 60 seconds in the future': '采集时间必须为毫秒时间戳，且不能超过当前时间一分钟，请检查设备时间',
+  'Invalid personal profile': '个人资料格式不正确',
+  'Use explicit clear operations; null is not a personal snapshot': '不能用空值清除个人资料，请提交明确的清空操作',
+  'Profile levels must have 10 valid life skill levels': '个人资料必须包含10项有效的生活技能等级',
+  'Invalid loadouts': '配装列表不正确，最多支持100套配装',
+  'Invalid personal professions': '个人职业数据格式不正确',
+  'Invalid profession list': '个人职业列表不正确',
+  'Invalid selected profession': '当前出战职业数据不正确',
+  'Not an active roster member': '该角色不在当前有效公会成员名单中',
+  'Only personal profile, professions and planner data may be uploaded': '个人上传只允许包含本人资料、职业和已授权的仓库快照',
+  'Planner warehouse upload requires explicit consent': '仓库上传尚未授权，请先勾选允许上传仓库数据',
+  'Cannot upload another character snapshot': '仓库快照与本次提交的角色不一致',
+  'Planner and upload observedAt must match': '仓库快照与本次上传的采集时间不一致',
+  'No permitted fields to upload': '没有可以上传的有效字段',
+  'Invalid shared changes': '公共设置变更格式不正确',
+  'Unknown shared section': '不支持此公共设置类别',
+  'Invalid shared field': '公共设置字段不正确',
+  'Trials must be an array': '试炼配置必须为列表',
+  'Invalid profession catalog': '公共职业目录格式不正确',
+  'No changes': '没有需要保存的变更',
+  'Read scope denied': '没有读取所选数据的权限',
+  'Read key does not match credential': '读取公钥与授权不一致，请重新获取数据',
+  'Invalid request ID': '请求标识不正确，请刷新后重试',
+  'Character outside allowed roster': '该角色不在允许读取的当前公会名单中',
+  'Guild-wide sections require a guild-wide reader grant': '读取公会公共设置需要对应的全公会授权',
+  'Invalid read pagination': '读取分页参数不正确',
+  'Response too large; reduce page size': '本次返回数据超过4MB，请减少每页人数后重试',
+  'Invalid trial state': '试炼总数据格式不正确',
+  'V2 API has not been enabled': '新版接口尚未启用，请在云函数中设置MWI_V2_ENABLED=1',
+  'Use POST for V2 API': '新版接口需要使用正确的提交方式，请更新插件或网页',
+  'Missing COS credentials': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
+  'Request exceeds 4MB': '上传请求超过4MB，请减少数据后重试',
+  'Invalid JSON': '提交的数据无法解析，请检查数据格式',
+  'Invalid request': '请求格式不正确',
+  'Unknown V2 action': '不支持此操作，请更新插件、网页和云函数',
+  'invalid X-Auth': '云函数访问口令不正确，请检查共享设置',
+  'missing COS credential': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
+  'NoSuchKey': '云端尚无对应数据，请先由管理员初始化',
+  'invalid d (too small or not a string)': '旧版上传数据格式不正确，请更新插件和网页',
+  'method not allowed': '请求方式不受支持，请更新插件或网页',
+  'Internal server error': '云函数内部处理失败，请查看云函数日志或稍后重试',
+  'server error': '云函数处理失败，请稍后重试',
+});
+const feedbackFields = { levels: '生活技能等级', equipment: '装备', loadouts: '配装', houseRoomLevels: '房屋等级', achievements: '成就', achievementsValue: '成就加成', shrines: '神龛', auras: '光环', skills: '技能设置', plan: '排刀', trials: '试炼配置', profs: '职业目录', list: '职业列表', selected: '出战职业', actionTypeBuffs: '行动加成', achievementActionTypeBuffsDict: '成就加成' };
+const feedbackPatterns = [];
+let feedbackLocalesLoaded = false;
+function addFeedbackChinese(english, chinese) {
+  for (const [key, source] of Object.entries(english || {})) {
+    const target = chinese?.[key]; if (typeof source !== 'string' || typeof target !== 'string' || !source) continue;
+    feedbackChinese[source] = target;
+    const parts = source.split(/(\{[^{}]+\})/g), variables = parts.filter(part => /^\{[^{}]+\}$/.test(part));
+    if (!variables.length) continue;
+    const pattern = '^' + parts.map(part => /^\{[^{}]+\}$/.test(part) ? '([\\s\\S]*?)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('') + '$';
+    feedbackPatterns.push({ regex: new RegExp(pattern), variables, target });
+  }
+}
+function feedbackZh(value) {
+  if (value == null || value === '') return '';
+  const text = String(value?.message || value).trim().replace(/^(?:Error|TypeError|RangeError|SyntaxError|DOMException):\s*/, '');
+  if (!feedbackLocalesLoaded) {
+    try { if (typeof I18N !== 'undefined') { addFeedbackChinese(I18N.en, I18N.zh); feedbackLocalesLoaded = true; } } catch (_) {}
+  }
+  if (feedbackChinese[text]) return feedbackChinese[text];
+  if (/^Missing secure configuration:\s*/.test(text)) return '云函数配置缺失或长度不足32字符，请检查：' + text.replace(/^Missing secure configuration:\s*/, '');
+  if (/^Invalid profile field:\s*/.test(text)) { const field = text.replace(/^Invalid profile field:\s*/, ''); return '个人资料字段格式不正确：' + (feedbackFields[field] || '未知字段'); }
+  if (/^guild not allowed:/.test(text)) return '该公会未获准使用此云函数';
+  if (/^payload shrank too much:/.test(text)) return '上传数据体积明显小于上次，已阻止覆盖，请检查数据是否完整';
+  if (/AccessDenied|Access Denied|UnauthorizedOperation|SignatureDoesNotMatch/.test(text)) return '存储桶访问被拒绝，请检查云函数执行角色、密钥和存储桶权限';
+  if (/NoSuchBucket/.test(text)) return '找不到配置的存储桶，请核对存储桶名称和地区';
+  if (/Failed to fetch|fetch failed|NetworkError|Network request failed|Load failed|ECONNRESET|ENOTFOUND|ETIMEDOUT|ECONNREFUSED/i.test(text)) return '网络连接失败，请检查网络、云函数地址和跨域设置后重试';
+  if (/timeout|timed out|TimeoutError/i.test(text)) return '请求超时，请稍后重试';
+  if (/OperationError|operation-specific reason|unable to authenticate data|bad decrypt|Unsupported state/i.test(text)) return '加密数据处理失败，请核对访问密码和云端加密配置';
+  if (/Unexpected token|Unexpected end of JSON|is not valid JSON|JSON Parse error/i.test(text)) return '返回数据无法解析，请确认云函数部署及数据格式正确';
+  if (/Invalid URL|Failed to construct .*URL/i.test(text)) return '云函数地址格式不正确，请检查共享设置';
+  if (/AbortError|aborted/i.test(text)) return '操作已取消或连接已中断，请重试';
+  for (const item of feedbackPatterns) {
+    const match = item.regex.exec(text); if (!match) continue;
+    let output = item.target; item.variables.forEach((variable, index) => { output = output.split(variable).join(match[index + 1]); }); return output;
+  }
+  for (const [source, target] of Object.entries(feedbackChinese)) if (source.length > 12 && text.includes(source)) return text.replace(source, target);
+  if (/^云端字段已变化/.test(text)) return text.replace(/：([^：]+)$/, (_, field) => '：' + (feedbackFields[field] || '对应字段'));
+  if (/[\u3400-\u9fff]/.test(text)) return text;
+  return '操作未能完成，请稍后重试；若仍失败，请检查云端配置';
+}
+function feedbackError(error) {
+  const result = new Error(feedbackZh(error?.message || error));
+  result.cause = error;
+  if (error?.status !== undefined) result.status = error.status;
+  if (error?.code !== undefined) result.code = error.code;
+  return result;
+}
+
+const alert = value => window.alert(feedbackZh(value));
+const confirm = value => window.confirm(feedbackZh(value));
+const prompt = (message, value) => window.prompt(feedbackZh(message), value);
+// END CHINESE FEEDBACK
 
     // ── 公会校验默认值 ──
     const GUILD_DEFAULTS = Object.freeze({ name: 'KUNPO', id: 2515 });
@@ -143,7 +307,6 @@
     // ── 手动填写参数对应的存储键 ──
     const K_GUILD_NAME = 'kunpo_guild_name';
     const K_GUILD_ID = 'kunpo_guild_id';
-    const K_MASTER_KEY = 'kunpo_master_key';     // jsonbin 写入权限（PUT 401/403 时需要）
     const K_HIDE_ICON = 'kunpo_hide_icon';       // 静默时是否隐藏 K 图标（'1' 隐藏 / 其他=保留图标）
     const K_COUNT_CLICKS = 'kunpo_count_clicks'; // 是否启用操作计数（'1' 启用，默认不启用）
     const K_CLICK_COUNT = 'kunpo_click_count';   // 操作计数累计值（按角色隔离，自动写入无需手填）
@@ -179,9 +342,6 @@
     }
     function decodeCalcDefaultUrl() { return decodeXorUrl(CALC_DEFAULT_URL_ENC); }
     function decodeDocDefaultUrl() { return decodeXorUrl(TEAM_DOC_DEFAULT_URL_ENC); }
-    // ── KUNPO 成员默认上传凭证（jsonbin Access Key，仅 Bins Update 权限）──
-    const KUNPO_ACCESS_KEY_ENC = Object.freeze([126,104,59,126,107,106,126,41,29,47,23,10,41,45,52,104,63,40,11,24,104,41,52,16,20,54,61,22,21,11,28,18,27,45,16,57,13,21,50,0,20,19,17,56,19,18,17,11,43,59,18,62,21,12,41,61,24,31,17,47]);
-    function decodeAccessKey() { return decodeXorUrl(KUNPO_ACCESS_KEY_ENC); }
     const IMPORT_HASH_PARAM = 'mwiImport';
     // URL hash 长度上限保护（编码后字符数），超过则退回 JSON 下载
     const MAX_IMPORT_URL_PAYLOAD_LENGTH = 1800000;
@@ -220,13 +380,9 @@
     });
 
     // ── 游戏内显示排刀（参考试炼显示在游戏内脚本）──────────────────────
-    // 从 index.html 计算器共享空间（jsonbin）拉取并解密 plan，在游戏试炼卡片上
     // 高亮当前角色的战斗试炼，并注入技能面板（光环 + 技能1~4）。
-    const BIN_BASE = 'https://api.jsonbin.io/v3/b';
-    // ── 腾讯云 COS 通道（经云函数中转，替代 jsonbin）────────────────────
     // 云函数地址本身不是秘密：没有 X-Auth 口令连读都读不到。COS_AUTH_TOKEN 对应
     // 云函数环境变量 MWI_AUTH。公会为 KUNPO（游戏内读到且设置一致）时直接用这两个
-    // 内置默认值，成员不需要任何额外配置；其它公会继续走原来的 jsonbin 通道。
     // 内置默认凭证（混淆存放，防君子不防小人）。
     // 优先级：本地存储 > 内置常量 > 空（空则需在「⚙ 设置」里手动填）。
     // ── 以后想让凭证彻底从代码里退役 ──
@@ -254,21 +410,7 @@
     }
     // 是否走 COS：① 游戏内读到的公会是 KUNPO 且未被门控拦截（与「内置默认地址」同口径）
     //             ② 共享地址里的 guild 也是 KUNPO（避免别的公会误写进这个桶）
-    function useCosBackend(cfg) {
-        if (!isKunpoMember() || guildRestricted()) return false;
-        return String((cfg && cfg.guild) || '').trim().toUpperCase() === GUILD_DEFAULTS.name;
-    }
-    function cosGetUrl(cfg) {
-        return getCosApiBase() + '?guild=' + encodeURIComponent(cfg.guild || 'KUNPO')
-            + '&bin=' + encodeURIComponent(cfg.binId || '');
-    }
     // 函数 URL 可能返回「集成响应」（原生 body）或「透传」（外层再包 statusCode/headers/body）
-    function unwrapScfResponse(j) {
-        if (j && typeof j === 'object' && typeof j.body === 'string' && typeof j.statusCode === 'number') {
-            try { return JSON.parse(j.body); } catch (_) { return j; }
-        }
-        return j;
-    }
     // 图标随脚本内嵌，技能面板不再访问外部图标服务器。
     const COMBAT_ABILITY_ICON_DATA = Object.freeze({
         "insanity": "data:image/png;base64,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",
@@ -436,14 +578,11 @@
             charName() { return String((state.character && state.character.name) || '').trim(); },
             assignmentConfig() { return assignmentConfig(); },
             guildRestricted() { return guildRestricted(); },
-            useCosBackend() { return useCosBackend(assignmentConfig()); },
             async fetchPlan(force) { return fetchPlan(!!force); },
             async diag() {
                 const cfg = assignmentConfig();
                 console.log('【calculator URL 解析 cfg】', cfg);
                 if (!cfg) { console.log('⚠ cfg 为空：设置里「计算器地址」缺少 bin/pwd 参数（guild 默认 KUNPO）'); return; }
-                console.log('【guildRestricted】', guildRestricted(), '（true=不进 COS，回退 jsonbin → 读不到就无排刀）');
-                console.log('【useCosBackend】', useCosBackend(cfg), '（true=走 COS 读取；false=走 jsonbin）');
                 console.log('【当前角色】', String((state.character && state.character.name) || '').trim() || '(未识别)');
                 try {
                     const plan = await fetchPlan(true);
@@ -521,6 +660,7 @@
     });
 
     function setStatus(text, kind = 'idle') {
+        text = feedbackZh(text);
         if (state.statusText) {
             if (state.statusText.textContent !== text) state.statusText.textContent = text;
             const color = STATUS_KIND_COLORS[kind] || STATUS_KIND_COLORS.idle;
@@ -679,6 +819,7 @@
         } catch (_) { /* ignore */ }
     }
     function updateIntroLine() {
+        guildCloudSyncRosterButton();
         const el = state.introEl;
         if (!el) return;
         seedLastUploadFromCache();
@@ -853,7 +994,7 @@
             document.head.appendChild(glowStyle);
         }
         jsonBtn.textContent = '↓';
-        jsonBtn.title = '下载 JSON 备份：导出当前角色全部迷宫配装到 JSON 文件';
+        jsonBtn.title = '下载 JSON 备份：导出当前角色生活迷宫配装，静默状态下也可使用';
         Object.assign(jsonBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -893,11 +1034,11 @@
             cursor: 'pointer',
             font: '600 12px/1 system-ui, sans-serif',
         });
-        assignBtn.addEventListener('click', () => { void refreshAssignment({ manual: true }); });
+        assignBtn.addEventListener('click', () => { void refreshAssignment({ force: true, manual: true }); });
         const setBtn = document.createElement('button');
         setBtn.type = 'button';
         setBtn.textContent = '⚙ 设置';
-        setBtn.title = '设置公会名 / 公会 ID / JSON 获取地址';
+        setBtn.title = '设置公会名 / 公会 ID / 共享空间地址';
         Object.assign(setBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -1023,6 +1164,12 @@
         state.assignBtn = assignBtn;   // 《显示排刀》：是否显示由设置里的「手动显示排刀」开关决定
         state.settingsBtn = setBtn;
         state.settingsForm = settingsForm;
+        const rosterBtn = document.createElement('button'); rosterBtn.type = 'button'; rosterBtn.textContent = '上传成员名单';
+        const rosterReference = state.signupBtn;
+        rosterBtn.style.cssText = rosterReference ? rosterReference.style.cssText : 'border:0;border-radius:7px;padding:6px 9px;background:#b8860b;color:#fff;cursor:pointer;font:600 12px/1 system-ui,sans-serif;display:none';
+        rosterBtn.onclick = guildCloudOpenRosterModal; state.rosterBtn = rosterBtn;
+        if (rosterReference?.parentNode) rosterReference.after(rosterBtn);
+        else { const rosterRow = document.createElement('div'); rosterRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap'; rosterRow.appendChild(rosterBtn); actions.appendChild(rosterRow); }
         applyGuildActionVisibility();
         updateIntroLine();   // 面板建好就填上次上传时间 / 周四提醒
         document.body.appendChild(root);
@@ -1099,7 +1246,7 @@
         // 例外：周四且当前角色当天还没上传配装 → 无视记忆状态强制展开面板提醒上传。
         applyCollapsed(thursdayUploadPending() ? false : localStorage.getItem(UI_COLLAPSED_KEY) !== '0');
         applyGuildActionVisibility();   // 建完面板立刻按开关决定各按钮显隐（含《显示排刀》）
-        seedCosCredentials();           // 把内置云函数地址/口令落盘，为「以后从代码里移除常量」做准备
+        seedCosCredentials();           // 保存当前云函数默认地址和访问口令，供后续继续使用
         setStatus('等待人物数据');
     }
 
@@ -1116,6 +1263,7 @@
             state.skills.set(skill.skillHrid, {
                 level: Number(skill.level || 0),
                 experience: Number(skill.experience || 0),
+                experienceKnown: typeof skill.experience === 'number' && Number.isFinite(skill.experience),
             });
         }
     }
@@ -1140,6 +1288,10 @@
         }
         if (!obj?.type) return;
 
+        if (obj.type === 'init_client_data') {
+            plannerClientData = { itemDetailMap: obj.itemDetailMap, abilityDetailMap: obj.abilityDetailMap, combatMonsterDetailMap: obj.combatMonsterDetailMap };
+            return;
+        }
         let changed = false;
         if (obj.type === 'init_character_data') {
             if (!obj.character?.id) return;
@@ -1433,7 +1585,7 @@
         return out;
     }
 
-    // 从 characterSetting 里扫全部 labyrinthLoadout* 键，把每一份被迷宫使用的
+    // 仅采集十种生活技能的 labyrinthLoadout*，不采集怪物房间配装；把生活使用的
     // loadout 都拿出来。相同 loadoutId 可能被多个 settingKey 引用（比如两间
     // 房都指向同一套配装），合并归档到 usedBy[]，避免重复导出装备明细。
     function collectLabyrinthLoadouts(force = false, gameState) {
@@ -1460,6 +1612,7 @@
         for (const [rawKey, rawId] of settingEntries) {
             const settingKey = String(rawKey || '');
             if (!/^labyrinthLoadout/.test(settingKey)) continue;
+            if (!SKILL_LABELS.includes(settingKey.slice('labyrinthLoadout'.length))) continue;
             const loadoutId = Number(rawId);
             if (!Number.isFinite(loadoutId) || loadoutId <= 0) continue;
             const loadout = getLoadoutById(dict, loadoutId);
@@ -1551,7 +1704,7 @@
     // 需求明确要求忽略；前者才是迷宫真正会用的所有配装。
     // 与 buildMembersPayloadForBridge 共用同一份 profile 构造（JSON 下载 / 直送计算器只是出口不同）。
     function exportJsonData() {
-        if (trialEndState.silenced) { alert('本周试炼已结束，脚本已静默（如需恢复请在控制台执行 __KUNPO.resume()）。'); return; }
+        // 用户主动下载不受静默限制，也不恢复后台轮询和自动高亮。
         refreshLoadoutStatus();
         const members = buildMembersPayloadForBridge();
         if (!members) {
@@ -1748,17 +1901,7 @@
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ▼ 上传配装：直接把本人最新数据合并进共享空间 JSON 并 PUT 回去
-    //   与 index.html 的「上传」同口径，只是跳过计算器页面：
-    //     1) GET latest → 解密得 { guild, members, trials, plan, ... }
-    //     2) 用当前游戏数据构造本人这条 member（结构对齐 index.html 的 member）
-    //     3) 按 name 合并：已存在 → 沿用原 id，只覆盖本人可提供的字段；不存在 → 追加 max(id)+1
-    //     4) 其它成员 / trials / plan / guild / 其它顶层字段原样保留
-    //     5) gzip + AES-GCM 加密 → PUT 回同一个 bin
-    // ═══════════════════════════════════════════════════════════════════════
-    function masterKey() {
-        try { return String(readCfg(K_MASTER_KEY) || '').trim(); } catch (_) { return ''; }
-    }
+    // ▼ 本人资料由V2接口核对当前名单并按字段合并；不再下载或重写公会整包。
     function profileToMember(profile) {
         const name = (profile && profile.sharableCharacter && profile.sharableCharacter.name) || '';
         if (!name) return null;
@@ -1770,7 +1913,7 @@
             name: name,
             levels: SKILL_KEYS.map(k => skillMap[k] || 0),
             equipment: {},
-            loadouts: Array.isArray(profile.labyrinthLoadouts) ? profile.labyrinthLoadouts : [],
+            loadouts: filterTrialLifeLoadouts(profile.labyrinthLoadouts),
             houseRoomLevels: profile.houseRoomLevels || {},
             achievements: profile.achievements || {},
             // 神龛（仅生活部分实际生效等级，键 = /shrines/{type}）：随上传一并写入云端共享空间
@@ -1779,86 +1922,704 @@
             auras: (profile.auras && typeof profile.auras === 'object') ? profile.auras : {},
         };
     }
-    async function uploadLoadoutsToServer() {
-        // 上传配装不受试炼结束静默限制：静默只停“读取/提示”类逻辑，
-        // 上传走的是已缓存数据 + 云端读写，与本周排刀是否结束无关。
+    // 规划助手快照：只取当前角色；独立授权，不继承其他角色或旧全局设置。
+    const PLANNER_SCHEMA = 'mwi-planner-character-v1';
+    const PLANNER_SKILLS = 'stamina intelligence attack melee defense ranged magic milking foraging woodcutting cheesesmithing crafting tailoring cooking brewing alchemy enhancing'.split(' ').map(key => '/skills/' + key);
+    const PLANNER_SEALS = new Set('combat_drop attack_speed cast_speed damage critical_rate wisdom rare_find'.split(' ').map(key => '/items/seal_of_' + key));
+    const PLANNER_SLOTS = new Set('head body legs feet hands weapon off_hand pouch neck earrings ring back charm trinket'.split(' '));
+    let plannerClientData = null;
+    function plannerServer() {
+        const host = location.hostname.toLowerCase().replace(/^www\./, '');
+        const servers = { 'milkywayidle.com': 'api.milkywayidle.com', 'milkywayidlecn.com': 'api.milkywayidlecn.com', 'test.milkywayidle.com': 'api.test.milkywayidle.com', 'test.milkywayidlecn.com': 'api.test.milkywayidlecn.com' };
+        return servers[host] || '';
+    }
+    function plannerConsentKey() {
+        const id = String(state.character && state.character.id || '');
+        return plannerServer() && /^[1-9]\d*$/.test(id) ? 'kunpo_planner_stock_consent::' + plannerServer() + '::' + id : '';
+    }
+    function plannerUploadEnabled() {
+        const key = plannerConsentKey();
+        try { return !!key && localStorage.getItem(key) === '1'; } catch (_) { return false; }
+    }
+    function writePlannerConsent(enabled) {
+        const key = plannerConsentKey();
+        if (!key) throw new Error('请等待当前角色数据加载后再设置仓库同步');
+        localStorage.setItem(key, enabled ? '1' : '0');
+    }
+    function createPlannerConsentRow() {
+        const row = document.createElement('label');
+        row.style.cssText = 'display:flex;align-items:flex-start;gap:6px;margin:0 0 8px;color:#c3d2f2;font:600 11px/1.5 system-ui,sans-serif;cursor:pointer';
+        const input = document.createElement('input'); input.type = 'checkbox'; input.checked = plannerUploadEnabled();
+        input.title = '默认关闭、按当前角色保存。仅随手动上传同步装备及战斗消耗品，存入独立集合；不上传金币、牛铃、材料和挂单。';
+        row.append(input, document.createTextNode('允许上传仓库数据到柆雨模拟器'));
+        return { row, input };
+    }
+    function plannerRows(value) {
+        return containerEntries(value).map(([key, row]) => ({ key: String(key), row }));
+    }
+    function plannerMap(gs, ...names) {
+        for (const name of names) if (gs && gs[name]) return gs[name];
+        return null;
+    }
+
+    // LZ-String UTF16 decompressor, Copyright (c) 2013 Pieroxy.
+    // Source: https://github.com/pieroxy/lz-string (1.5.0), WTFPL v2.
+    // Adapted to a private function; bundled locally, no runtime dependency.
+    function plannerLzDecompress (length, resetValue, getNextValue) {
+    const f = String.fromCharCode;
+    var dictionary = [],
+        next,
+        enlargeIn = 4,
+        dictSize = 4,
+        numBits = 3,
+        entry = "",
+        result = [],
+        i,
+        w,
+        bits, resb, maxpower, power,
+        c,
+        data = {val:getNextValue(0), position:resetValue, index:1};
+
+    for (i = 0; i < 3; i += 1) {
+      dictionary[i] = i;
+    }
+
+    bits = 0;
+    maxpower = Math.pow(2,2);
+    power=1;
+    while (power!=maxpower) {
+      resb = data.val & data.position;
+      data.position >>= 1;
+      if (data.position == 0) {
+        data.position = resetValue;
+        data.val = getNextValue(data.index++);
+      }
+      bits |= (resb>0 ? 1 : 0) * power;
+      power <<= 1;
+    }
+
+    switch (next = bits) {
+      case 0:
+          bits = 0;
+          maxpower = Math.pow(2,8);
+          power=1;
+          while (power!=maxpower) {
+            resb = data.val & data.position;
+            data.position >>= 1;
+            if (data.position == 0) {
+              data.position = resetValue;
+              data.val = getNextValue(data.index++);
+            }
+            bits |= (resb>0 ? 1 : 0) * power;
+            power <<= 1;
+          }
+        c = f(bits);
+        break;
+      case 1:
+          bits = 0;
+          maxpower = Math.pow(2,16);
+          power=1;
+          while (power!=maxpower) {
+            resb = data.val & data.position;
+            data.position >>= 1;
+            if (data.position == 0) {
+              data.position = resetValue;
+              data.val = getNextValue(data.index++);
+            }
+            bits |= (resb>0 ? 1 : 0) * power;
+            power <<= 1;
+          }
+        c = f(bits);
+        break;
+      case 2:
+        return "";
+    }
+    dictionary[3] = c;
+    w = c;
+    result.push(c);
+    while (true) {
+      if (data.index > length) {
+        return "";
+      }
+
+      bits = 0;
+      maxpower = Math.pow(2,numBits);
+      power=1;
+      while (power!=maxpower) {
+        resb = data.val & data.position;
+        data.position >>= 1;
+        if (data.position == 0) {
+          data.position = resetValue;
+          data.val = getNextValue(data.index++);
+        }
+        bits |= (resb>0 ? 1 : 0) * power;
+        power <<= 1;
+      }
+
+      switch (c = bits) {
+        case 0:
+          bits = 0;
+          maxpower = Math.pow(2,8);
+          power=1;
+          while (power!=maxpower) {
+            resb = data.val & data.position;
+            data.position >>= 1;
+            if (data.position == 0) {
+              data.position = resetValue;
+              data.val = getNextValue(data.index++);
+            }
+            bits |= (resb>0 ? 1 : 0) * power;
+            power <<= 1;
+          }
+
+          dictionary[dictSize++] = f(bits);
+          c = dictSize-1;
+          enlargeIn--;
+          break;
+        case 1:
+          bits = 0;
+          maxpower = Math.pow(2,16);
+          power=1;
+          while (power!=maxpower) {
+            resb = data.val & data.position;
+            data.position >>= 1;
+            if (data.position == 0) {
+              data.position = resetValue;
+              data.val = getNextValue(data.index++);
+            }
+            bits |= (resb>0 ? 1 : 0) * power;
+            power <<= 1;
+          }
+          dictionary[dictSize++] = f(bits);
+          c = dictSize-1;
+          enlargeIn--;
+          break;
+        case 2:
+          return result.join('');
+      }
+
+      if (enlargeIn == 0) {
+        enlargeIn = Math.pow(2, numBits);
+        numBits++;
+      }
+
+      if (dictionary[c]) {
+        entry = dictionary[c];
+      } else {
+        if (c === dictSize) {
+          entry = w + w.charAt(0);
+        } else {
+          return null;
+        }
+      }
+      result.push(entry);
+
+      // Add w+entry[0] to the dictionary.
+      dictionary[dictSize++] = w + entry.charAt(0);
+      enlargeIn--;
+
+      w = entry;
+
+      if (enlargeIn == 0) {
+        enlargeIn = Math.pow(2, numBits);
+        numBits++;
+      }
+
+    }
+  }
+    function plannerCachedCatalog() {
+        if (plannerClientData && plannerClientData.itemDetailMap) return plannerClientData;
+        try {
+            const compressed = localStorage.getItem('initClientData');
+            if (!compressed) return null;
+            const data = JSON.parse(plannerLzDecompress(compressed.length, 16384, index => compressed.charCodeAt(index) - 32));
+            if (data && data.itemDetailMap) plannerClientData = { itemDetailMap: data.itemDetailMap, abilityDetailMap: data.abilityDetailMap, combatMonsterDetailMap: data.combatMonsterDetailMap };
+        } catch (_) { /* Corrupt or unavailable cache: reject snapshot instead of guessing catalog. */ }
+        return plannerClientData;
+    }
+
+    function plannerReference(gs, name) {
+        const fromState = plannerMap(gs, name.replace(/Map$/, 'Dict'), name);
+        return fromState || plannerCachedCatalog()?.[name] || null;
+    }
+    function plannerLookup(container, key) { return container instanceof Map ? container.get(key) : container && container[key]; }
+    function plannerInteger(value, min = 0, max = Number.MAX_SAFE_INTEGER) {
+        const number = value == null || value === '' ? NaN : Number(value);
+        return Number.isSafeInteger(number) && number >= min && number <= max ? number : null;
+    }
+    function plannerTriggers(...maps) {
+        const out = {};
+        for (const map of maps) for (const { key, row } of plannerRows(map)) {
+            if (!/^\/(abilities|items)\/[a-z0-9_]+$/.test(key) || !Array.isArray(row)) continue;
+            const conditions = row.slice(0, 20).filter(entry => entry
+                && /^\/combat_trigger_dependencies\/[a-z0-9_]+$/.test(entry.dependencyHrid)
+                && /^\/combat_trigger_conditions\/[a-z0-9_]+$/.test(entry.conditionHrid)
+                && /^\/combat_trigger_comparators\/[a-z0-9_]+$/.test(entry.comparatorHrid)
+                && Number.isFinite(entry.value)).map(entry => ({ dependencyHrid: entry.dependencyHrid, conditionHrid: entry.conditionHrid, comparatorHrid: entry.comparatorHrid, value: entry.value }));
+            if (conditions.length) out[key] = conditions;
+        }
+        return out;
+    }
+    function plannerAbilitySlots(source, abilityLevels, details, equippedOnly = false) {
+        const slots = [null, null, null, null, null];
+        let normal = 1;
+        for (const { key, row } of plannerRows(source)) {
+            const hrid = typeof row === 'string' ? row : row && row.abilityHrid;
+            const detail = plannerLookup(details, hrid);
+            const level = abilityLevels.get(hrid);
+            if (!detail || !Number.isInteger(level)) continue;
+            const equippedSlot = plannerInteger(row && row.slotNumber, 1, 5);
+            if (equippedOnly && (equippedSlot === null || (equippedSlot === 1) !== !!detail.isSpecialAbility)) continue;
+            const slot = equippedOnly ? equippedSlot - 1 : detail.isSpecialAbility ? 0 : plannerInteger(row && row.slotNumber, 2, 5) !== null ? Number(row.slotNumber) - 1 : /^[2-5]$/.test(key) ? Number(key) - 1 : normal++;
+            if (slot < 5 && !slots[slot]) slots[slot] = { abilityHrid: hrid, level };
+        }
+        return slots;
+    }
+    function plannerConsumableSlots(source) {
+        const entries = Array.isArray(source) ? source : plannerRows(source).map(entry => entry.row);
+        return [0, 1, 2].map(index => {
+            const entry = entries && entries[index], hrid = typeof entry === 'string' ? entry : entry && entry.itemHrid;
+            return /^\/items\/[a-z0-9_]+$/.test(hrid || '') ? hrid : null;
+        });
+    }
+    function plannerEquipment(loadout, maxEnhancement) {
+        const equipment = {};
+        for (const { key, row } of plannerRows(loadout && (loadout.wearableMap || loadout.wearableItemMap))) {
+            const ref = parseWearableRef(row);
+            if (!ref) continue;
+            let slot = key.split('/').pop();
+            if (slot === 'main_hand' || slot === 'two_hand') slot = 'weapon';
+            const selected = loadout.useExactEnhancement === true ? ref.enhancementLevel : maxEnhancement?.get(ref.itemHrid) ?? ref.enhancementLevel;
+            const level = plannerInteger(selected, 0, 20);
+            if (PLANNER_SLOTS.has(slot) && level !== null && /^\/items\/[a-z0-9_]+$/.test(ref.itemHrid)) equipment[slot] = { itemHrid: ref.itemHrid, enhancementLevel: level };
+        }
+        return equipment;
+    }
+    async function buildPlannerSnapshot() {
+        if (!plannerUploadEnabled()) return null;
+        const gs = getGameState();
+        const me = state.character;
+        if (!gs || !me || String(gs.character && gs.character.id) !== String(me.id)) throw new Error('当前角色数据尚未就绪');
+        const id = plannerInteger(me.id, 1), server = plannerServer();
+        if (!id || !server) throw new Error('无法识别角色或游戏服务器');
+        const skillsById = new Map();
+        const rawSkills = plannerMap(gs, 'characterSkillMap', 'characterSkillDict') || state.skills;
+        for (const { key, row } of plannerRows(rawSkills)) {
+            if (!row || typeof row !== 'object') continue;
+            const skillId = row.skillHrid || key;
+            if (rawSkills === state.skills && row.experienceKnown !== true) continue;
+            const xp = row.experience ?? row.xp;
+            const level = plannerInteger(row.level, 1);
+            if (PLANNER_SKILLS.includes(skillId) && level !== null && Number.isFinite(xp) && xp >= 0 && !(level > 1 && xp === 0)) skillsById.set(skillId, { id: skillId, level, xp });
+        }
+        if (skillsById.size !== 17) throw new Error('缺少17项完整技能及精确经验，请刷新游戏页后重试（不会根据等级伪造经验）');
+        const itemDetails = plannerReference(gs, 'itemDetailMap');
+        if (!itemDetails || !containerEntries(itemDetails).length) throw new Error('物品目录尚未就绪，不能安全筛选仓库数据');
+        const equipment = new Map(), consumableStock = {};
+        for (const { row: item } of plannerRows(plannerMap(gs, 'characterItemMap', 'characterItemDict'))) {
+            if (!item || !/^\/items\/[a-z0-9_]+$/.test(item.itemHrid || '')) continue;
+            const where = String(item.itemLocationHrid || '');
+            if (where.toLowerCase().includes('market')) continue;
+            const count = plannerInteger(item.count, 1), enhancementLevel = plannerInteger(item.enhancementLevel ?? 0, 0, 20);
+            if (count === null || enhancementLevel === null) continue;
+            const detail = plannerLookup(itemDetails, item.itemHrid);
+            if (!detail) continue;
+            if (detail.equipmentDetail && /^\/item_locations\/(inventory|head|body|legs|feet|hands|main_hand|two_hand|off_hand|pouch|back|neck|earrings|ring|charm|trinket|equipped)$/.test(where)) {
+                const stackKey = 'eq:' + item.itemHrid + '@' + enhancementLevel;
+                const previous = equipment.get(stackKey);
+                if (previous) {
+                    previous.count += count;
+                    if (where !== '/item_locations/inventory') previous.itemLocationHrid = where;
+                } else equipment.set(stackKey, { stackKey, itemHrid: item.itemHrid, itemLocationHrid: where, enhancementLevel, count });
+            } else if (where === '/item_locations/inventory' && enhancementLevel === 0) {
+                const usable = detail.usableInActionTypeMap || detail.consumableDetail && detail.consumableDetail.usableInActionTypeMap;
+                if (PLANNER_SEALS.has(item.itemHrid) || ['/item_categories/food', '/item_categories/drink'].includes(detail.categoryHrid) && detail.consumableDetail && usable && usable['/action_types/combat']) consumableStock[item.itemHrid] = (consumableStock[item.itemHrid] || 0) + count;
+            }
+        }
+        const snapshot = { schema: PLANNER_SCHEMA, server, characterId: id, name: String(me.name || '').trim().slice(0, 64), observedAt: Date.now(), gameMode: String(me.gameMode || gs.character.gameMode || 'standard').replace('/game_modes/', ''), privacyMinimized: true, skills: PLANNER_SKILLS.map(key => skillsById.get(key)), items: [...equipment.values()], consumableStock };
+        const abilityLevels = new Map();
+        snapshot.abilities = plannerRows(plannerMap(gs, 'characterAbilityMap', 'characterAbilityDict') || state.abilities).flatMap(({ key, row }) => {
+            const hrid = row && row.abilityHrid || key, level = plannerInteger(row && row.level);
+            if (!/^\/abilities\/[a-z0-9_]+$/.test(hrid) || level === null) return [];
+            abilityLevels.set(hrid, level);
+            const out = { abilityHrid: hrid, level };
+            if (Number.isFinite(row.experience) && row.experience >= 0) out.experience = row.experience;
+            return [out];
+        });
+        snapshot.rooms = plannerRows(plannerMap(gs, 'characterHouseRoomDict', 'characterHouseRoomMap')).flatMap(({ key, row }) => {
+            const hrid = row && row.houseRoomHrid || key, level = plannerInteger(typeof row === 'number' ? row : row && row.level);
+            return /^\/house_rooms\/[a-z0-9_]+$/.test(hrid) && level !== null ? [{ houseRoomHrid: hrid, level }] : [];
+        });
+        snapshot.shrines = plannerRows(plannerMap(gs, 'characterGuildBuffDict', 'characterGuildBuffMap', 'guildBuffLevelMap')).flatMap(({ key, row }) => {
+            const hrid = row && row.guildBuffHrid || key, level = plannerInteger(typeof row === 'number' ? row : row && row.level);
+            return /^\/guild_buffs\/[a-z0-9_]+$/.test(hrid) && level !== null ? [{ guildBuffHrid: hrid, level }] : [];
+        });
+        snapshot.achievements = {};
+        for (const { key, row } of plannerRows(gs.characterAchievementMap)) if (/^\/achievements\/[a-z0-9_]+$/.test(key) && (row === true || row && row.isCompleted === true)) snapshot.achievements[key] = true;
+        const abilityDetails = plannerReference(gs, 'abilityDetailMap');
+        const configs = new Map(), maxEnhancement = new Map();
+        for (const item of equipment.values()) maxEnhancement.set(item.itemHrid, Math.max(maxEnhancement.get(item.itemHrid) ?? 0, item.enhancementLevel));
+        snapshot.loadouts = plannerRows(plannerMap(gs, 'characterLoadoutDict', 'characterLoadoutMap')).filter(({ row }) => row && row.actionTypeHrid === '/action_types/combat').slice(0, 100).map(({ key, row }) => {
+            const config = { id: Number(row.id) || Number(key), name: String(row.name || '').slice(0, 100), actionTypeHrid: '/action_types/combat', equipment: plannerEquipment(row, maxEnhancement), abilities: plannerAbilitySlots(row.abilityMap, abilityLevels, abilityDetails), food: plannerConsumableSlots(row.foodItemHrids || row.foodMap), drinks: plannerConsumableSlots(row.drinkItemHrids || row.drinkMap), triggerMap: plannerTriggers(row.abilityCombatTriggersMap, row.consumableCombatTriggersMap) };
+            configs.set(String(config.id), config); return config;
+        });
+        if (abilityDetails) snapshot.currentCombat = { abilities: plannerAbilitySlots(plannerMap(gs, 'characterAbilityMap', 'characterAbilityDict'), abilityLevels, abilityDetails, true), food: plannerConsumableSlots(plannerMap(gs, 'actionTypeFoodSlotsDict', 'actionTypeFoodSlotsMap')?.['/action_types/combat']), drinks: plannerConsumableSlots(plannerMap(gs, 'actionTypeDrinkSlotsDict', 'actionTypeDrinkSlotsMap')?.['/action_types/combat']), triggerMap: plannerTriggers(plannerMap(gs, 'abilityCombatTriggersDict', 'abilityCombatTriggersMap'), plannerMap(gs, 'consumableCombatTriggersDict', 'consumableCombatTriggersMap')) };
+        const upgrades = {}, info = gs.characterInfo || {};
+        for (const [key, field] of Object.entries({ damage: 'labyrinthCombatDamageLevel', attack_speed: 'labyrinthAttackSpeedLevel', cast_speed: 'labyrinthCastSpeedLevel', critical_rate: 'labyrinthCriticalRateLevel', experience: 'labyrinthExperienceLevel' })) {
+            const level = plannerInteger(info[field], 0, 12); if (level !== null) upgrades[key] = level;
+        }
+        const labyrinthLoadouts = {}, skipThresholds = {}, crates = {}, settings = gs.characterSetting || {};
+        for (const key of 'shadow_archer pyre_hunter frost_sniper siren salamander dryad giant_scorpion giant_mantis cyclops mimic'.split(' ')) {
+            const suffix = key.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join('');
+            const hrid = '/monsters/' + key;
+            const config = configs.get(String(settings['labyrinthLoadout' + suffix]));
+            if (config) labyrinthLoadouts[hrid] = { name: config.name, equipment: config.equipment, abilities: config.abilities, triggerMap: config.triggerMap };
+            const threshold = plannerInteger(settings['labyrinthSkip' + suffix], -999, 999);
+            if (threshold !== null) skipThresholds[hrid] = threshold;
+        }
+        for (const key of ['coffee', 'food']) {
+            const hrid = settings['labyrinth' + key[0].toUpperCase() + key.slice(1) + 'CrateHrid'];
+            if (/^\/items\/[a-z0-9_]+_crate$/.test(hrid || '')) crates[key] = hrid;
+        }
+        if (Object.keys(upgrades).length || Object.keys(labyrinthLoadouts).length || Object.keys(crates).length || Object.keys(skipThresholds).length) snapshot.labyrinth = { source: 'game-live', upgrades, crates, loadouts: labyrinthLoadouts, skipThresholds };
+        const passExpires = Date.parse(info.mooPassExpireTime);
+        if (Array.isArray(gs.communityBuffs) || Number.isFinite(passExpires)) snapshot.communityBuffs = {
+            ...(Number.isFinite(passExpires) ? { mooPass: passExpires > Date.now() } : {}),
+            buffs: (gs.communityBuffs || []).filter(buff => buff && /^\/community_buff_types\/(experience|combat_drop_quantity|gathering_quantity|production_efficiency|enhancing_speed)$/.test(buff.hrid) && plannerInteger(buff.level, 0, 20) !== null).map(buff => ({ hrid: buff.hrid, level: Number(buff.level) }))
+        };
+        const user = gs.user;
+        const accountId = plannerInteger(user && user.id, 1), characterUserId = plannerInteger(gs.character.userID, 1);
+        const userId = characterUserId || accountId;
+        const createdAt = user && typeof user.createdAt === 'string' ? user.createdAt.trim() : '';
+        if (userId && createdAt && (!accountId || accountId === userId)) {
+            const env = location.hostname.replace(/^www\./, '').startsWith('test.') ? 'test' : 'live';
+            const raw = 'mwi-owner-proof-v1|' + env + '|' + id + '|' + userId + '|' + createdAt;
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+            snapshot.ownerProof = 'v1:' + [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        }
+        if (!plannerUploadEnabled() || String(state.character && state.character.id) !== String(id) || String(getGameState()?.character?.id) !== String(id)) throw new Error('角色已变化或已取消仓库同步，本次未发送');
+        if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 4 * 1024 * 1024) throw new Error('仓库快照超过4MB，未发送');
+        return snapshot;
+    }
+    
+    // BEGIN PERSONAL V2 CLIENT
+// Shared browser/userscript transport. Session credentials and private keys stay in memory.
+function createGuildCloudTransport(config) {
+  const sessions = new Map(), openings = new Map();
+  let keyPair = null;
+  const utf8 = value => new TextEncoder().encode(value);
+  const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
+  const base64 = value => { let out = ''; for (const byte of new Uint8Array(value)) out += String.fromCharCode(byte); return btoa(out); };
+  async function request(body, extraHeaders = {}) {
+    if (!config.api || !config.token) throw new Error('请配置云函数地址和口令');
+    const url = new URL(config.api); url.searchParams.set('api', 'v2');
+    if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('云函数地址必须使用HTTPS');
+    const response = await config.post(url.toString(), JSON.stringify({ guild: config.guild, ...body, apiVersion: 2 }), { 'Content-Type': 'application/json', 'X-Auth': config.token, ...extraHeaders });
+    let result; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {}
+    let status = response.status;
+    if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {} }
+    if (status < 200 || status >= 300 || !result?.ok) {
+      const error = new Error(result?.message || '云端操作失败（HTTP ' + status + '）'); error.status = status; throw error;
+    }
+    return result;
+  }
+  async function call(body, extraHeaders = {}) { try { return await request(body, extraHeaders); } catch (error) { throw feedbackError(error); } }
+  async function open(parts) {
+    const signature = [...new Set(parts)].sort().join('|');
+    if (openings.has(signature)) return openings.get(signature);
+    const pending = (async () => {
+    if (!keyPair) keyPair = crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']).catch(error => { keyPair = null; throw error; });
+    const pair = await keyPair;
+    const encoded = base64(await crypto.subtle.exportKey('spki', pair.publicKey));
+    const publicKey = '-----BEGIN PUBLIC KEY-----\n' + encoded.match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----';
+    const result = config.readerAdmin
+      ? await call({ action: 'grant', type: 'reader', parts, publicKey }, { Authorization: 'Bearer ' + config.readerAdmin })
+      : await call({ action: 'reader-open', bin: config.bin, password: config.password, parts, publicKey, ...(config.actor ? {actor:config.actor} : {}) });
+    const claim = JSON.parse(new TextDecoder().decode(bytes(result.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))));
+    const session = { ...result, pair, publicKey, jti: claim.jti, parts: [...parts] };
+    sessions.set(signature, session);
+    return session;
+    })();
+    openings.set(signature, pending);
+    try { return await pending; } finally { if (openings.get(signature) === pending) openings.delete(signature); }
+  }
+  async function readEncrypted(parts = ['trials-all'], selection = {}) {
+    const reader = [...sessions.values()].find(session => session.expiresAt > Date.now() + 30000 && parts.every(part => session.parts.includes(part))) || await open(parts);
+    let offset = 0, combined = null, rosterRevision = null;
+    do {
+      const requestId = base64(crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, '_');
+      let envelope;
+      try { envelope = await call({ action: 'read', parts, publicKey: reader.publicKey, requestId, offset, limit: 20, ...selection }, { Authorization: 'Bearer ' + reader.token }); }
+      catch (error) { if (error.status === 401) for (const [signature, session] of sessions) if (session.token === reader.token) sessions.delete(signature); throw error; }
+      const aad = 'mwi-guild-v2|' + reader.jti + '|' + requestId;
+      if (envelope.algorithm !== 'RSA-OAEP-256+A256GCM' || envelope.requestId !== requestId || envelope.aad !== aad) throw new Error('云端加密响应不匹配');
+      const rawKey = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, reader.pair.privateKey, bytes(envelope.wrappedKey));
+      const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
+      const data = bytes(envelope.d), tag = bytes(envelope.tag), ciphertext = new Uint8Array(data.length + tag.length); ciphertext.set(data); ciphertext.set(tag, data.length);
+      const page = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv), additionalData: utf8(aad) }, key, ciphertext)));
+      if (page.guild !== config.guild.toUpperCase()) throw new Error('返回数据不属于当前公会');
+      if (rosterRevision && page.pagination?.rosterRevision !== rosterRevision) throw new Error('读取期间成员名单改变，请重新读取');
+      rosterRevision = page.pagination?.rosterRevision || null;
+      if (!combined) combined = page;
+      else {
+        for (const part of ['members', 'planner']) if (page.datasets[part]) combined.datasets[part].push(...page.datasets[part]);
+        if (page.datasets.profs) { Object.assign(combined.datasets.profs.byName, page.datasets.profs.byName); Object.assign(combined.datasets.profs.sel, page.datasets.profs.sel); combined.datasets.profs._ts = Math.max(combined.datasets.profs._ts || 0, page.datasets.profs._ts || 0); }
+        combined.pagination = page.pagination;
+      }
+      offset = page.pagination?.nextOffset ?? null;
+    } while (offset !== null);
+    return combined;
+  }
+  async function read(parts = ['trials-all'], selection = {}) {
+    try { return await readEncrypted(parts, selection); }
+    catch (error) {
+      if(error.status===401){try{return await readEncrypted(parts,selection);}catch(retryError){throw feedbackError(retryError);}}
+      throw feedbackError(error);
+    }
+  }
+  return { call, read };
+}
+
+    let guildCloudCached = null;
+    function guildCloudClient(cfg = assignmentConfig()) {
+        cfg = cfg || { guild: 'KUNPO' };
+        const options = { api: getCosApiBase(), token: getCosToken(), guild: String(cfg.guild || '').toUpperCase(), bin: cfg.binId, password: cfg.password, post: httpPost, actor:{server:plannerServer(),characterId:Number(state.character?.id),name:String(state.character?.name || '').trim()} };
+        const signature = JSON.stringify([options.api, options.token, options.guild, options.bin, options.password,options.actor]);
+        if (!guildCloudCached || guildCloudCached.signature !== signature) guildCloudCached = { signature, client: createGuildCloudTransport(options) };
+        return guildCloudCached.client;
+    }
+    function guildCloudAssertCurrent(id) {
+        const gs = getGameState();
+        if (!isKunpoMember() || String(state.character?.id) !== String(id) || String(gs?.character?.id) !== String(id)) throw new Error('当前登录角色变化，或尚未验证为KUNPO成员，请重新操作');
+    }
+    function filterTrialLifeLoadouts(entries) {
+        const allowed=new Set(SKILL_LABELS);
+        return (Array.isArray(entries)?entries:[]).flatMap(entry=>{
+            if(!entry||!Array.isArray(entry.usedBy))return [];
+            const usedBy=entry.usedBy.flatMap(usage=>{
+                const key=String(usage?.settingKey || ''),suffix=key.startsWith('labyrinthLoadout')?key.slice('labyrinthLoadout'.length):String(usage?.settingSuffix || '');
+                return allowed.has(suffix)?[{settingKey:'labyrinthLoadout'+suffix,settingSuffix:suffix}]:[];
+            });
+            return usedBy.length?[{...entry,usedBy}]:[];
+        });
+    }
+    async function guildCloudFetchPlan(noCache) {
+        const plan=await guildPluginCachedRead('plugin-self-plan',!!noCache);
+        if (!plan) throw new Error('云端无排刀');
+        return plan;
+    }
+    async function guildCloudFetchSignupPlan() {
+        if(!guildCloudCanManageRoster())throw new Error('仅会长或将军可以检查完整排刀');
+        const plan=await guildPluginCachedRead('plugin-guild-plan',true);
+        if(!plan)throw new Error('云端无排刀');
+        return plan;
+    }
+    const GUILD_PLUGIN_CACHE_PREFIX='kunpo_cloud_cache_v3::';
+    const GUILD_PLUGIN_CHECK_MS=30000;
+    const guildPluginMemory=new Map(),guildPluginFlights=new Map();
+    let guildPluginCacheGeneration=0;
+    function guildPluginCacheKey(part) {
+        const cfg=assignmentConfig();
+        if(!cfg)throw new Error('计算器地址缺少 bin/pwd');
+        if(!state.character?.id || !state.character?.name)throw new Error('请等待角色身份加载');
+        return GUILD_PLUGIN_CACHE_PREFIX+JSON.stringify([getCosApiBase().replace(/\/+$/,''),String(cfg.guild).toUpperCase(),cfg.binId,plannerServer(),Number(state.character.id),String(state.character.name).trim(),part]);
+    }
+    function guildPluginCacheEntry(key) {
+        if(guildPluginMemory.has(key))return guildPluginMemory.get(key);
+        try{const entry=JSON.parse(localStorage.getItem(key)||'null');if(entry&&typeof entry.version==='string'&&typeof entry.checkedAt==='number'){guildPluginMemory.set(key,entry);return entry;}}catch(_){}
+        return null;
+    }
+    function guildPluginCacheFresh(part) {
+        try{const entry=guildPluginCacheEntry(guildPluginCacheKey(part)),age=Date.now()-Number(entry?.checkedAt);return !!entry&&entry.data!=null&&age>=0&&age<GUILD_PLUGIN_CHECK_MS;}catch(_){return false;}
+    }
+    async function guildPluginCachedRead(part,force=false) {
+        if(!isKunpoMember())throw new Error('当前角色尚未验证为KUNPO成员');
+        if(part==='plugin-guild-plan'&&!guildCloudCanManageRoster())throw new Error('仅会长或将军可读取完整排刀');
+        const key=guildPluginCacheKey(part),cfg=assignmentConfig(),entry=guildPluginCacheEntry(key);
+        if(!force&&guildPluginCacheFresh(part))return entry.data;
+        if(guildPluginFlights.has(key))return guildPluginFlights.get(key);
+        const generation=guildPluginCacheGeneration;
+        const pending=(async()=>{
+            const selection=entry&&entry.data!=null?{knownCache:{version:entry.version,updatedAt:entry.updatedAt}}:{};
+            const response=await guildCloudClient(cfg).read([part],selection),meta=response.cache?.[part];
+            if(generation!==guildPluginCacheGeneration)throw new Error('缓存已清除，请重新获取');
+            if(!meta||typeof meta.version!=='string')throw new Error('云端缓存接口未更新，请部署新版云函数');
+            if(meta.notModified&&(!entry||entry.data==null))throw new Error('本地缓存缺失，请重新获取');
+            const data=meta.notModified?entry.data:response.datasets?.[part];
+            if(data===undefined)throw new Error('云端缓存数据不完整');
+            const saved={version:meta.version,updatedAt:Number(meta.updatedAt)||0,publishedAt:Number(meta.publishedAt)||0,checkedAt:Date.now(),data};
+            guildPluginMemory.set(key,saved);try{localStorage.setItem(key,JSON.stringify(saved));}catch(_){}
+            return data;
+        })();
+        guildPluginFlights.set(key,pending);
+        try{return await pending;}finally{if(guildPluginFlights.get(key)===pending)guildPluginFlights.delete(key);}
+    }
+    function guildPluginClearAllCaches(broadcast=true) {
+        guildPluginCacheGeneration++;
+        try{for(let index=localStorage.length-1;index>=0;index--){const key=localStorage.key(index);if(key&&key.startsWith(GUILD_PLUGIN_CACHE_PREFIX))localStorage.removeItem(key);}}catch(_){}
+        guildPluginMemory.clear();guildPluginFlights.clear();guildCloudCached=null;
+        try{if(typeof K_PROFS_CACHE!=='undefined'){const local=readLocalProfs();if(!local._localEdited&&!Object.values(local._editedByName || {}).some(Boolean))localStorage.removeItem(K_PROFS_CACHE);}}catch(_){}
+        if(typeof invalidateCloudRecordCache==='function')invalidateCloudRecordCache();
+        if(typeof assignmentState!=='undefined'){assignmentState.doc=null;assignmentState.fetchedAt=0;assignmentState.fetchedOnce=false;}
+        if(typeof resetAuraServerCache==='function')resetAuraServerCache();
+        if(typeof clearAssignmentUi==='function')clearAssignmentUi();
+        if(broadcast)try{localStorage.setItem('kunpo_cloud_cache_clear_signal',String(Date.now())+':'+String(Math.random()));}catch(_){}
+        showAssignmentToast('已删除所有云端缓存；云函数地址、口令和个人设置已保留。下次使用时重新获取。',6000);
+    }
+    function guildPluginRegisterCacheMenu() {
+        if(typeof GM_registerMenuCommand==='function')GM_registerMenuCommand('删除所有缓存数据',guildPluginClearAllCaches);
+        if(typeof window!=='undefined'&&typeof window.addEventListener==='function')window.addEventListener('storage',event=>{
+            if(event.key==='kunpo_cloud_cache_clear_signal')guildPluginClearAllCaches(false);
+            else if(event.key?.startsWith(GUILD_PLUGIN_CACHE_PREFIX))guildPluginMemory.delete(event.key);
+        });
+    }
+    function guildPluginSaveLocalProfs(profs) {
+        try{
+            const previous=JSON.parse(localStorage.getItem(K_PROFS_CACHE)||'{}')||{},name=String(state.character?.name || '').trim();
+            const byName={...(previous.byName || {})},sel={...(previous.sel || {})};
+            if(name){if(Object.prototype.hasOwnProperty.call(profs.byName || {},name))byName[name]=profs.byName[name];if(Object.prototype.hasOwnProperty.call(profs.sel || {},name))sel[name]=profs.sel[name];}
+            else{Object.assign(byName,profs.byName || {});Object.assign(sel,profs.sel || {});}
+            const edited={...(previous._editedByName || {}),...(name?{[name]:profs._localEdited===true}:{})};
+            const list=Object.values(edited).some(Boolean)?[...new Set([...(profs.list || []),...(previous.list || [])])]:profs.list || [];
+            localStorage.setItem(K_PROFS_CACHE,JSON.stringify({...profs,list,byName,sel,_editedByName:edited}));
+        }catch(_){}
+    }
+    function guildPluginProfsEdited(profs) {
+        const edited=profs._editedByName || {},name=String(state.character?.name || '').trim();
+        return Object.prototype.hasOwnProperty.call(edited,name)?edited[name]===true:Object.keys(edited).length===0&&profs._localEdited===true;
+    }
+    async function guildV2Upload(profile) {
+        const me = { ...state.character }; guildCloudAssertCurrent(me.id);
+        const cfg = assignmentConfig() || { guild: 'KUNPO' }, client = guildCloudClient(cfg);
+        if (String(cfg.guild).toUpperCase() !== 'KUNPO') throw new Error('本人上传仅允许当前KUNPO共享空间');
+        const member = profileToMember(profile); if (!member) throw new Error('本人资料未就绪');
+        const { name, ...personal } = member, patch = { profile: personal };
+        const local = readLocalProfs(), professions = {}, ownName = String(me.name).trim();
+        const submittedProfs=JSON.stringify([local.byName[ownName],local.sel[ownName]]);
+        if (Array.isArray(local.byName[ownName])) professions.list = local.byName[ownName];
+        if (typeof local.sel[ownName] === 'string') professions.selected = local.sel[ownName];
+        if (Object.keys(professions).length) patch.professions = professions;
+        let snapshot = null, warning = '';
+        if (plannerUploadEnabled()) {
+            try { snapshot = await buildPlannerSnapshot(); if (snapshot) patch.planner = snapshot; }
+            catch (error) { warning = error.message || '仓库尚未就绪'; }
+        }
+        guildCloudAssertCurrent(me.id);
+        if (snapshot && !plannerUploadEnabled()) { delete patch.planner; snapshot = null; }
+        const body = { action: 'member-upload', server: plannerServer(), characterId: Number(me.id), name: ownName, observedAt: snapshot?.observedAt || Date.now(), patch, plannerConsent: !!snapshot };
+        setStatus('正在上传本人资料…', 'idle');
+        try { await client.call(body); }
+        catch (error) {
+            if (!snapshot || ![400, 413].includes(error.status)) throw error;
+            warning = error.message; snapshot = null; delete body.patch.planner; body.plannerConsent = false;
+            guildCloudAssertCurrent(me.id); await client.call(body);
+        }
+        invalidateCloudRecordCache(); if (typeof resetAuraServerCache === 'function') resetAuraServerCache();
+        if(Object.keys(professions).length&&String(state.character?.name || '').trim()===ownName){const saved=readLocalProfs();if(JSON.stringify([saved.byName[ownName],saved.sel[ownName]])===submittedProfs){saved._localEdited=false;saveLocalProfs(saved);}}
+        recordSuccessfulUpload(ownName); updateIntroLine();
+        const text = warning ? '本人资料已上传；仓库未同步：' + warning : snapshot ? '本人资料与仓库快照均已上传' : '本人资料已上传，已由云函数合并';
+        setStatus(text, warning ? 'error' : 'good'); showAssignmentToast(text, warning ? 8000 : 3500);
+    }
+    function guildCloudCanManageRoster() {
+        const info = guildRoleInfo(), gs = getGameState();
+        const staff = info?.isOwner || String(info?.role || '').toLowerCase() === 'general';
+        if (!info?.known || !staff || !isKunpoMember() || String(gs?.character?.id) !== String(state.character?.id)) return false;
+        const row = myGuildCharacterRow(gs);
+        return !!row && String(row.status || '').toLowerCase() === 'joined';
+    }
+    function guildCloudCollectRoster(gs = getGameState()) {
+        if (!guildCloudCanManageRoster()) throw new Error('仅当前已验证的KUNPO会长或将军可以上传成员名单');
+        const names = new Map();
+        for (const [key, value] of containerEntries(gs.guildSharableCharacterDict || gs.guildSharableCharacterMap)) {
+            const name = String(value?.name ?? value?.characterName ?? '').trim(); if (name) names.set(String(key), name);
+        }
+        const members = [], seen = new Set();
+        // Match the game's getSortedMembers(): permission tier descending, joinTime ascending.
+        const ranks = { owner: 4, leader: 4, general: 3, officer: 2, member: 1 };
+        const details = gs.guildCharacterRoleDetailDict || gs.guildCharacterRoleDetailMap;
+        const rank = row => {
+            const tier = (details instanceof Map ? details.get(row?.role) : details?.[row?.role])?.permissionTier;
+            return tier != null && Number.isFinite(Number(tier)) ? Number(tier) : ranks[String(row?.role || '').toLowerCase()] || 0;
+        };
+        const joined = row => { const value = Date.parse(row?.joinTime); return Number.isFinite(value) ? value : Infinity; };
+        const entries = containerEntries(gs.guildCharacterDict || gs.guildCharacterMap).sort((a, b) => rank(b[1]) - rank(a[1]) || (joined(a[1]) > joined(b[1]) ? 1 : joined(a[1]) < joined(b[1]) ? -1 : 0));
+        for (const [key, row] of entries) {
+            // Official game enum: joined / invited / removed. Never admit invitees as members.
+            if (!row || String(row.status || '').toLowerCase() !== 'joined') continue;
+            const id = Number(row.characterID ?? row.characterId ?? key), name = names.get(String(id));
+            if (!Number.isSafeInteger(id) || id <= 0 || !name || seen.has(id)) throw new Error('公会成员ID或名字尚未完整加载，请打开公会成员页后重试');
+            seen.add(id); members.push({ characterId: id, name,role:String(row.role || 'member').toLowerCase() });
+        }
+        if (!members.length || !seen.has(Number(state.character.id))) throw new Error('名单尚未完整读取，未找到当前角色');
+        // When the full visible table is present, its row order is authoritative for the preview.
+        const tables = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('table[class*="membersTable"]') : [];
+        for (const table of tables) {
+            if (table.getClientRects && !table.getClientRects().length) continue;
+            const visible = new Map();
+            for (const node of table.querySelectorAll('[data-name]')) { const name = String(node.getAttribute('data-name') || '').trim(); if (name && !visible.has(name)) visible.set(name, visible.size); }
+            if (members.every(member => visible.has(member.name))) { members.sort((a, b) => visible.get(a.name) - visible.get(b.name)); break; }
+        }
+        return members;
+    }
+    function guildCloudSyncRosterButton() {
+        const visible = guildCloudCanManageRoster();
+        if (state.rosterBtn) state.rosterBtn.style.display = visible ? '' : 'none';
+        if (!visible) document.getElementById('kunpo-roster-modal')?.remove();
+    }
+    function guildCloudOpenRosterModal() {
+        let preview; try { preview = guildCloudCollectRoster(); } catch (error) { alert(error.message); return; }
+        document.getElementById('kunpo-roster-modal')?.remove();
+        const overlay = document.createElement('div'); overlay.id = 'kunpo-roster-modal';
+        overlay.style.cssText = 'position:fixed;inset:0;background:#0009;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px';
+        const panel = document.createElement('div'); panel.style.cssText = 'width:520px;max-width:100%;max-height:90vh;overflow:auto;box-sizing:border-box;padding:20px;background:#18263d;color:#dce6f5;border:1px solid #667e9c;border-radius:10px;font:14px/1.7 system-ui';
+        const title = document.createElement('strong'); title.textContent = '上传公会成员名单 · ' + preview.length + ' 人';
+        const note = document.createElement('p'); note.textContent = '仅提取已加入公会的成员，完全覆盖当前名单。离会成员的个人资料、职业和仓库记录将删除，新成员可上传。保留现有成员展示序号。管理员口令仅用于此次操作，不保存在插件本地。';
+        const list = document.createElement('textarea'); list.readOnly = true; list.rows = 9; list.value = preview.map(row => row.name + ' · ID ' + row.characterId).join('\n'); list.style.cssText = 'box-sizing:border-box;width:100%;background:#101b2e;color:inherit';
+        const label = document.createElement('label'); label.textContent = '管理员口令（MWI_V2_ADMIN_TOKEN）';
+        const secret = document.createElement('input'); secret.type = 'password'; secret.autocomplete = 'off'; secret.style.cssText = 'box-sizing:border-box;width:100%;padding:7px;background:#101b2e;color:inherit';
+        const status = document.createElement('p'), upload = document.createElement('button'), close = document.createElement('button'); upload.textContent = '上传当前完整名单'; close.textContent = '关闭';
+        close.onclick = () => { secret.value = ''; overlay.remove(); };
+        upload.onclick = async () => {
+            const ownerId = state.character?.id, cfg = assignmentConfig();
+            if (!secret.value.trim()) { status.textContent = '请填写管理员口令'; return; }
+            upload.disabled = true;
+            try {
+                guildCloudAssertCurrent(ownerId); const current = guildCloudCollectRoster();
+                if (!cfg?.binId || !cfg.password) throw new Error('请先在设置中填写带bin和pwd的共享空间地址');
+                status.textContent = '正在核对并同步名单、初始化共享数据…';
+                const result = await guildCloudClient(cfg).call({ action: 'roster-sync', server: plannerServer(), leaderId: Number(ownerId), members: current, bin: cfg.binId, password: cfg.password }, { Authorization: 'Bearer ' + secret.value.trim() });
+                secret.value = ''; guildCloudAssertCurrent(ownerId); invalidateCloudRecordCache();
+                status.textContent = '名单已同步：' + result.count + ' 人；已删除离会成员的' + (result.deletedObjects || 0) + '条云端个人记录。未加入或已离会角色不能上传。';
+            } catch (error) { status.textContent = feedbackZh(error.message || '名单上传失败'); }
+            finally { upload.disabled = false; }
+        };
+        panel.append(title, note, list, label, secret, status, upload, close); overlay.appendChild(panel); document.body.appendChild(overlay);
+    }
+
+    // END PERSONAL V2 CLIENT
+    guildPluginRegisterCacheMenu();
+
+async function uploadLoadoutsToServer() {
         refreshLoadoutStatus();
         const members = buildMembersPayloadForBridge();
-        if (!members || !members[0]) {
-            setStatus('尚未读取人物', 'error');
-            alert('请先进入游戏，等待人物数据加载完成后再上传。');
-            return;
-        }
-        const cfg = assignmentConfig();
-        if (!cfg) {
-            setStatus('地址缺少 bin/pwd', 'error');
-            alert('请先在「⚙ 设置」里填写正确的 JSON 获取地址（需含 bin 与 pwd）。');
-            return;
-        }
-        // 公会未知时禁止向 KUNPO 上传，不依赖先前缓存的公会识别结果。
-        try {
-            assertKunpoUploadAllowed(cfg);
-        } catch (e) {
-            setStatus(e.message, 'error');
-            alert(e.message);
-            return;
-        }
-        setStatus('正在读取云端数据…', 'idle');
-        try {
-            const key = await deriveKey(cfg.password, cfg.guild);
-            // skipProfsHydrate：本次读取不把云端职业覆盖到本地（防止本地职业改动被冲掉）
-            const remote = await cloudFetchRecord(cfg, key, { skipProfsHydrate: true });
-            const me = profileToMember(members[0]);
-            if (!me) throw new Error('无法解析本人数据');
-            const list = Array.isArray(remote.members) ? remote.members.slice() : [];
-            const myName = String(me.name).trim();
-            const idx = list.findIndex(p => p && String(p.name || '').trim() === myName);
-            const maxId = list.reduce((mx, p) => Math.max(mx, Number(p && p.id) || 0), -1);
-            const prev = idx >= 0 ? list[idx] : {};
-            // 只覆盖本人可提供的字段；id / actionTypeBuffs / 各类 buff dict 沿用远端原值
-            const next = Object.assign({}, prev, me, { _ts: Date.now() });
-            next.id = (prev && prev.id != null) ? prev.id : (maxId + 1);
-            delete next.achievementsValue;              // 用本次抓取的原始成就表重新现算
-            delete next.achievementActionTypeBuffsDict;
-            if (idx >= 0) list[idx] = next; else list.push(next);
-            const merged = Object.assign({}, remote, { members: list }); // guild / trials / plan 原样保留
-            // 附带本地职业数据：本人字段（byName[me]/sel[me]）以本地为准，
-            // 职业合集 list 只增不删、不碰他人数据；本地没有任何职业缓存时不改动云端职业字段。
-            const localProfs = readLocalProfs();
-            const myLocalList = Array.isArray(localProfs.byName[myName]) ? localProfs.byName[myName] : null;
-            const myLocalSel = (typeof localProfs.sel[myName] === 'string' && localProfs.sel[myName]) ? localProfs.sel[myName] : '';
-            if (myLocalList || myLocalSel) {
-                const p = normalizeProfs(merged.profs);
-                if (myLocalList) {
-                    p.byName[myName] = myLocalList.slice();
-                    myLocalList.forEach(function (s) { if (p.list.indexOf(s) < 0) p.list.push(s); });
-                }
-                if (myLocalSel) p.sel[myName] = myLocalSel;
-                p._ts = Date.now();
-                merged.profs = p;
-            }
-            const rec = await encryptRecord(JSON.stringify(merged), key);
-            setStatus('正在上传…', 'idle');
-            await cloudPutRecord(cfg, rec);
-            // 上传成功后：本次「GET + 合并本人数据」得到的 merged 即云端当前值。
-            // 写回记录缓存，使提示行数据状态从「未拉取」变为「已缓存」；
-            // 否则 cloudPutRecord 内部的 invalidate 会让缓存为空、状态栏一直显示未拉取。
-            cloudRecordCache.data = merged;
-            cloudRecordCache.fetchedAt = Date.now();
-            cloudRecordCache.sig = cloudRecordSig(cfg);
-            resetAuraServerCache();   // 云端已更新 → 光环那份缓存作废，下次进队伍页面重新拉
-            setStatus('已上传：' + myName + '（' + (me.loadouts || []).length + ' 套配装）', 'good');
-            showAssignmentToast('配装已上传到共享空间');
-            // 记录上传时间并刷新面板上的提示行（周四当天上传后提醒自动消失）
-            recordSuccessfulUpload(myName);
-            updateIntroLine();
-        } catch (e) {
-            const msg = (e && e.message) ? e.message : String(e);
-            setStatus('上传失败：' + msg, 'error');
-            console.error('[KUNPO] 上传失败：', e);
-            alert('上传失败：' + msg);
-        }
+        if (!members?.[0]) { setStatus('尚未读取人物', 'error'); alert('请等待当前登录角色资料加载后再上传'); return; }
+        try { await guildV2Upload(members[0]); }
+        catch (error) { setStatus(error.message || '本人资料上传失败', 'error'); alert(error.message || '本人资料上传失败'); }
     }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     // ── 上传确认弹窗：与《DIY插件分享》/《职业管理》同款全屏遮罩+居中 ──
     // 点「确认上传」才真正执行上传流程（GET 不补水本地职业，并把本地职业数据附带写上）；
@@ -1943,6 +2704,8 @@
         const p = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
         return {
             _ts: Number(p._ts) || 0,
+            _editedByName: p._editedByName || {},
+            _localEdited: guildPluginProfsEdited(p),
             list: Array.isArray(p.list) ? p.list.filter(s => typeof s === 'string') : [],
             byName: (p.byName && typeof p.byName === 'object' && !Array.isArray(p.byName)) ? p.byName : {},
             sel: (p.sel && typeof p.sel === 'object' && !Array.isArray(p.sel)) ? p.sel : {},
@@ -1953,7 +2716,7 @@
         catch (_) { return normalizeProfs(null); }
     }
     function saveLocalProfs(p) {
-        try { localStorage.setItem(K_PROFS_CACHE, JSON.stringify(p)); } catch (_) {}
+        guildPluginSaveLocalProfs(p);
     }
     // 本地是否已具备「全职业数据 + 本人数据」：二者都齐才不再与云端交互
     // （云端暂时为空/还没有本人条目时，每次打开都会重拉，直到数据出现为止）
@@ -1969,21 +2732,21 @@
         try {
             const raw = record && record.profs;
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-            saveLocalProfs(normalizeProfs(raw));
+            if (!readLocalProfs()._localEdited) saveLocalProfs(normalizeProfs(raw));
         } catch (_) { /* 补水失败不影响主流程 */ }
     }
     async function openProfManager() {
         const me = String(currentCharacterName() || '').trim();
         if (!me) { showAssignmentToast('尚未读取到角色名，请稍后再试'); return; }
         let profs = readLocalProfs();
-        if (profsHasLocalData(profs, me)) { showProfManagerModal(me, profs); return; }   // 本地已有 → 不再拉取
+        if (profsHasLocalData(profs, me) && profs._localEdited) { showProfManagerModal(me, profs); return; }   // 本地已有 → 不再拉取
         const cfg = assignmentConfig();
-        if (!cfg) { alert('请先在「⚙ 设置」里填写正确的 JSON 获取地址（需含 bin 与 pwd）。'); return; }
+        if (!cfg) { alert('请先在「⚙ 设置」里填写正确的 共享空间地址（需含 bin 与 pwd）。'); return; }
         try {
             setStatus('正在读取云端职业数据…', 'idle');
-            const key = await deriveKey(cfg.password, cfg.guild);
+
             // 会话里已拉过整份记录（上传配装/排刀）就直接复用，否则真拉一次
-            const remote = await cloudFetchRecord(cfg, key, cloudRecordCache.data ? { cacheTtl: Infinity } : null);
+            const remote = await cloudFetchRecord(cfg, cloudRecordCache.data ? { cacheTtl: Infinity } : null);
             profs = normalizeProfs(remote && remote.profs);
             saveLocalProfs(profs);
             setStatus('职业数据已就绪', 'good');
@@ -2107,6 +2870,7 @@
             profs.sel[me] = mySel;
             myList.forEach(function (s) { if (profs.list.indexOf(s) < 0) profs.list.push(s); });
             profs._ts = Date.now();
+            profs._localEdited = true;
             saveLocalProfs(profs);
             profsPool = profs.list.slice();
         }
@@ -2148,78 +2912,9 @@
         if (assignmentState.observer) { assignmentState.observer.disconnect(); assignmentState.observer = null; }
     }
 
-    // ── 排刀：加密/解密（与 index.html 完全一致）──────────────────────
-    const derivedKeyCache = { sig: null, promise: null };
-    async function deriveKeyUncached(password, salt) {
-        const enc = new TextEncoder();
-        const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
-        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 100000, hash: 'SHA-256' }, keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    }
-    function deriveKey(password, salt) {
-        const sig = JSON.stringify([password, salt]);
-        if (derivedKeyCache.sig === sig && derivedKeyCache.promise) return derivedKeyCache.promise;
-        const promise = deriveKeyUncached(password, salt);
-        derivedKeyCache.sig = sig; derivedKeyCache.promise = promise;
-        promise.catch(function () { if (derivedKeyCache.promise === promise) { derivedKeyCache.sig = null; derivedKeyCache.promise = null; } });
-        return promise;
-    }
-    function bytesToBase64(bytes) {
-        let bin = '';
-        const chunk = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-        return btoa(bin);
-    }
-    function base64ToBytes(b64) {
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return bytes;
-    }
-    async function decryptBytes(b64, key) {
-        const combined = base64ToBytes(b64);
-        const iv = combined.slice(0, 12);
-        const ct = combined.slice(12);
-        return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct));
-    }
-    async function gunzipBytes(bytes) {
-        if (typeof DecompressionStream === 'undefined') return bytes;
-        const ds = new DecompressionStream('gzip');
-        const writer = ds.writable.getWriter();
-        writer.write(bytes); writer.close();
-        const ab = await new Response(ds.readable).arrayBuffer();
-        return new Uint8Array(ab);
-    }
-    async function decryptRecord(rec, key) {
-        const bytes = await decryptBytes(rec.d, key);
-        const gz = await gunzipBytes(bytes);
-        return new TextDecoder().decode(gz);
-    }
     // ── 加密上传（与 index.html 的 gzip + AES-GCM 完全一致）──────────────
-    async function gzipBytes(bytes) {
-        if (typeof CompressionStream === 'undefined') return bytes;
-        const cs = new CompressionStream('gzip');
-        const writer = cs.writable.getWriter();
-        writer.write(bytes); writer.close();
-        const ab = await new Response(cs.readable).arrayBuffer();
-        return new Uint8Array(ab);
-    }
-    async function encryptBytes(bytes, key) {
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
-        const combined = new Uint8Array(iv.length + ct.byteLength);
-        combined.set(iv);
-        combined.set(new Uint8Array(ct), iv.length);
-        return bytesToBase64(combined);
-    }
-    async function encryptRecord(text, key) {
-        const bytes = new TextEncoder().encode(text);
-        const gz = await gzipBytes(bytes);
-        const d = await encryptBytes(gz, key);
-        return { d };
-    }
     // 状态码 0 = 请求在网络层就失败（没有 HTTP 响应）。这里细分原因并打
     // console 日志，避免“静默拦截”无处排查；reason 供上层生成可读提示。
-    //   'timeout'：超时（网络慢 / jsonbin 不可达）
     //   'network'：连接失败（断网 / 被墙 / 拦截扩展）
     //   'fetch'  ：未走 GM_xmlhttpRequest 而回退 fetch，被浏览器跨域策略拦截
     function httpLog(method, url, res) {
@@ -2232,28 +2927,6 @@
         return res;
     }
     // 跨域 PUT：优先 GM_xmlhttpRequest，回退 fetch。
-    function httpPut(url, body, headers) {
-        return new Promise((resolve) => {
-            const finish = (res) => resolve(httpLog('PUT', url, res));
-            const gm = typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : (typeof GM !== 'undefined' && GM.xmlHttpRequest ? GM.xmlHttpRequest : null);
-            if (gm) {
-                gm({
-                    method: 'PUT',
-                    url,
-                    headers: headers || {},
-                    data: body,
-                    timeout: 35000,
-                    onload: (r) => finish({ status: r.status, responseText: r.responseText }),
-                    onerror: (e) => finish({ status: 0, responseText: '', reason: 'network', detail: (e && e.error) || '' }),
-                    ontimeout: () => finish({ status: 0, responseText: '', reason: 'timeout' }),
-                });
-            } else {
-                fetch(url, { method: 'PUT', headers: headers || {}, body })
-                    .then(r => r.text().then(t => finish({ status: r.status, responseText: t })))
-                    .catch((e) => finish({ status: 0, responseText: '', reason: 'fetch', detail: (e && e.message) || '' }));
-            }
-        });
-    }
     // 跨域 GET：优先 GM_xmlhttpRequest，回退 fetch。headers 可选（COS 通道需要 X-Auth）。
     function httpGet(url, headers) {
         return new Promise((resolve) => {
@@ -2311,17 +2984,8 @@
 
     // ── 统一的云端读写 ─────────────────────────────────────────────────
     // 上层（上传配装 / 拉取排刀）只调 cloudFetchRecord / cloudPutRecord，
-    // 不关心当前走的是 COS 还是 jsonbin。
-    function cloudNetError(op, resp, cfg) {
-        const host = useCosBackend(cfg) ? getCosApiBase() : 'api.jsonbin.io';
-        return op + '失败：网络层无响应（'
-            + (resp.reason === 'timeout' ? '请求超时，' + host + ' 暂不可达'
-                : resp.reason === 'fetch' ? 'fetch 被跨域拦截，请确认脚本经 Tampermonkey/Violentmonkey 安装且未被禁用'
-                : '无法连接 ' + host + '，请检查网络/代理/拦截扩展')
-            + '，详情见控制台）';
-    }
     // ── 云端记录缓存（排刀 / 光环 / 上传共用同一份）──────────────────────
-    // 「拉取排刀」拿到的其实是整份记录（含 members），缓存下来后光环那路直接复用，
+    // 职业管理与光环推荐需要成员资料，共用此完整记录缓存；排刀单独轻量读取，
     // 不必再发一次请求。上传成功后立即作废，避免读到自己写入前的旧数据。
     const cloudRecordCache = { data: null, fetchedAt: 0, sig: '', inFlight: null, inFlightSig: '' };
     function cloudRecordSig(cfg) {
@@ -2334,144 +2998,23 @@
     }
     // 读取云端 → 解密 → 返回 JSON.parse 后的对象。
     // opts.cacheTtl > 0：优先复用缓存（毫秒内）；不传则每次真拉（上传前的读取必须拿最新）。
-    async function cloudFetchRecord(cfg, key, opts) {
-        const ttl = (opts && opts.cacheTtl) || 0;
-        const sig = cloudRecordSig(cfg);
-        if (ttl > 0 && cloudRecordCache.data && cloudRecordCache.sig === sig
-            && Date.now() - cloudRecordCache.fetchedAt < ttl) {
-            // skipProfsHydrate：上传确认流程的读取不补水（防止本地职业改动被云端冲掉，
-            // 上传时会反过来以本地为准附带职业数据）
-            if (!(opts && opts.skipProfsHydrate)) { try { hydrateLocalProfsFromRecord(cloudRecordCache.data); } catch (_) {} }
-            return cloudRecordCache.data;
-        }
-        // 同一地址并发时复用同一个请求：启动瞬间排刀与光环同时要数据时只发一次
-        if (cloudRecordCache.inFlight && cloudRecordCache.inFlightSig === sig) {
-            return cloudRecordCache.inFlight;
-        }
-        const p = (async function () {
-            const data = await cloudFetchRecordRaw(cfg, key);
-            cloudRecordCache.data = data;
-            cloudRecordCache.fetchedAt = Date.now();
-            cloudRecordCache.sig = sig;
-            // 拉到数据后：尝试补齐「上次上传时间」的一次性迁移，并刷新面板提示行
-            // （面板可能一直开着，不主动刷的话「未拉取」会一直挂着）
-            try { seedLastUploadFromCache(); updateIntroLine(); } catch (_) {}
-            if (!(opts && opts.skipProfsHydrate)) { try { hydrateLocalProfsFromRecord(data); } catch (_) {} }   // 顺带补水本地职业缓存
-            return data;
-        })().finally(function () { cloudRecordCache.inFlight = null; });
-        cloudRecordCache.inFlight = p;
-        cloudRecordCache.inFlightSig = sig;
-        return p;
+    async function cloudFetchRecord(cfg, opts) {
+        const data = await cloudFetchRecordRaw(cfg);
+        cloudRecordCache.data = data; cloudRecordCache.sig = cloudRecordSig(cfg); cloudRecordCache.fetchedAt = Date.now();
+        if (!opts?.skipProfsHydrate) hydrateLocalProfsFromRecord(data);
+        return data;
     }
     // 真正的网络读取（不带缓存）
-    async function cloudFetchRecordRaw(cfg, key) {
-        if (useCosBackend(cfg)) {
-            if (!getCosApiBase()) throw new Error('未配置云函数地址：请点「⚙ 设置」填写「云函数地址」');
-            const resp = await httpGet(cosGetUrl(cfg), { 'X-Auth': getCosToken() });
-            if (resp.status === 404) throw new Error('云端无数据（对象不存在）');
-            if (resp.status !== 200 || !resp.responseText) {
-                if (resp.status === 0) throw new Error(cloudNetError('读取云端', resp, cfg));
-                throw new Error('读取云端失败 HTTP ' + resp.status
-                    + (resp.responseText ? '：' + String(resp.responseText).slice(0, 120) : ''));
-            }
-            let j;
-            try { j = JSON.parse(resp.responseText); } catch (_) { throw new Error('解析失败'); }
-            j = unwrapScfResponse(j);
-            if (!j || !j.record || !j.record.d) throw new Error('云端无数据');
-            return JSON.parse(await decryptRecord(j.record, key));
-        }
-        const resp = await httpGet(BIN_BASE + '/' + cfg.binId + '/latest');
-        if (resp.status !== 200 || !resp.responseText) {
-            if (resp.status === 0) throw new Error(cloudNetError('读取云端', resp, cfg));
-            throw new Error('读取云端失败 HTTP ' + resp.status);
-        }
-        const json = JSON.parse(resp.responseText);
-        if (!json.record || !json.record.d) throw new Error('云端无数据');
-        return JSON.parse(await decryptRecord(json.record, key));
+    async function cloudFetchRecordRaw(cfg) {
+        return guildPluginCachedRead('plugin-profs');
     }
     // 写入云端（rec = { d } 密文）
-    async function cloudPutRecord(cfg, rec) {
-        const cos = useCosBackend(cfg);
-        // 出错时先让控制台说清楚走的哪条通道、公会判定如何，便于一眼定位 403
-        console.log('[KUNPO] 上传通道=' + (cos ? 'COS' : 'jsonbin')
-            + ' guild=' + cfg.guild + ' bin=' + cfg.binId
-            + ' guildRestricted=' + guildRestricted());
-        try {
-            await cloudPutRecordRaw(cfg, rec);
-        } catch (e) {
-            if (cos) {
-                throw new Error('上传失败（COS 通道）：' + (e && e.message ? e.message : e)
-                    + '\n\n若提示 HTTP 403：云函数拒绝了请求，通常是环境变量 MWI_AUTH 与脚本内置口令不一致，'
-                    + '或函数 URL 的「授权类型」不是「开放」。');
-            }
-            throw new Error('上传失败（jsonbin 旧通道）：' + (e && e.message ? e.message : e)
-                + '\n\n说明公会判定未通过（guildRestricted=' + guildRestricted()
-                + '）才回退到 jsonbin，而 jsonbin 的 Access Key 无权限/额度已用尽。'
-                + '请点「⚙ 设置」确认公会名与游戏内一致。');
-        }
-        invalidateCloudRecordCache();   // 已写入新版本，旧缓存作废
-    }
-    // 保护默认共享空间：修改 URL 中的 guild 也不能绕过对默认 bin 的检查。
-    function assertKunpoUploadAllowed(cfg) {
-        const targetGuild = String((cfg && cfg.guild) || '').trim().toUpperCase();
-        let defaultBin = '';
-        try { defaultBin = new URL(decodeCalcDefaultUrl()).searchParams.get('bin') || ''; } catch (_) {}
-        const targetBin = String((cfg && cfg.binId) || '').trim();
-        const protectedTarget = targetGuild === String(GUILD_DEFAULTS.name).trim().toUpperCase()
-            || !!(defaultBin && targetBin === defaultBin);
-        if (!protectedTarget) return;
-        // 每次检查都重新读取游戏状态；读不到时不使用旧角色的缓存身份。
-        const gs = getGameState();
-        const guild = detectedGameGuild(gs);
-        const name = String(guild.name || '').trim().toUpperCase();
-        const id = Number(guild.id) || 0;
-        if (!name && !id) {
-            throw new Error('尚未确认当前角色的公会，已阻止上传到 KUNPO。请等待公会信息加载后重试。');
-        }
-        const kunpoName = String(GUILD_DEFAULTS.name).trim().toUpperCase();
-        const kunpoId = Number(GUILD_DEFAULTS.id) || 0;
-        if ((name && name !== kunpoName) || (id && id !== kunpoId)) {
-            throw new Error('当前角色不是 KUNPO 公会成员，已阻止上传到 KUNPO。其他公会请配置自己的共享空间地址。');
-        }
-        updateGuildGate(gs);
-    }
+        // 保护默认共享空间：修改 URL 中的 guild 也不能绕过对默认 bin 的检查。
     // 真正的网络写入（不带缓存处理）
-    async function cloudPutRecordRaw(cfg, rec) {
-        assertKunpoUploadAllowed(cfg); // 异步读取/加密后、发送请求前再次校验，两个通道都受保护
-        if (useCosBackend(cfg)) {
-            if (!getCosApiBase()) throw new Error('未配置云函数地址：请点「⚙ 设置」填写「云函数地址」');
-            const body = JSON.stringify({ action: 'put', guild: cfg.guild, bin: cfg.binId, d: rec.d });
-            const put = await httpPost(getCosApiBase(), body, { 'Content-Type': 'application/json', 'X-Auth': getCosToken() });
-            if (put.status < 200 || put.status >= 300) {
-                if (put.status === 0) throw new Error(cloudNetError('上传', put, cfg));
-                throw new Error('上传失败 HTTP ' + put.status
-                    + (put.responseText ? '：' + String(put.responseText).slice(0, 120) : ''));
-            }
-            return;
-        }
-        const headers = { 'Content-Type': 'application/json' };
-        // 上传凭证：优先用设置里填的 Master Key；
-        // KUNPO 成员（共享地址 guild 为默认公会）未填时回退内置混淆 Access Key（仅 Bins Update 权限）。
-        const mk = masterKey()
-            || (cfg.guild === GUILD_DEFAULTS.name ? decodeAccessKey() : '');
-        if (mk) headers['X-Master-Key'] = mk;
-        const put = await httpPut(BIN_BASE + '/' + cfg.binId, JSON.stringify(rec), headers);
-        if (put.status < 200 || put.status >= 300) {
-            if (put.status === 0) throw new Error(cloudNetError('上传', put, cfg));
-            throw new Error('上传失败 HTTP ' + put.status
-                + (put.responseText ? '：' + String(put.responseText).slice(0, 120) : '')
-                + (mk ? '' : '（若提示无权限，请在「⚙ 设置」里填写 Master Key）'));
-        }
-    }
-    // noCache = true 时强制重新拉取（手动点「显示排刀」/ 改设置）；
+        // noCache = true 时强制重新拉取（手动点「显示排刀」/ 改设置）；
     // 否则优先复用共享缓存——进入组队页面时光环那路已经拉过整份记录，这里就不必再请求一次。
     async function fetchPlan(noCache) {
-        const cfg = assignmentConfig();
-        if (!cfg) throw new Error('计算器地址缺少 bin/pwd');
-        const key = await deriveKey(cfg.password, cfg.guild);
-        const data = await cloudFetchRecord(cfg, key, noCache ? null : { cacheTtl: Infinity });
-        if (!data || !data.plan) throw new Error('云端无排刀');
-        return data.plan;
+        return guildCloudFetchPlan(noCache);
     }
     function memberEntry() {
         const plan = assignmentState.doc;
@@ -2662,7 +3205,7 @@
         if (!document.body) return;
         const announce = !!(opts && opts.announce);
         const expired = !!(opts && opts.expired);
-        if (trialEndState.silenced) return;
+        if (trialEndState.silenced && !opts?.manual) return;
         // 统一过期闸门：排刀已过期且非「手动强制展示」→ 一律不渲染高亮。
         // 之前 onEnterTrialPage 的 .then 回调在 refreshAssignment 的过期判定之后
         // 无条件调用本函数，绕过判定把过期排刀的高亮重新画上（残留"上周高亮"）。
@@ -2751,69 +3294,48 @@
             assignmentState.rendering = false;
         }
     }
-    // 拉取策略：本会话已缓存过排刀（assignmentState.doc 非空）且非强制重拉时，
-    // 手动点「显示排刀」/ 进入试炼界面都直接读缓存渲染，不再发请求；
-    // 只有本会话还没缓存、或改设置（force: true）时才走网络重新拉取。
+    // Every entry checks the version-aware local cache; manual requests validate with the cloud immediately.
+    // Automatic entry uses the session cache; an explicit manual request always refreshes it.
     async function refreshAssignment({ force = false, manual = false } = {}) {
-        if (trialEndState.silenced) return;
+        if (trialEndState.silenced && !manual) return;
+        if (manual) force = true;
         if (guildBlocked()) { announceAssignment('当前公会不是 KUNPO，排刀高亮已停用', force || manual); return; }
         const name = String((state.character && state.character.name) || '').trim();
         if (!name) { announceAssignment('等待读取游戏角色名', force || manual); return; }
-        // 已有缓存数据且非强制重拉 → 直接读缓存渲染，不再发请求。
-        // （手动点「显示排刀」也走这里：本会话已拉过就别重复请求；只有还没缓存/改了设置才往下发网络请求）
-        if (assignmentState.doc && !force) {
-            if (document.querySelector(TRIAL_CARD_SELECTOR)) {
-                const dl = assignmentState.doc.t ? Date.parse(assignmentState.doc.t) : NaN;
-                const expired = Number.isFinite(dl) && Date.now() > dl;
-                if (expired) {
-                    if (manual) {
-                        // 手动点「显示排刀」：过期排刀仍渲染，并置位让 observer 不清除高亮
-                        assignmentState.forceShowExpired = true;
-                        renderAssignmentUi({ announce: true, expired: true });
-                    } else {
-                        // 自动进入试炼界面：过期排刀不渲染，仅提醒（并清除手动渲染残留的高亮）
-                        assignmentState.forceShowExpired = false;
-                        clearAssignmentUi();
-                        announceAssignment('排刀信息已过期，尚未发布新排刀', false);
-                    }
-                } else {
-                    assignmentState.forceShowExpired = false;
-                    renderAssignmentUi({ announce: true, expired: false });
-                }
-            } else {
-                // 不在试炼界面：仅提示已就绪，不渲染
-                announceAssignment('排刀数据已就绪，进入试炼页面查看高亮', manual);
+        if (assignmentState.inFlight) {
+            if (manual) {
+                assignmentState.manualPending = true;
+                announceAssignment('正在读取排刀，完成后将重新获取并显示最新排刀', true);
             }
             return;
         }
-        if (assignmentState.inFlight) return;
         assignmentState.inFlight = true;
         assignmentState.lastCharacterName = name;
+        if (manual) announceAssignment('正在获取最新排刀…', true);
         try {
-            // 走到这里说明「还没缓存」或「强制重拉（force，如改设置）」：发网络请求。
-            // force=true 时 fetchPlan 绕过缓存；force=false 且光环那路已拉过整份记录则读缓存。
             const plan = await fetchPlan(force);
-            // 拉取成功即记「已拉过一次」；失败不记，下次进入试炼界面还能重试。
+            // Do not apply a response to a different login after a role switch.
+            if (String(state.character?.name || '').trim() !== name) {
+                if (manual) announceAssignment('登录角色已变化，请重新点击显示排刀', true);
+                return;
+            }
             assignmentState.fetchedOnce = true;
             const dl = plan && plan.t ? Date.parse(plan.t) : NaN;
             const expired = Number.isFinite(dl) && Date.now() > dl;
             assignmentState.doc = plan;
             assignmentState.fetchedAt = Date.now();
             if (expired && !force && !manual) {
-                // 自动（进入试炼界面）遇到过期排刀：不渲染，仅提醒；手动点《显示排刀》仍渲染。
                 assignmentState.forceShowExpired = false;
                 clearAssignmentUi();
-                announceAssignment('排刀信息已过期，尚未发布新排刀', force);
+                announceAssignment('排刀信息已过期，尚未发布新排刀', false);
             } else {
-                // 未过期；或「手动点显示排刀（含过期）」；或强制重拉 → 渲染。
-                // 手动展示过期排刀时置位 forceShowExpired，让 observer 不再清空高亮。
                 assignmentState.forceShowExpired = expired;
-                renderAssignmentUi({ announce: force || manual, expired: expired });
+                if (manual && !document.querySelector(TRIAL_CARD_SELECTOR)) {
+                    announceAssignment('已获取最新排刀，请进入公会试炼页面查看高亮' + (expired ? '（排刀已过期）' : ''), true);
+                } else renderAssignmentUi({ announce: force || manual, expired, manual });
             }
         } catch (e) {
             const msg = (e && e.message) ? e.message : String(e);
-            // 「云端无排刀」= 数据确实拉到了，只是会长还没发布 → 记为已拉取，
-            // 命中缓存时不会重复发请求，也不必每次进试炼界面都重复提示。
             const noPlan = /无排刀/.test(msg);
             if (noPlan) assignmentState.fetchedOnce = true;
             assignmentState.doc = null;
@@ -2822,8 +3344,13 @@
             announceAssignment(noPlan ? '排刀未发布' : ('读取排刀失败：' + msg), force || manual);
         } finally {
             assignmentState.inFlight = false;
+            if (assignmentState.manualPending) {
+                assignmentState.manualPending = false;
+                await refreshAssignment({ force: true, manual: true });
+            }
         }
     }
+
     function scheduleAssignmentRefresh(delay) {
         clearTimeout(assignmentState.timer);
         assignmentState.timer = setTimeout(() => { void refreshAssignment(); }, delay || 0);
@@ -2870,6 +3397,7 @@
     // 轻量 toast：不依赖面板，3 秒自动消失。
     let assignmentToastTimer = null;
     function showAssignmentToast(text, duration) {
+        text = feedbackZh(text);
         let el = document.getElementById('kunpo-assignment-toast');
         if (!el) {
             el = document.createElement('div');
@@ -2958,13 +3486,30 @@
             if (!Number.isFinite(id) || id <= 0) {
                 const chars = gs && (gs.guildCharacterDict || gs.guildCharacterMap);
                 const rows = chars instanceof Map ? [...chars.values()] : Object.values(chars || {});
+                const myId = String(gs && gs.character && gs.character.id || '').trim();
                 for (const r of rows) {
+                    if (!myId || String(r && (r.characterID ?? r.characterId) || '').trim() !== myId) continue;
                     const gid = Number(r && (r.guildID ?? r.guildId));
                     if (Number.isInteger(gid) && gid > 0) { id = gid; break; }
                 }
             }
         } catch (_) {}
         return { name: name, id: Number.isFinite(id) ? id : 0 };
+    }
+    // 周四提醒与默认空间上传使用同一严格规则，任何已知名称/ID冲突均不放行。
+    function isKunpoGuildIdentity(guild) {
+        if (!guild) return false;
+        const name = String(guild.name || '').trim().toUpperCase();
+        const id = Number(guild.id) || 0;
+        if (!name && !id) return false;
+        return (!name || name === String(GUILD_DEFAULTS.name).trim().toUpperCase())
+            && (!id || id === Number(GUILD_DEFAULTS.id));
+    }
+    function currentCharacterGuild(gs) {
+        const activeId = String(state.character && state.character.id || '').trim();
+        const liveId = String(gs && gs.character && gs.character.id || '').trim();
+        if (!activeId || activeId !== liveId) return { name: '', id: 0 };
+        return detectedGameGuild(gs);
     }
     function isKunpoGuild(g) {
         if (!g) return false;
@@ -2992,11 +3537,15 @@
         if (box && box.parentNode) box.parentNode.removeChild(box);
     }
     function updateGuildGate(gs) {
+        guildCloudSyncRosterButton();
         loadGuildConfig();               // 角色名此时才确定 → 重新按角色读取配置
         setClickCounter(clickCountEnabled()); // 角色名此时才确定 → 按角色恢复/刷新操作计数（修复刷新后失效）
         updateStaffButtons();            // 会长/将军 → 显示《检查报名》（放在所有提前 return 之前）
-        const g = detectedGameGuild(gs);
-        if (!g.name && !g.id) return;          // 还没读到公会信息 → 保持放行
+        const g = currentCharacterGuild(gs);
+        if (!g.name && !g.id) {
+            Object.assign(guildGate, { known: false, ok: false, name: '', id: 0, warned: false });
+            return;
+        }
         guildGate.known = true;
         guildGate.name = g.name;
         guildGate.id = g.id;
@@ -3024,11 +3573,7 @@
     // 周四强制提醒、向默认 KUNPO 共享空间上传等 KUNPO 专属行为都以本判定为准。
     // 公会信息未读到时返回 false（提醒类行为宁可不触发）。
     function isKunpoMember() {
-        if (!guildGate.known) return false;
-        const name = String(guildGate.name || '').trim().toUpperCase();
-        if (name === String(GUILD_DEFAULTS.name).trim().toUpperCase()) return true;
-        const kunpoId = Number(GUILD_DEFAULTS.id) || 0;
-        return kunpoId > 0 && Number(guildGate.id) === kunpoId;
+        return isKunpoGuildIdentity(currentCharacterGuild(getGameState()));
     }
     // ── 公会职位：guildCharacterDict[我的characterID].role ──────────────
     // 实测值示例：'officer'（官员）。枚举按通用命名映射，未识别的原样返回，便于确认。
@@ -3082,6 +3627,7 @@
     }
     // 非 KUNPO 公会，或设置的公会名与游戏内公会名不一致：只保留「⚙ 设置」，其余按钮全部隐藏
     function applyGuildActionVisibility() {
+        guildCloudSyncRosterButton();
         const blocked = guildBlocked() || guildNameMismatch();
         (state.actionButtons || []).forEach(function (b) { if (b) b.style.display = blocked ? 'none' : ''; });
         syncManualPlanButton();   // 《显示排刀》额外受「手动显示排刀」开关控制
@@ -3664,9 +4210,8 @@
         };
         const nameInput = mk('公会名', 'KUNPO');
         const idInput = mk('公会 ID（可留空，留空则只按名称匹配）', '2515');
-        const urlInput = mk('JSON 获取地址（计算器共享空间 URL，含 bin/pwd；留空=用脚本默认地址）',
+        const urlInput = mk('共享空间地址（计算器 URL，含 bin/pwd；留空=用脚本默认地址）',
             'https://…/?guild=公会名&bin=…&pwd=…');
-        const mkInput = mk('Master Key（仅上传时提示无权限才填）', '');
         const docInput = mk('组队文档地址（《打开组队文档》按钮跳转）', 'https://…');
         // COS 通道凭证：本地存过就填上；没存过且内置常量也已移除时需要手填
         const cosApiInput = mk('云函数地址（COS 通道；留空=用内置默认值）', 'https://…tencentscf.com');
@@ -3683,7 +4228,6 @@
             name: nameInput.parentNode,
             id: idInput.parentNode,
             url: urlInput.parentNode,
-            mk: mkInput.parentNode,
             doc: docInput.parentNode,
         };
         // 静默时是否隐藏 K 图标
@@ -3782,6 +4326,8 @@
         upgRow.appendChild(upgInput);
         upgRow.appendChild(document.createTextNode('显示升级时间（战斗中，技能提示框显示升级所需/具体时间）'));
         form.appendChild(upgRow);
+        const plannerConsent = createPlannerConsentRow();
+        form.appendChild(plannerConsent.row);
         const btns = document.createElement('div');
         btns.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap';
         const save = document.createElement('button');
@@ -3825,12 +4371,14 @@
             updateResumeButton();
         });
         save.addEventListener('click', function () {
-            saveGuildSettings(nameInput.value, idInput.value, urlInput.value, mkInput.value, docInput.value, hideInput.checked, countInput.checked, cnInput.checked, auraInput.checked, upgInput.checked, stockInput.checked);
+            if (!plannerConsent.input.dataset.owner || plannerConsent.input.dataset.owner !== plannerConsentKey()) { alert('角色已变化，请重新打开设置后保存'); return; }
+            try { writePlannerConsent(plannerConsent.input.checked); } catch (e) { alert(e.message); return; }
+            saveGuildSettings(nameInput.value, idInput.value, urlInput.value, docInput.value, hideInput.checked, countInput.checked, cnInput.checked, auraInput.checked, upgInput.checked, stockInput.checked);
         });
         cancel.addEventListener('click', function () { form.style.display = 'none'; });
         btns.append(save, cancel, resume, logBtn);
         form.appendChild(btns);
-        state.settingsInputs = { name: nameInput, id: idInput, url: urlInput, mk: mkInput, doc: docInput, cosApi: cosApiInput, cosToken: cosTokenInput, hide: hideInput, count: countInput, cn: cnInput, aura: auraInput, upg: upgInput, stock: stockInput };
+        state.settingsInputs = { planner: plannerConsent.input, name: nameInput, id: idInput, url: urlInput, doc: docInput, cosApi: cosApiInput, cosToken: cosTokenInput, hide: hideInput, count: countInput, cn: cnInput, aura: auraInput, upg: upgInput, stock: stockInput };
         return form;
     }
     // 只返回「用户自己存过的」地址；没存过就是空字符串（不回填脚本默认地址）。
@@ -3855,7 +4403,7 @@
         const url = guildRestricted() ? savedCalcUrl() : getCalculatorUrl();
         if (!url) {
             setStatus('计算器地址为空，请先在「⚙ 设置」里填写', 'error');
-            alert('当前公会与设置不一致，已停用内置默认地址。\n请点「⚙ 设置」在「JSON 获取地址」里填入你的计算器地址。');
+            alert('当前公会与设置不一致，已停用内置默认地址。\n请点「⚙ 设置」在「共享空间地址」里填入你的计算器地址。');
             return;
         }
         window.open(url, '_blank', 'noopener,noreferrer');
@@ -3898,6 +4446,7 @@
             return;
         }
         const ins = state.settingsInputs || {};
+        if (ins.planner) { ins.planner.checked = plannerUploadEnabled(); ins.planner.disabled = !plannerConsentKey(); ins.planner.dataset.owner = plannerConsentKey(); }
         const rows = state.settingsRows || {};
         // 打开设置前先刷新一次公会门控：确保「公会名不一致」判定用的是最新游戏内数据
         updateGuildGate(getGameState());
@@ -3912,7 +4461,6 @@
         const nameCustom = cfgCustom(K_GUILD_NAME);
         const idCustom = cfgCustom(K_GUILD_ID);
         const urlCustom = !!savedCalcUrl();
-        const mkCustom = !!masterKey();
         const docCustom = !!savedDocUrl();
         const showRow = function (row, customized) {
             if (row) row.style.display = (needAll || customized) ? '' : 'none';
@@ -3924,7 +4472,6 @@
         showRow(rows.name, !kunpoMember);
         showRow(rows.id, !kunpoMember);
         showRow(rows.url, !kunpoMember || urlCustom);
-        showRow(rows.mk, !kunpoMember || mkCustom);
         showRow(rows.doc, !kunpoMember || docCustom);
         // 回填：正常状态下显示行填当前值；需全部填写（不一致/未读到公会）或隐藏行一律置空
         //（置空可避免把全局键里别的角色存的值回填进来）
@@ -3933,10 +4480,9 @@
         };
         fill(ins.name, !kunpoMember && nameCustom, guildConfig.name || '');
         fill(ins.id, !kunpoMember && idCustom, guildConfig.id ? String(guildConfig.id) : '');
-        // JSON 获取地址：存的值若与内置默认相同，视为「未自定义」，输入框留空（占位符已说明留空=用默认）
+        // 共享空间地址：存的值若与内置默认相同，视为「未自定义」，输入框留空（占位符已说明留空=用默认）
         const urlStored = savedCalcUrl();
         fill(ins.url, urlCustom && urlStored !== decodeCalcDefaultUrl(), urlStored);
-        fill(ins.mk, mkCustom, masterKey());
         fill(ins.doc, docCustom, savedDocUrl());
         // COS 凭证：只有「本地存的值与内置默认不同」才回填；用默认值时留空，避免把内置值亮在输入框里
         const cosApiStored = String(readCfg(K_COS_API) || '').trim();
@@ -3967,12 +4513,10 @@
             try { form.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 老浏览器忽略 */ }
         });
     }
-    function saveGuildSettings(name, idRaw, url, mkRaw, docRaw, hideRaw, countRaw, cnRaw, auraRaw, upgRaw, stockRaw) {
+    function saveGuildSettings(name, idRaw, url, docRaw, hideRaw, countRaw, cnRaw, auraRaw, upgRaw, stockRaw) {
         try {
             writeCfg(K_GUILD_NAME, String(name || '').trim());
             writeCfg(K_GUILD_ID, String(idRaw || '').trim());
-            const mk = String(mkRaw || '').trim();
-            if (mk) writeCfg(K_MASTER_KEY, mk); else clearCfg(K_MASTER_KEY);
             try { localStorage.setItem(K_HIDE_ICON, hideRaw ? '1' : '0'); } catch (_) {}
             try { localStorage.setItem(K_CN_DIRECT, cnRaw ? '1' : '0'); } catch (_) {}
             writeCfg(K_COUNT_CLICKS, countRaw ? '1' : '0');
@@ -4294,6 +4838,7 @@
     // 原与本函数合一的《功德+1》按钮已整体删除，函数由 updateMeritButton 更名而来，
     // 保留原有调用时机（每秒状态刷新、公会门控各分支）不变。
     function updateStaffButtons() {
+        guildCloudSyncRosterButton();
         const blocked = guildBlocked();
         const show = isOwnerOrGeneral();
         if (state.signupBtn) state.signupBtn.style.display = (blocked || !show) ? 'none' : '';
@@ -4670,7 +5215,6 @@
         })(0, 0);
         return { assign: best || [], options: options };
     }
-    // ── 计算器共享空间（jsonbin）上传状态：就绪/未上传以此为准 ──
     // 解密后的记录形如 { members: [{ name, auras: {revive:…, physical:…,…} }], plan, … }
     const auraServer = { byName: null, fetchedAt: 0, inFlight: false, failures: 0,
         nextRetryAt: 0, retryTimer: 0, generation: 0 };
@@ -4678,7 +5222,7 @@
     // 已经拿到的整份记录），不再按时间反复刷新；上传成功后 resetAuraServerCache() 会让它重拉一次。
     async function refreshAuraServerData() {
         if (auraServer.inFlight) return;
-        if (auraServer.byName) return;              // 已拉过 → 不再周期性刷新
+        if (auraServer.byName && guildPluginCacheFresh('plugin-auras')) return;
         const cfg = assignmentConfig();
         if (!cfg) return;
         if (auraServer.failures >= 5 || Date.now() < auraServer.nextRetryAt) return;
@@ -4686,9 +5230,9 @@
         let succeeded = false;
         auraServer.inFlight = true;
         try {
-            const key = await deriveKey(cfg.password, cfg.guild);
-            // cacheTtl: Infinity → 只要共享缓存里有就直接复用，不发请求
-            const data = await cloudFetchRecord(cfg, key, { cacheTtl: Infinity });
+
+            // 光环缓存与本人排刀独立，不读取完整成员配装。
+            const data = await guildPluginCachedRead('plugin-auras');
             const list = data && Array.isArray(data.members) ? data.members : [];
             const byName = {};
             list.forEach(function (m) {
@@ -5408,7 +5952,7 @@
 
     // ── 报名与排刀一致性检查（仅会长可见按钮）────────────────────────────
     // 数据源：游戏 GameState 的 guildCharacterDict（真实报名：signedUpSkilling/CombatTrialHrid）
-    //        + 共享排刀 assignmentState.doc（m: 名字→[生活试炼idx, 战斗位掩码, 职业]；k: 试炼idx→技能idx）
+    //        + 点击时单独读取的最新共享排刀（不读取成员资料、技能和光环）。
     function signupNameMap(gs) {
         const out = {};
         try {
@@ -5427,9 +5971,8 @@
         } catch (_) {}
         return out;
     }
-    function collectSignupMismatches(gs) {
-        const plan = assignmentState.doc;
-        if (!plan || !plan.m) return { error: '尚未获取排刀，请先进入公会试炼界面或点「显示排刀」' };
+    function collectSignupMismatches(gs, plan = assignmentState.doc) {
+        if (!plan || !plan.m) return { error: '云端排刀没有成员分配，请先发布试炼' };
         const nameById = signupNameMap(gs);
         // characterID → 游戏内真实报名
         const signups = {};
@@ -5531,12 +6074,22 @@
         overlay.addEventListener('click', function (ev) { if (ev.target === overlay) overlay.remove(); });
         document.body.appendChild(overlay);
     }
-    function runSignupCheck() {
-        const gs = getGameState();
-        if (!gs) { showAssignmentToast('尚未读取到游戏数据'); return; }
-        const res = collectSignupMismatches(gs);
-        if (res.error) { showAssignmentToast(res.error); return; }
-        showSignupModal(res.lines || []);
+    async function runSignupCheck() {
+        if (!getGameState()) { showAssignmentToast('尚未读取到游戏数据'); return; }
+        if (state.signupCheckBusy) { showAssignmentToast('正在检查报名，请稍候'); return; }
+        state.signupCheckBusy = true;
+        const button = state.signupBtn, characterId = state.character?.id;
+        if (button) button.disabled = true;
+        showAssignmentToast('正在获取最新排刀并检查报名…');
+        try {
+            const plan = await guildCloudFetchSignupPlan();
+            const gs = getGameState();
+            if (!gs || String(state.character?.id) !== String(characterId)) throw new Error('当前登录角色已变化，请重新检查报名');
+            const res = collectSignupMismatches(gs, plan);
+            if (res.error) { showAssignmentToast(res.error); return; }
+            showSignupModal(res.lines || []);
+        } catch (error) { showAssignmentToast('检查报名失败：' + (error.message || String(error)), 8000); }
+        finally { state.signupCheckBusy = false; if (button) button.disabled = false; }
     }
 
     // DIY插件分享弹窗：Title「DIY插件分享」+ N 个条目
