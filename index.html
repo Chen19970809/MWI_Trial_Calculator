@@ -1067,6 +1067,173 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
 <div class="summary-bar" id="summary-bar"></div>
 
 <script>
+// BEGIN CHINESE FEEDBACK
+// Human-readable feedback only. Protocol keys, payloads and character names are not rewritten.
+const feedbackChinese = Object.assign(Object.create(null), {
+  'invalid planner identity': '模拟器数据的公会、服务器或角色ID不正确',
+  'unknown planner storage schema': '仓库数据格式不受支持，请更新云函数',
+  'invalid planner schema/privacy flag': '仓库快照格式或隐私标记不正确',
+  'invalid planner character': '仓库快照的角色资料不完整',
+  'invalid observedAt': '数据采集时间不正确，请检查设备时间',
+  'skills must contain all 17 skills': '必须提供全部17项技能的等级和精确经验',
+  'invalid skill/experience': '技能等级或经验数据不正确',
+  'invalid equipment array': '装备列表格式不正确',
+  'invalid equipment entry': '装备、强化等级、位置或数量不正确',
+  'invalid ownerProof': '角色归属证明格式不正确',
+  'snapshot exceeds 4MB': '仓库快照超过4MB，未上传',
+  'invalid/oversized snapshot': '仓库快照为空或超过4MB',
+  'planner storage write failed': '仓库数据保存失败，请稍后重试',
+  'planner read permission required': '没有仓库读取权限，请检查专用读取授权',
+  'planner listing failed': '仓库数据目录读取失败',
+  'planner character not found': '尚未找到该角色的仓库数据',
+  'unexpected planner key': '仓库存储路径异常，请检查云端数据',
+  'planner storage read failed': '仓库数据读取失败',
+  'MWI_V2_DATA_KEY must encode exactly 32 random bytes': '数据加密密钥格式不正确：MWI_V2_DATA_KEY必须为32字节随机值的64位十六进制或标准Base64',
+  'Invalid MWI_V2_DATA_KEY': '数据加密密钥格式不正确，请检查MWI_V2_DATA_KEY',
+  'Data structure too large': '数据结构过大或层级过深，请减少上传内容',
+  'Invalid number': '数据中存在无效数字',
+  'Text too long': '文本内容过长，请精简后重试',
+  'Array too large': '列表项目过多，请分批处理',
+  'Invalid JSON value': '数据格式不正确，无法处理',
+  'Unsafe object key': '数据包含不允许的字段名称',
+  'Guild not allowed': '当前公会未获准使用此云函数',
+  'Invalid real character identity': '服务器或真实角色ID不正确',
+  'Invalid encrypted record': '加密数据格式不正确',
+  'Storage read failed': '云端数据读取失败，请检查存储桶权限',
+  'Storage write failed': '云端数据保存失败，请检查存储桶权限',
+  'Storage listing failed': '云端数据目录读取失败，请检查列举权限',
+  'Invalid storage prefix': '云端数据目录异常',
+  'Partition history limit reached; administrator compaction required': '此部分的历史记录已达读取上限，请联系管理员整理云端数据',
+  'Invalid storage pagination': '云端数据分页异常，请稍后重试',
+  'Roster listing failed': '成员名单目录读取失败，请检查存储桶列举权限',
+  'Administrator has not uploaded a roster': '管理员尚未上传成员名单，请先在插件中同步名单',
+  'Invalid roster key': '成员名单存储路径异常',
+  'Invalid credential': '读取凭证无效，请重新获取数据',
+  'Expired/invalid credential': '读取凭证已过期或无效，请重新获取数据',
+  'Administrator credential required': '管理员密码不正确，或未提供管理员密码',
+  'Invalid shared-space ID': '共享空间ID不正确，请检查共享链接',
+  'Roster must be an array of at most 1000 members': '成员名单格式不正确，最多支持1000名成员',
+  'Roster CAS requires a COS bucket that has never enabled versioning; cannot safely update roster': '无法安全更新名单：请确认存储桶从未开启版本控制，并授予云函数查询版本状态的权限',
+  'Roster changed; reload before replacing': '成员名单已更新，请重新读取后再提交',
+  'Invalid initial roster revision': '首次上传名单的版本信息不正确',
+  'Invalid roster member flags': '成员状态或名单标记不正确',
+  'Duplicate identity/name or invalid member name': '名单中存在重复ID、重复名字或无效名字',
+  'displayId must be unique; it is not the game ID': '展示序号必须有效且唯一，请勿与游戏角色ID混用',
+  'Roster changed concurrently; reload before replacing': '其他管理操作已更新名单，请重新读取后再提交',
+  'Roster write failed': '成员名单保存失败，请检查存储桶写入权限',
+  'Invalid RSA public key': '读取加密公钥不正确，请刷新页面后重试',
+  'RSA key must be 2048–4096 bits': '读取加密公钥长度必须为2048至4096位',
+  'Invalid read scopes': '请求的数据读取范围不正确',
+  'Invalid reader subjects': '指定的读取角色范围不正确',
+  'Unknown credential type': '不支持此授权类型',
+  'Unexpected patch key': '云端变更记录路径异常',
+  'Patch integrity mismatch': '云端变更记录完整性检查失败，请联系管理员',
+  'observedAt must be a millisecond timestamp, at most 60 seconds in the future': '采集时间必须为毫秒时间戳，且不能超过当前时间一分钟，请检查设备时间',
+  'Invalid personal profile': '个人资料格式不正确',
+  'Use explicit clear operations; null is not a personal snapshot': '不能用空值清除个人资料，请提交明确的清空操作',
+  'Profile levels must have 10 valid life skill levels': '个人资料必须包含10项有效的生活技能等级',
+  'Invalid loadouts': '配装列表不正确，最多支持100套配装',
+  'Invalid personal professions': '个人职业数据格式不正确',
+  'Invalid profession list': '个人职业列表不正确',
+  'Invalid selected profession': '当前出战职业数据不正确',
+  'Not an active roster member': '该角色不在当前有效公会成员名单中',
+  'Only personal profile, professions and planner data may be uploaded': '个人上传只允许包含本人资料、职业和已授权的仓库快照',
+  'Planner warehouse upload requires explicit consent': '仓库上传尚未授权，请先勾选允许上传仓库数据',
+  'Cannot upload another character snapshot': '仓库快照与本次提交的角色不一致',
+  'Planner and upload observedAt must match': '仓库快照与本次上传的采集时间不一致',
+  'No permitted fields to upload': '没有可以上传的有效字段',
+  'Invalid shared changes': '公共设置变更格式不正确',
+  'Unknown shared section': '不支持此公共设置类别',
+  'Invalid shared field': '公共设置字段不正确',
+  'Trials must be an array': '试炼配置必须为列表',
+  'Invalid profession catalog': '公共职业目录格式不正确',
+  'No changes': '没有需要保存的变更',
+  'Previous warehouse listing failed': '原仓库数据目录读取失败',
+  'Invalid previous warehouse key': '原仓库数据路径不正确',
+  'Previous warehouse read failed': '原仓库数据读取失败',
+  'Previous warehouse identity mismatch': '原仓库数据与当前角色不一致',
+  'Read scope denied': '没有读取所选数据的权限',
+  'Read key does not match credential': '读取公钥与授权不一致，请重新获取数据',
+  'Invalid request ID': '请求标识不正确，请刷新后重试',
+  'Character outside allowed roster': '该角色不在允许读取的当前公会名单中',
+  'Guild-wide sections require a guild-wide reader grant': '读取公会公共设置需要对应的全公会授权',
+  'Invalid read pagination': '读取分页参数不正确',
+  'Response too large; reduce page size': '本次返回数据超过4MB，请减少每页人数后重试',
+  'Invalid trial state': '试炼总数据格式不正确',
+  'Invalid legacy record': '原共享记录格式不正确',
+  'Legacy record exceeds limit': '原共享记录解压后超过大小限制，无法导入',
+  'V2 API has not been enabled': '新版接口尚未启用，请在云函数中设置MWI_V2_ENABLED=1',
+  'Use POST for V2 API': '新版接口需要使用正确的提交方式，请更新插件或网页',
+  'Missing COS credentials': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
+  'Request exceeds 4MB': '上传请求超过4MB，请减少数据后重试',
+  'Invalid JSON': '提交的数据无法解析，请检查数据格式',
+  'Invalid request': '请求格式不正确',
+  'Unknown V2 action': '不支持此操作，请更新插件、网页和云函数',
+  'Legacy upload replaced by member-upload / trial-update': '旧版整包上传接口已停用，请更新云函数、插件和网页后重试',
+  'Legacy API disabled; use scoped V2 credentials': '旧接口已关闭，请使用新版插件和网页',
+  'invalid X-Auth': '云函数访问口令不正确，请检查共享设置',
+  'missing COS credential': '云函数缺少存储桶身份凭据，请检查执行角色或云端密钥配置',
+  'NoSuchKey': '云端尚无对应数据，请先由管理员初始化',
+  'invalid d (too small or not a string)': '旧版上传数据格式不正确，请更新插件和网页',
+  'method not allowed': '请求方式不受支持，请更新插件或网页',
+  'Internal server error': '云函数内部处理失败，请查看云函数日志或稍后重试',
+  'server error': '云函数处理失败，请稍后重试',
+});
+const feedbackFields = { levels: '生活技能等级', equipment: '装备', loadouts: '配装', houseRoomLevels: '房屋等级', achievements: '成就', achievementsValue: '成就加成', shrines: '神龛', auras: '光环', skills: '技能设置', plan: '排刀', trials: '试炼配置', profs: '职业目录', list: '职业列表', selected: '出战职业', actionTypeBuffs: '行动加成', achievementActionTypeBuffsDict: '成就加成' };
+const feedbackPatterns = [];
+let feedbackLocalesLoaded = false;
+function addFeedbackChinese(english, chinese) {
+  for (const [key, source] of Object.entries(english || {})) {
+    const target = chinese?.[key]; if (typeof source !== 'string' || typeof target !== 'string' || !source) continue;
+    feedbackChinese[source] = target;
+    const parts = source.split(/(\{[^{}]+\})/g), variables = parts.filter(part => /^\{[^{}]+\}$/.test(part));
+    if (!variables.length) continue;
+    const pattern = '^' + parts.map(part => /^\{[^{}]+\}$/.test(part) ? '([\\s\\S]*?)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('') + '$';
+    feedbackPatterns.push({ regex: new RegExp(pattern), variables, target });
+  }
+}
+function feedbackZh(value) {
+  if (value == null || value === '') return '';
+  const text = String(value?.message || value).trim().replace(/^(?:Error|TypeError|RangeError|SyntaxError|DOMException):\s*/, '');
+  if (!feedbackLocalesLoaded) {
+    try { if (typeof I18N !== 'undefined') { addFeedbackChinese(I18N.en, I18N.zh); feedbackLocalesLoaded = true; } } catch (_) {}
+  }
+  if (feedbackChinese[text]) return feedbackChinese[text];
+  if (/^Missing secure configuration:\s*/.test(text)) return '云函数配置缺失或长度不足32字符，请检查：' + text.replace(/^Missing secure configuration:\s*/, '');
+  if (/^Invalid profile field:\s*/.test(text)) { const field = text.replace(/^Invalid profile field:\s*/, ''); return '个人资料字段格式不正确：' + (feedbackFields[field] || '未知字段'); }
+  if (/^guild not allowed:/.test(text)) return '该公会未获准使用此云函数';
+  if (/^payload shrank too much:/.test(text)) return '上传数据体积明显小于上次，已阻止覆盖，请检查数据是否完整';
+  if (/AccessDenied|Access Denied|UnauthorizedOperation|SignatureDoesNotMatch/.test(text)) return '存储桶访问被拒绝，请检查云函数执行角色、密钥和存储桶权限';
+  if (/NoSuchBucket/.test(text)) return '找不到配置的存储桶，请核对存储桶名称和地区';
+  if (/Failed to fetch|fetch failed|NetworkError|Network request failed|Load failed|ECONNRESET|ENOTFOUND|ETIMEDOUT|ECONNREFUSED/i.test(text)) return '网络连接失败，请检查网络、云函数地址和跨域设置后重试';
+  if (/timeout|timed out|TimeoutError/i.test(text)) return '请求超时，请稍后重试';
+  if (/OperationError|operation-specific reason|unable to authenticate data|bad decrypt|Unsupported state/i.test(text)) return '加密数据处理失败，请核对访问密码和云端加密配置';
+  if (/Unexpected token|Unexpected end of JSON|is not valid JSON|JSON Parse error/i.test(text)) return '返回数据无法解析，请确认云函数部署及数据格式正确';
+  if (/Invalid URL|Failed to construct .*URL/i.test(text)) return '云函数地址格式不正确，请检查共享设置';
+  if (/AbortError|aborted/i.test(text)) return '操作已取消或连接已中断，请重试';
+  for (const item of feedbackPatterns) {
+    const match = item.regex.exec(text); if (!match) continue;
+    let output = item.target; item.variables.forEach((variable, index) => { output = output.split(variable).join(match[index + 1]); }); return output;
+  }
+  for (const [source, target] of Object.entries(feedbackChinese)) if (source.length > 12 && text.includes(source)) return text.replace(source, target);
+  if (/^云端字段已变化/.test(text)) return text.replace(/：([^：]+)$/, (_, field) => '：' + (feedbackFields[field] || '对应字段'));
+  if (/[\u3400-\u9fff]/.test(text)) return text;
+  return '操作未能完成，请稍后重试；若仍失败，请检查云端配置';
+}
+function feedbackError(error) {
+  const result = new Error(feedbackZh(error?.message || error));
+  result.cause = error;
+  if (error?.status !== undefined) result.status = error.status;
+  if (error?.code !== undefined) result.code = error.code;
+  return result;
+}
+
+const alert = value => window.alert(feedbackZh(value));
+const confirm = value => window.confirm(feedbackZh(value));
+const prompt = (message, value) => window.prompt(feedbackZh(message), value);
+// END CHINESE FEEDBACK
+
+
 
 // 版本号：发版时改这里即可（显示在标题“MWI 试炼计算器”后面）。
 const APP_VERSION = '1.0.0';
@@ -6167,6 +6334,7 @@ let lastSignupCapturedAt = 0;
 let signupToastTimer = null;
 function signupNameKey(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
 function showSignupToast(text, sticky) {
+  text = feedbackZh(text);
   let el = document.getElementById('signup-toast');
   if (!el) {
     el = document.createElement('div');
@@ -6552,11 +6720,11 @@ function updatePullStatus() {
     const hh = String(d.getHours()).padStart(2,'0');
     const mm = String(d.getMinutes()).padStart(2,'0');
     const ss = String(d.getSeconds()).padStart(2,'0');
-    badge.textContent = t('pulledAtLabel')+' '+hh+':'+mm+':'+ss;
+    badge.textContent = feedbackZh(t('pulledAtLabel'))+' '+hh+':'+mm+':'+ss;
     badge.className = 'pull-status ok';
     btn.classList.remove('warn');
   } else {
-    badge.textContent = t('notPulled');
+    badge.textContent = feedbackZh(t('notPulled'));
     badge.className = 'pull-status warn';
     if (!isGuildLeader()) btn.classList.add('warn'); else btn.classList.remove('warn');
   }
@@ -7772,15 +7940,16 @@ function slimMemberForUpload(p) {
 async function uploadToServerAuto() { return uploadToServerCos(); }
 
 function showUploadSuccessModal(message) {
-  const overlay = document.createElement('div');
+  message = feedbackZh(message);
+  const overlay = document.createElemenfeedbackZh(t('div'));
   overlay.className = 'modal-overlay';
   overlay.id = 'upload-success-overlay';
   overlay.onclick = (e) => { if (e.target === overlay) closeUploadSuccessModal(); };
   overlay.innerHTML = '<div class="modal-dialog" style="max-width:360px;text-align:center">'+
-    '<div class="modal-title"><span>'+t('uploadOk')+'</span><button class="modal-close" onclick="closeUploadSuccessModal()">&times;</button></div>'+
+    '<div class="modal-title"><span>'+feedbackZh(t('uploadOk'))+'</span><button class="modal-close" onclick="closeUploadSuccessModal()">&times;</button></div>'+
     '<div style="padding:16px 0;font-size:14px;color:var(--text)">'+escHtml(message)+'</div>'+
     '<div class="modal-actions" style="justify-content:center">'+
-      '<button class="btn btn-primary" onclick="closeUploadSuccessModal()">'+t('confirm')+'</button>'+
+      '<button class="btn btn-primary" onclick="closeUploadSuccessModal()">'+feedbackZh(t('confirm'))+'</button>'+
     '</div>'+
   '</div>';
   document.body.appendChild(overlay);
@@ -7802,7 +7971,7 @@ function formatBytes(bytes) {
 // 返回 Promise<boolean>：true = 确认上传，false = 取消上传。
 function showUploadConfirmModal(sizeBytes) {
   return new Promise((resolve) => {
-    const overlay = document.createElement('div');
+    const overlay = document.createElemenfeedbackZh(t('div'));
     overlay.className = 'modal-overlay';
     overlay.id = 'upload-confirm-overlay';
     const done = (ok) => {
@@ -7814,12 +7983,12 @@ function showUploadConfirmModal(sizeBytes) {
     window.__uploadConfirmDone = done;
     overlay.onclick = (e) => { if (e.target === overlay) done(false); };
     overlay.innerHTML = '<div class="modal-dialog" style="max-width:380px;text-align:center">'+
-      '<div class="modal-title"><span>'+escHtml(t('uploadConfirmTitle'))+'</span><button class="modal-close" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(false)">&times;</button></div>'+
-      '<div style="padding:16px 0;font-size:14px;color:var(--text)">'+escHtml(t('uploadSizeLabel').replace('{size}', formatBytes(sizeBytes)))+'</div>'+
-      '<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">'+escHtml(t('uploadSizeHint'))+'</div>'+
+      '<div class="modal-title"><span>'+escHtml(feedbackZh(t('uploadConfirmTitle')))+'</span><button class="modal-close" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(false)">&times;</button></div>'+
+      '<div style="padding:16px 0;font-size:14px;color:var(--text)">'+escHtml(feedbackZh(t('uploadSizeLabel')).replace('{size}', formatBytes(sizeBytes)))+'</div>'+
+      '<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">'+escHtml(feedbackZh(t('uploadSizeHint')))+'</div>'+
       '<div class="modal-actions" style="justify-content:center">'+
-        '<button class="btn" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(false)">'+escHtml(t('cancelUpload'))+'</button>'+
-        '<button class="btn btn-primary" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(true)">'+escHtml(t('confirmUpload'))+'</button>'+
+        '<button class="btn" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(false)">'+escHtml(feedbackZh(t('cancelUpload')))+'</button>'+
+        '<button class="btn btn-primary" onclick="window.__uploadConfirmDone && window.__uploadConfirmDone(true)">'+escHtml(feedbackZh(t('confirmUpload')))+'</button>'+
       '</div>'+
     '</div>';
     document.body.appendChild(overlay);
@@ -7837,11 +8006,11 @@ function createGuildCloudTransport(config) {
   const utf8 = value => new TextEncoder().encode(value);
   const bytes = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
   const base64 = value => { let out = ''; for (const byte of new Uint8Array(value)) out += String.fromCharCode(byte); return btoa(out); };
-  async function call(body, extraHeaders = {}) {
+  async function request(body, extraHeaders = {}) {
     if (!config.api || !config.token) throw new Error('请配置云函数地址和口令');
     const url = new URL(config.api); url.searchParams.set('api', 'v2');
     if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('云函数地址必须使用HTTPS');
-    const response = await config.post(url.toString(), JSON.stringify({ guild: config.guild, ...body }), { 'Content-Type': 'application/json', 'X-Auth': config.token, ...extraHeaders });
+    const response = await config.post(url.toString(), JSON.stringify({ guild: config.guild, ...body, apiVersion: 2 }), { 'Content-Type': 'application/json', 'X-Auth': config.token, ...extraHeaders });
     let result; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {}
     let status = response.status;
     if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {} }
@@ -7850,6 +8019,7 @@ function createGuildCloudTransport(config) {
     }
     return result;
   }
+  async function call(body, extraHeaders = {}) { try { return await request(body, extraHeaders); } catch (error) { throw feedbackError(error); } }
   async function open(parts) {
     const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
     const encoded = base64(await crypto.subtle.exportKey('spki', pair.publicKey));
@@ -7861,7 +8031,7 @@ function createGuildCloudTransport(config) {
     session = { ...result, pair, publicKey, jti: claim.jti, parts: [...parts] };
     return session;
   }
-  async function read(parts = ['trials-all'], selection = {}) {
+  async function readEncrypted(parts = ['trials-all'], selection = {}) {
     let reader = session;
     if (!reader || reader.expiresAt <= Date.now() + 30000 || parts.some(part => !reader.parts.includes(part))) reader = await open(parts);
     let offset = 0, combined = null, rosterRevision = null;
@@ -7889,6 +8059,7 @@ function createGuildCloudTransport(config) {
     } while (offset !== null);
     return combined;
   }
+  async function read(parts = ['trials-all'], selection = {}) { try { return await readEncrypted(parts, selection); } catch (error) { throw feedbackError(error); } }
   return { call, read };
 }
 
@@ -7965,6 +8136,8 @@ async function guildWebPutRecord(data) {
 
 
 
+
+
 async function cosGetRecord() {
   const data = await guildWebReadRecord();
   if (!state.encKey) throw new Error('共享空间解密密钥尚未就绪');
@@ -7996,7 +8169,7 @@ async function loadFromCos() {
     return true;
   } catch(e) {
     console.error('COS load failed:', e);
-    state.__cosErr = (e && e.message) ? e.message : String(e);
+    state.__cosErr = feedbackZh((e && e.message) ? e.message : String(e));
     return false;
   }
 }
@@ -8363,12 +8536,12 @@ async function saveShareCosConfig() {
 }
 // 顶栏连接状态文本。唯一来源，避免 renderAll 与 updateConnectionStatus 两处写法不一致互相覆盖。
 function connStatusText() {
-  if (!state.isShared) return t('offlineMode');
-  return t('connected')+': '+state.guild;
+  if (!state.isShared) return feedbackZh(t('offlineMode'));
+  return feedbackZh(t('connected'))+': '+state.guild;
 }
 function updateConnectionStatus() {
   const el = document.getElementById('conn-status');
-  if (el) el.textContent = state.isShared ? connStatusText() : t('offlineMode');
+  if (el) el.textContent = state.isShared ? connStatusText() : feedbackZh(t('offlineMode'));
   for (const id of ['btn-pull-cos', 'btn-upload-cos']) { const button = document.getElementById(id); if (button) button.style.display = state.isShared ? '' : 'none'; }
   applyHiddenButtons(); updatePullStatus();
 }
