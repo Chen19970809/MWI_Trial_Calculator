@@ -940,7 +940,6 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
   <div class="header-right">
     <button class="btn btn-icon" id="btn-lang" onclick="toggleLang()">中/EN</button>
     <button class="btn btn-icon" id="btn-theme" onclick="toggleTheme()">🌙</button>
-    <button class="btn" id="btn-pull-cos" onclick="pullFromServer()" style="display:none" title="">🔄 <span id="btn-pull-cos-label">获取</span></button>
     <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传</span></button>
     <button class="btn" id="btn-share" onclick="openShareDialog()">共享设置</button>
     <button class="btn" id="btn-import-backup" onclick="importBackupFile()" title="">📥 <span id="btn-import-backup-label">导入备份</span></button>
@@ -3877,7 +3876,7 @@ function svgIcon(id, w, h) {
 // === Rendering ===
 // BEGIN MEMBER LOADOUT VIEW
 // 配装查看数据独立于成员资料，不能作为成员更新上传或改变试炼计算。
-let memberPlannerLoadoutCache = {signature:'', records:[], pending:null, status:'idle', error:''};
+let memberPlannerLoadoutCache = {signature:'', records:[], status:'empty'};
 const memberLoadoutSelections = new Map();
 function memberLoadoutIdentity(person) {
   return person.server && person.characterId ? person.server+':'+person.characterId : 'local:'+person.id+':'+person.name;
@@ -3886,36 +3885,8 @@ function memberPlannerLoadoutSignature() {
   const options=guildWebOptions();
   return JSON.stringify([options.api,options.token,options.guild,guildWebAdminInputValue()]);
 }
-function invalidateMemberPlannerLoadouts() {
-  memberPlannerLoadoutCache={signature:'', records:[], pending:null, status:'idle', error:''};
-}
-async function ensureMemberPlannerLoadouts(force=false) {
-  if (!isGuildLeader() || state.memberView!=='members' || state.displayMode) return;
-  const signature=memberPlannerLoadoutSignature();
-  if (memberPlannerLoadoutCache.signature!==signature) invalidateMemberPlannerLoadouts();
-  if (memberPlannerLoadoutCache.pending) return memberPlannerLoadoutCache.pending;
-  if (!force && ['ready','error','unconfigured'].includes(memberPlannerLoadoutCache.status)) return;
-  const options=guildWebOptions(), password=guildWebAdminInputValue();
-  const cache=memberPlannerLoadoutCache;
-  cache.signature=signature;
-  if (!options.api || !options.token || !options.guild || !password) {cache.status='unconfigured';return;}
-  cache.status='loading'; cache.error='';
-  cache.pending=(async()=>{
-    try {
-      const result=await createGuildCloudTransport({...options,readerAdmin:password}).read(['planner']);
-      if (memberPlannerLoadoutCache!==cache || signature!==memberPlannerLoadoutSignature()) return;
-      cache.records=result.datasets.planner || []; cache.status='ready';
-    } catch(error) {
-      if (memberPlannerLoadoutCache!==cache) return;
-      cache.error=feedbackZh(error.message);cache.status='error';
-    } finally {
-      cache.pending=null;
-      if (memberPlannerLoadoutCache===cache && state.memberView==='members' && !state.displayMode) {
-        renderTableHeader();renderMemberTable();
-      }
-    }
-  })();
-  return cache.pending;
+function setMemberPlannerLoadouts(records) {
+  memberPlannerLoadoutCache={signature:memberPlannerLoadoutSignature(),records:Array.isArray(records)?records:[],status:'ready'};
 }
 function plannerLoadoutSnapshot(person) {
   if (memberPlannerLoadoutCache.signature!==memberPlannerLoadoutSignature()) return null;
@@ -3986,11 +3957,7 @@ function renderLoadoutSelectHtml() {
 function renderMemberLoadoutSelect(person,rowIndex,choices,selected) {
   let options='<option value=""'+(!selected?' selected':'')+'>'+escHtml(t('noLoadout'))+'</option>';
   for(const group of [...new Set(choices.map(row=>row.group))])options+='<optgroup label="'+escHtml(group)+'">'+choices.filter(row=>row.group===group).map(row=>'<option value="'+escHtml(row.key)+'"'+(selected?.key===row.key?' selected':'')+'>'+escHtml(row.name)+'</option>').join('')+'</optgroup>';
-  const cache=memberPlannerLoadoutCache;
-  const status=cache.status==='loading'?'正在读取模拟器配装…':cache.status==='error'?'模拟器配装读取失败：'+cache.error:cache.status==='unconfigured'?'配置管理员密码后可读取模拟器配装':'';
-  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?.name || t('noLoadout'))+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>'+
-    (status?'<div class="loadout-status">'+escHtml(status)+'</div>':'')+
-    (cache.status==='error'?'<button class="btn btn-sm" onclick="ensureMemberPlannerLoadouts(true)">重试读取</button>':'');
+  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?.name || t('noLoadout'))+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>';
 }
 function memberLoadoutEquipment(choice) {
   if(!choice)return null;
@@ -6733,8 +6700,7 @@ function openTeamDoc() {
 // 顶部"未获取 / 已获取 hh:mm:ss"徽标 + 获取按钮的状态样式。个人端未拉取时按钮高亮闪烁。
 function updatePullStatus() {
   const badge = document.getElementById('pull-status');
-  const btn = document.getElementById('btn-pull-cos');
-  if (!badge || !btn) return;
+  if (!badge) return;
   if (!state.isShared) {
     badge.style.display = 'none';
     badge.className = 'pull-status';
@@ -6748,11 +6714,9 @@ function updatePullStatus() {
     const ss = String(d.getSeconds()).padStart(2,'0');
     badge.textContent = feedbackZh(t('pulledAtLabel'))+' '+hh+':'+mm+':'+ss;
     badge.className = 'pull-status ok';
-    btn.classList.remove('warn');
   } else {
     badge.textContent = feedbackZh(t('notPulled'));
     badge.className = 'pull-status warn';
-    if (!isGuildLeader()) btn.classList.add('warn'); else btn.classList.remove('warn');
   }
 }
 
@@ -7084,7 +7048,6 @@ function renderMemberTable() {
     tbody.innerHTML = '<tr><td colspan="38" style="color:var(--text-faint);padding:20px">'+t('noMembers')+'</td></tr>';
     return;
   }
-  void ensureMemberPlannerLoadouts();
   tbody.innerHTML = state.members.map((p,rowIdx) => renderMemberDataRow(p,rowIdx)).join('');
 }
 
@@ -8063,26 +8026,12 @@ function renderDataSizeReport(overlay, data, planner, note) {
 }
 async function showDataSizeDialog() {
   closeDataSizeDialog();
-  const overlay = document.createElement('div');
-  overlay.id = 'data-size-overlay'; overlay.className = 'modal-overlay';
-  overlay.onclick = event => {if(event.target === overlay) closeDataSizeDialog();};
+  const overlay=document.createElement('div');
+  overlay.id='data-size-overlay';overlay.className='modal-overlay';
+  overlay.onclick=event=>{if(event.target===overlay)closeDataSizeDialog();};
   document.body.appendChild(overlay);
-  renderDataSizeReport(overlay,state,null,'当前页面数据；正在检查云端读取配置…');
-  const options = guildWebOptions();
-  const password = guildWebAdminInputValue();
-  if (!options.api || !options.token || !options.guild || !password) {
-    renderDataSizeReport(overlay,state,null,'当前页面数据。读取全部云端数据需在共享设置中保存云函数地址、口令和管理员密码；模拟器数据尚未读取，不计为零。');
-    return;
-  }
-  const signature = guildWebAdminSignature(options.api,options.guild);
-  try {
-    const result = await createGuildCloudTransport({...options,readerAdmin:password}).read(['trials-all','planner']);
-    if (document.getElementById(overlay.id) !== overlay) return;
-    if (signature !== guildWebAdminSignature()) throw new Error('读取期间公会或云函数配置已切换，请重新打开');
-    renderDataSizeReport(overlay,result.datasets,result.datasets.planner || [],'云端最新数据 · '+new Date().toLocaleString()+'。仅查看大小，不覆盖当前页面的编辑或分配。');
-  } catch (error) {
-    if (document.getElementById(overlay.id) === overlay) renderDataSizeReport(overlay,state,null,'云端读取失败：'+feedbackZh(error.message)+'。以下仅为当前页面数据，模拟器大小未知。');
-  }
+  const planner=memberPlannerLoadoutCache.signature===memberPlannerLoadoutSignature()?memberPlannerLoadoutCache.records:[];
+  renderDataSizeReport(overlay,state,planner,'当前页面数据与本次启动已读取的模拟器数据，仅在本地统计，不发起云端读取。');
 }
 
 // END CALCULATOR DATA DETAILS
@@ -8243,11 +8192,9 @@ async function guildWebInitializeSpace(session, options) {
   if (!session.value) return;
   const client = createGuildCloudTransport(options);
   try {
-    // Check separately so older deployed functions also give an actionable message.
-    await client.call({ action: 'roster-get' }, { Authorization: 'Bearer ' + session.value });
     return await client.call({ action: 'initialize-space', bin: options.bin, password: options.password }, { Authorization: 'Bearer ' + session.value });
   } catch (error) {
-    if (error.status === 403 && /名单|roster/i.test(error.message)) throw new Error('管理员密码已验证，但云端尚无公会成员名单。请先在KUNPO插件点击“上传成员名单”，填写管理员密码并上传成功后，再回网页保存设置并获取数据。');
+    if (error.status === 403 && /名单|roster/i.test(error.message)) throw new Error('管理员密码已验证，但云端尚无公会成员名单。请先在KUNPO插件上传成员名单，再回网页保存设置并刷新网页。');
     throw error;
   }
 }
@@ -8271,9 +8218,15 @@ function readSharedConnection() {
     return saved && typeof saved.guild === 'string' && saved.guild && typeof saved.bin === 'string' && saved.bin && typeof saved.password === 'string' && saved.password ? { guild: saved.guild, bin: saved.bin, password: saved.password } : null;
   } catch (_) { return null; }
 }
+let guildWebInitialRead = null;
 async function guildWebReadRecord() {
-  const result = await guildWebClient().read(['trials-all']);
-  return { guild: result.guild, ...result.datasets, _cloudSharedBaseline: result._cloudSharedBaseline, _cloudRosterRevision: result.pagination?.rosterRevision };
+  if (!guildWebInitialRead) guildWebInitialRead = (async()=>{
+    const options=guildWebOptions(),password=guildWebAdminInputValue();
+    const client=password?createGuildCloudTransport({...options,readerAdmin:password}):guildWebClient();
+    const result=await client.read(password?['trials-all','planner']:['trials-all']);
+    return { guild:result.guild, ...result.datasets, planner:result.datasets.planner || [], _cloudSharedBaseline:result._cloudSharedBaseline, _cloudRosterRevision:result.pagination?.rosterRevision };
+  })();
+  return guildWebInitialRead;
 }
 function guildWebCanonical(value) {
   if (Array.isArray(value)) return '[' + value.map(guildWebCanonical).join(',') + ']';
@@ -8337,31 +8290,40 @@ function guildWebUploadScope() {
   if (state.memberView === 'members' && !state.displayMode) return 'members';
   return 'settings';
 }
-async function guildWebRefreshScope(scope) {
-  if (scope === 'all' || scope === 'members') return loadFromCos();
-  try {
-    const remote = await guildWebReadRecord(), baseline = state._cloudSharedBaseline || (state._cloudSharedBaseline = {});
-    const parts = scope === 'skills' ? ['skills','auras'] : scope === 'plan' ? ['trials','plan','skills','auras'] : scope === 'professions' ? ['profs'] : ['trials','plan','skills','auras','profs'];
-    parts.forEach(part => { if (remote._cloudSharedBaseline?.[part] !== undefined) baseline[part] = remote._cloudSharedBaseline[part]; });
-    if (parts.includes('trials')) state.trials = remote.trials;
-    if (parts.includes('plan')) state.plan = remote.plan;
-    else if (parts.includes('skills') && state.plan) { state.plan.s = remote.plan?.s || {}; state.plan.au = remote.plan?.au || {}; }
-    if (parts.includes('profs')) {
-      state.profs = remote.profs;
-      for (const member of state.members || []) {
-        const row = remote.members?.find(row => row.characterId === member.characterId && row.server === member.server);
-        if (row && member._cloudBaseline) member._cloudBaseline.professions = row._cloudBaseline.professions;
+async function guildWebApplyReceipt(body,result) {
+  if(body.action==='display-order') {
+    if(result.revision)state._cloudRosterRevision=result.revision;
+    for(const item of body.order || []){
+      const member=state.members.find(row=>row.server===item.server && row.characterId===item.characterId);
+      if(member){member._cloudBaseline ||= {};member._cloudBaseline.displayId=item.displayId;}
+    }
+    return;
+  }
+  if(!result.receipt)throw new Error('数据已上传，但云函数未返回版本回执；请部署配套新版云函数后刷新网页。');
+  const receipt=result.receipt;
+  if(receipt.sharedBaseline)Object.assign(state._cloudSharedBaseline ||= {},receipt.sharedBaseline);
+  if(receipt.publishedAt && state.plan && Object.entries(body.changes?.plan?.set || {}).filter(([key])=>key!=='publishedAt').every(([key,value])=>guildWebCanonical(state.plan[key])===guildWebCanonical(value)))state.plan.publishedAt=receipt.publishedAt;
+  if(receipt.memberBaseline){
+    const member=state.members.find(row=>row.server===body.server && row.characterId===body.characterId);
+    if(member){
+      const baseline=member._cloudBaseline ||= {};
+      for(const [part,hashes] of Object.entries(receipt.memberBaseline))Object.assign(baseline[part] ||= {},hashes);
+      for(const field of Object.keys(receipt.memberBaseline.profile || {})){
+        if(body.patch?.profile?.[field]!==undefined)(baseline.displayProfile ||= {})[field]=await guildWebHash(body.patch.profile[field]);
       }
     }
-    return true;
-  } catch (error) { state.__cosErr = error.message; return false; }
+  }
 }
 async function guildWebPutRecord(data, scope = 'all') {
   if (isGuildLeader()) {
     const secret = await guildWebAdminPassword();
     const calls = await guildWebAdminCalls(data, scope);
     try {
-      for (const body of calls) await guildWebClient().call(body, { Authorization: 'Bearer ' + secret });
+      for (const body of calls) {
+        const sent=JSON.parse(JSON.stringify({...body,wantReceipt:true}));
+        const result=await guildWebClient().call(sent,{Authorization:'Bearer '+secret});
+        await guildWebApplyReceipt(sent,result);
+      }
       return { ok: true, updatedRequests: calls.length, skippedMembers: calls.skippedMembers };
     }
     catch (error) { if (error.status === 403) guildWebAdmin.value = ''; throw error; }
@@ -8374,7 +8336,10 @@ async function guildWebPutRecord(data, scope = 'all') {
   const professions = {};
   if (data.profs?.byName?.[name]) professions.list = data.profs.byName[name];
   if (typeof data.profs?.sel?.[name] === 'string') professions.selected = data.profs.sel[name];
-  return guildWebClient().call({ action: 'member-upload', name, server: member.server, characterId: member.characterId, observedAt: Date.now(), baseline: member._cloudBaseline, patch: { profile, ...(Object.keys(professions).length ? { professions } : {}) } });
+  const sent=JSON.parse(JSON.stringify({action:'member-upload',wantReceipt:true,name,server:member.server,characterId:member.characterId,observedAt:Date.now(),baseline:member._cloudBaseline,patch:{profile,...(Object.keys(professions).length?{professions}:{})}}));
+  const result=await guildWebClient().call(sent);
+  await guildWebApplyReceipt(sent,result);
+  return result;
 }
 
 // END GUILD CLOUD WEB
@@ -8398,8 +8363,9 @@ async function loadFromCos() {
     if (!state.pwd) { state.__cosErr = '请填写共享空间访问密码'; return false; }
     const data = await guildWebReadRecord();
     if (!data || !Array.isArray(data.members)) { state.__cosErr = t('cosNoData'); return false; }
-    Object.assign(state, data);
-    invalidateMemberPlannerLoadouts();
+    const {planner, ...record}=data;
+    Object.assign(state,record);
+    setMemberPlannerLoadouts(planner || []);
     if (Array.isArray(state.members)) {
       let maxId = -1;
       state.members.forEach(p => { if (typeof p.id === 'number' && isFinite(p.id) && p.id > maxId) maxId = p.id; });
@@ -8428,15 +8394,11 @@ async function uploadToServerCos(scope) {
     const data = { guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline, _cloudRosterRevision: state._cloudRosterRevision };
     if (isGuildLeader() && !await showUploadConfirmModal(new Blob([JSON.stringify(data)]).size)) return false;
     const result = await guildWebPutRecord(data, scope);
-    const loaded = isGuildLeader() ? await guildWebRefreshScope(scope) : await loadFromCos();
-    if (loaded) {
-      if (isGuildLeader() && (await guildWebAdminCalls(state, 'all')).length) markDirty();
-      else clearDirty();
-    }
-    if (loaded) { try { renderAll(); } catch (error) { console.error('云端刷新显示失败', error); } }
-    if (result.skippedMembers?.length) alert('已上传；以下角色不在当前公会名单内，未写入：' + result.skippedMembers.join('、'));
-    if (!loaded) alert('上传成功，重新获取数据失败：' + (state.__cosErr || '请稍后点击获取'));
-    else showUploadSuccessModal(t('uploadOk'));
+    if (isGuildLeader() && (await guildWebAdminCalls(state,'all')).length) markDirty();
+    else clearDirty();
+    try { localStorage.setItem(getStorageKey(),JSON.stringify({guild:state.guild,members:state.members,trials:state.trials,plan:state.plan,profs:state.profs})); } catch(_) {}
+    if (result.skippedMembers?.length) alert('已上传；以下角色不在当前公会名单内，未写入：'+result.skippedMembers.join('、'));
+    showUploadSuccessModal(t('uploadOk'));
     return true;
   } catch (error) { if (!error.__uploadCancelled) alert(error.message || String(error)); return false; }
   finally { isUploading = false; if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
@@ -8704,7 +8666,7 @@ async function saveShareCosConfig() {
     localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
     guildWebUseAdmin(session); rememberSharedConnection(); saveData();
     closeShareDialog(); syncMemberViewTabs(); renderAll(); updateConnectionStatus(); renderExportScriptLinks();
-    alert(session.value ? '云函数配置已保存，共享空间已初始化，可以点击“获取”读取数据。' : t('cosConfigSaved'));
+    alert(session.value ? '云函数配置已保存，共享空间已初始化；刷新网页后统一读取数据。' : t('cosConfigSaved'));
   } catch (error) { alert(error.message || String(error)); }
   finally { if (button) button.disabled = false; }
 }
@@ -8716,7 +8678,7 @@ function connStatusText() {
 function updateConnectionStatus() {
   const el = document.getElementById('conn-status');
   if (el) el.textContent = state.isShared ? connStatusText() : feedbackZh(t('offlineMode'));
-  for (const id of ['btn-pull-cos', 'btn-upload-cos']) { const button = document.getElementById(id); if (button) button.style.display = state.isShared ? '' : 'none'; }
+  for (const id of ['btn-upload-cos']) { const button = document.getElementById(id); if (button) button.style.display = state.isShared ? '' : 'none'; }
   applyHiddenButtons(); updatePullStatus();
 }
 // 界面精简：已全面切到 COS 通道后，以下入口保留为可选功能，统一隐藏。
@@ -8732,69 +8694,6 @@ function applyHiddenButtons() {
     if (el) el.style.display = 'none';
   }
 }
-
-// 手动从云端拉取最新数据。个人端必须先执行过此函数（或 init 时自动 load 成功）才允许后续上传，
-// 这样保证本地数据是在服务端"最新版本"之上做的增量修改，"本人这条以 name 为主键覆盖同名条目"不会把别人抹掉。
-async function pullFromServer() {
-  if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
-  if (!getCosApiBase()) { alert(t('cosNeedApi')); return; }
-  // 关键：如果本地有未上传的改动（比如刚 import 完的本人数据），
-  // 先把它快照出来，pull 完成后按 name 合并回去，不允许云端把本地编辑冲掉。
-  const localHasDirty = !!state.dirty;
-  const localMembersSnap = localHasDirty ? (state.members || []).slice() : null;
-  const localTrialsSnap  = localHasDirty ? (state.trials  || []).slice() : null;
-  const localTrialsBaseline = localHasDirty ? state._cloudSharedBaseline?.trials : undefined;
-  state.__cosErr = '';
-  const ok = await loadFromCos();
-  if (!ok) { alert(t('pullFailed') + (state.__cosErr ? '\n' + state.__cosErr : '')); return; }
-  if (localMembersSnap) {
-    // 云端 pull 下来后的 state.members = 云端最新；这里把 localMembersSnap 里的每一条按 name 合并回去
-    const remoteByName = {};
-    (state.members || []).forEach(p => { if (p && p.name) remoteByName[String(p.name).trim()] = p; });
-    let maxId = -1;
-    (state.members || []).forEach(p => { const n = Number(p.id); if (isFinite(n) && n > maxId) maxId = n; });
-    const merged = (state.members || []).slice();
-    localMembersSnap.forEach(lp => {
-      if (!lp || !lp.name) return;
-      const nm = String(lp.name).trim();
-      const remote = remoteByName[nm];
-      if (remote) {
-        // 本地是"最新编辑 / 刚导入"的版本，用本地覆盖云端；沿用云端稳定 id
-        lp.id = remote.id;
-        preserveCloudMemberMetadata(lp, remote);
-        const idx = merged.indexOf(remote);
-        if (idx >= 0) merged[idx] = lp; else merged.push(lp);
-      } else {
-        // 云端没有的本地新成员 → 追加末尾，分配 id
-        lp.id = ++maxId;
-        merged.push(lp);
-      }
-    });
-    merged.sort((a, b) => (a.id|0) - (b.id|0));
-    state.members = merged;
-    if (localTrialsSnap && localTrialsSnap.length) {
-      state.trials = localTrialsSnap;
-      if (localTrialsBaseline !== undefined && state._cloudSharedBaseline) state._cloudSharedBaseline.trials = localTrialsBaseline;
-    }
-    // dirty 依然保留：本地这些改动仍未同步到云端，用户还得点"上传"
-  } else {
-    clearDirty();
-  }
-  // 排刀（plan）：超过截止时间 → 提醒「排刀未发布」，但保留排刀数据不丢弃，
-  // 使「调整技能」按钮在已拉取到（即便过期）排刀时始终可见。过期不套用分配结果由
-  // displayPlanActive()/skillPlanAvailable() 的截止时间守卫保证，与初始化加载路径一致。
-  let planExpired = false;
-  if (state.plan && state.plan.t) {
-    const dl = Date.parse(state.plan.t);
-    if (!Number.isFinite(dl) || Date.now() > dl) { planExpired = true; }
-  }
-  renderAll();
-  if (state.members.length > 0) updateCalculation();
-  const badge = document.getElementById('pull-status');
-  if (badge) { badge.textContent = t('pullSuccess'); badge.className = 'pull-status ok'; setTimeout(updatePullStatus, 1600); }
-  if (planExpired) alert(t('planNotPublished'));
-}
-async function refreshFromServer() { return pullFromServer(); }
 
 // === 冻结首列 / 吸附表头 ===
 // 表头会重新渲染（renderTableHeader/innerHTML），因此每次 DOM 变化后按实测宽度重算：
