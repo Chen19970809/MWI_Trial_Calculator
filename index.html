@@ -1135,7 +1135,8 @@ const I18N = {
     deleteBtn:'删', selectEquip:'选择装备', searchEquip:'搜索装备...',
     enhanceLevel:'强化等级', clear:'清除', cancel:'取消', confirm:'确认',
     noEquip:'未选择装备', passes:'次通关', people:'人', offlineMode:'离线模式',
-    connected:'已连接', guildName:'公会名称', password:'访问密码 (用于加密数据)',
+    adminPassword:'管理员密码（选填）', adminPasswordPlaceholder:'管理排刀或公共设置时填写', adminPasswordHint:'保存时验证管理员密码，仅当前页面有效。下次进入网页会自动获取全部试炼数据。', adminPasswordInvalid:'管理员密码不正确，请核对后重试',
+    connected:'已连接', guildName:'公会名称', password:'访问密码（用于读取共享数据）',
     
     pullData:'获取', pullTooltip:'从云端拉取当前公会最新数据。个人端必须先获取才能上传，避免覆盖别人。',
     upload:'上传', uploadTooltip:'把当前本地数据同步到云端。会长端会强制覆盖远端；个人端仅按角色名合并本人这条。',
@@ -1299,7 +1300,8 @@ const I18N = {
     deleteBtn:'Del', selectEquip:'Select Equipment', searchEquip:'Search equipment...',
     enhanceLevel:'Enhancement Level', clear:'Clear', cancel:'Cancel', confirm:'Confirm',
     noEquip:'No equipment selected', passes:'passes', people:'people', offlineMode:'Offline',
-    connected:'Connected', guildName:'Guild Name', password:'Access Password (for encryption)',
+    adminPassword:'Administrator Password (optional)', adminPasswordPlaceholder:'For assignments and shared settings', adminPasswordHint:'Validated on save, for this page session only. Trial data is fetched automatically when you open the page.', adminPasswordInvalid:'Incorrect administrator password',
+    connected:'Connected', guildName:'Guild Name', password:'Access Password (shared data reading)',
     
     pullData:'Pull', pullTooltip:'Fetch the latest guild data from cloud. Members must pull before uploading, to avoid overwriting others.',
     upload:'Upload', uploadTooltip:'Sync local data to cloud. Leader overwrites the remote; member merges only their own entry by name.',
@@ -7900,30 +7902,36 @@ function guildWebClient() {
   if (!guildWebCache || guildWebCache.signature !== signature) guildWebCache = { signature, client: createGuildCloudTransport(options) };
   return guildWebCache.client;
 }
-async function guildWebAdminPassword(allowLogin = false) {
-  if (!allowLogin && !isGuildLeader()) throw new Error('请先在共享设置中完成管理员验证');
-  const signature = JSON.stringify([getCosApiBase(), state.guild]);
-  if (guildWebAdmin.signature === signature && guildWebAdmin.value) return guildWebAdmin.value;
-  const value = await new Promise((resolve, reject) => {
-    const overlay = document.createElement('div'); overlay.className = 'modal-overlay';
-    const panel = document.createElement('div'); panel.className = 'modal-dialog'; panel.style.maxWidth = '440px';
-    const title = document.createElement('div'); title.className = 'modal-title'; title.textContent = '管理员验证';
-    const note = document.createElement('p'); note.textContent = '发布排刀或修改公用数据需要管理员口令（MWI_V2_ADMIN_TOKEN）。仅在当前页内存中保留，不写入分享链接或本地存储。';
-    const input = document.createElement('input'); input.type = 'password'; input.autocomplete = 'off'; input.style.width = '100%';
-    const submit = document.createElement('button'), cancel = document.createElement('button'); submit.className = 'btn btn-primary'; cancel.className = 'btn'; submit.textContent = '继续'; cancel.textContent = '取消';
-    submit.onclick = () => { const value = input.value.trim(); if (!value) return; input.value = ''; overlay.remove(); resolve(value); };
-    cancel.onclick = () => { input.value = ''; overlay.remove(); reject({ __uploadCancelled: true }); };
-    panel.append(title, note, input, submit, cancel); overlay.appendChild(panel); document.body.appendChild(overlay); input.focus();
-  });
-  guildWebAdmin = { signature, value }; return value;
+function guildWebAdminSignature(api = getCosApiBase(), guild = state.guild) { return JSON.stringify([String(api).replace(/\/+$/, ''), String(guild || '').trim().toUpperCase()]); }
+function guildWebAdminInputValue() { return guildWebAdmin.signature === guildWebAdminSignature() ? guildWebAdmin.value : ''; }
+async function guildWebCheckAdmin(value, options) {
+  const signature = guildWebAdminSignature(options.api, options.guild);
+  const password = String(value || '').trim();
+  if (!password) return guildWebAdmin.signature === signature ? guildWebAdmin : { signature, value: '' };
+  try { await createGuildCloudTransport(options).call({ action: 'admin-check' }, { Authorization: 'Bearer ' + password }); }
+  catch (error) { if (error.status === 403) throw new Error(t('adminPasswordInvalid')); throw error; }
+  return { signature, value: password };
 }
-async function openCloudAdminLogin() {
+function guildWebUseAdmin(session) {
+  guildWebAdmin = session;
+  if (session.value) localStorage.setItem('mwi_is_leader', '1');
+}
+async function guildWebAdminPassword() {
+  const value = guildWebAdminInputValue();
+  if (value) return value;
+  openShareDialog();
+  document.getElementById('share-admin-password')?.focus();
+  throw new Error('请在共享设置中填写管理员密码并保存');
+}
+function rememberSharedConnection() {
+  if (!state.isShared || !state.guild || !state.binId || !state.pwd) return;
+  try { localStorage.setItem('mwi_shared_connection_v2', JSON.stringify({ guild: state.guild, bin: state.binId, password: state.pwd })); } catch (_) {}
+}
+function readSharedConnection() {
   try {
-    const secret = await guildWebAdminPassword(true);
-    await guildWebClient().call({ action: 'admin-check' }, { Authorization: 'Bearer ' + secret });
-    localStorage.setItem('mwi_is_leader', '1'); syncMemberViewTabs(); closeShareDialog(); renderAll();
-    alert('管理员验证成功，公共设置与排刀编辑已启用');
-  } catch (error) { guildWebAdmin.value = ''; if (!error.__uploadCancelled) alert(error.message); }
+    const saved = JSON.parse(localStorage.getItem('mwi_shared_connection_v2') || 'null');
+    return saved && typeof saved.guild === 'string' && saved.guild && typeof saved.bin === 'string' && saved.bin && typeof saved.password === 'string' && saved.password ? { guild: saved.guild, bin: saved.bin, password: saved.password } : null;
+  } catch (_) { return null; }
 }
 async function guildWebReadRecord() {
   const result = await guildWebClient().read(['trials-all']);
@@ -7945,37 +7953,10 @@ async function guildWebPutRecord(data) {
   if (typeof data.profs?.sel?.[name] === 'string') professions.selected = data.profs.sel[name];
   return guildWebClient().call({ action: 'member-upload', name, server: member.server, characterId: member.characterId, observedAt: Date.now(), baseline: member._cloudBaseline, patch: { profile, ...(Object.keys(professions).length ? { professions } : {}) } });
 }
-function openCloudDataDialog() {
-  document.getElementById('cloud-data-dialog')?.remove();
-  const overlay = document.createElement('div'); overlay.id = 'cloud-data-dialog'; overlay.className = 'modal-overlay';
-  const panel = document.createElement('div'); panel.className = 'modal-dialog'; panel.style.cssText = 'width:640px;max-width:96vw';
-  const title = document.createElement('div'); title.className = 'modal-title'; title.textContent = '分项读取云端数据';
-  const choices = document.createElement('div'); choices.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap';
-  const entries = [['trials-all', '试炼全部'], ['planner', '模拟器仓库（管理员）'], ['member', '成员详细'], ['trials', '试炼配置'], ['plan', '排刀'], ['profs', '职业'], ['skills', '技能设置'], ['auras', '光环设置']];
-  const inputs = entries.map(([value, text], index) => { const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.value = value; input.checked = index === 0; label.append(input, document.createTextNode(text)); choices.appendChild(label); return input; });
-  const select = document.createElement('select'); select.style.cssText = 'display:block;width:100%;margin:12px 0';
-  const all = document.createElement('option'); all.value = ''; all.textContent = '当前公会全部有效成员'; select.appendChild(all);
-  (state.members || []).filter(row => row.characterId && row.server).forEach(row => { const option = document.createElement('option'); option.value = row.server + '|' + row.characterId; option.textContent = row.name + ' · ID ' + row.characterId; select.appendChild(option); });
-  const note = document.createElement('p'); note.textContent = '普通试炼读取沿用共享空间访问密码；仓库读取需管理员验证。返回数据在云端加密，再由当前页面解密。';
-  const output = document.createElement('textarea'); output.rows = 12; output.readOnly = true; output.style.cssText = 'width:100%;box-sizing:border-box';
-  const status = document.createElement('p'), read = document.createElement('button'), save = document.createElement('button'), close = document.createElement('button');
-  read.className = 'btn btn-primary'; save.className = close.className = 'btn'; read.textContent = '读取'; save.textContent = '导出JSON'; close.textContent = '关闭'; save.disabled = true; let result = null;
-  read.onclick = async () => {
-    read.disabled = true; save.disabled = true;
-    try {
-      const parts = inputs.filter(input => input.checked).map(input => input.value); if (!parts.length) throw new Error('请选择数据类别');
-      status.textContent = '正在加密读取…';
-      const selection = select.value ? (() => { const [server, id] = select.value.split('|'); return { server, characterId: Number(id) }; })() : {};
-      const client = parts.includes('planner') ? createGuildCloudTransport({ ...guildWebOptions(), readerAdmin: await guildWebAdminPassword() }) : guildWebClient();
-      result = await client.read(parts, selection); output.value = JSON.stringify(result, null, 2); save.disabled = false; status.textContent = '读取完成';
-    } catch (error) { status.textContent = error.__uploadCancelled ? '已取消' : error.message; }
-    finally { read.disabled = false; }
-  };
-  save.onclick = () => { if (!result) return; const href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' })), anchor = document.createElement('a'); anchor.href = href; anchor.download = 'MWI-分项云端数据.json'; anchor.click(); setTimeout(() => URL.revokeObjectURL(href), 5000); };
-  close.onclick = () => overlay.remove(); panel.append(title, choices, select, note, output, status, read, save, close); overlay.appendChild(panel); document.body.appendChild(overlay);
-}
 
 // END GUILD CLOUD WEB
+
+
 
 
 
@@ -8315,30 +8296,21 @@ async function decryptRecord(rec, key) {
 
 // === Share Dialog ===
 function openShareDialog() {
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  overlay.id = 'share-overlay';
-  overlay.onclick = (e) => { if (e.target === overlay) closeShareDialog(); };
-  const cosApi = getCosApiBase();
-  const cosTok = getCosToken();
-  const shared = !!state.binId;   // 已创建过共享 → 公会名/访问密码只读，仅可改云函数配置
+  closeShareDialog();
+  const overlay = document.createElement('div'); overlay.className = 'modal-overlay'; overlay.id = 'share-overlay';
+  overlay.onclick = event => { if (event.target === overlay) closeShareDialog(); };
+  const shared = !!state.binId;
   overlay.innerHTML = '<div class="modal-dialog" style="max-width:460px">'+
     '<div class="modal-title"><span>'+t('share')+'</span><button class="modal-close" onclick="closeShareDialog()">&times;</button></div>'+
-    '<div class="share-field"><label>'+t('guildName')+'</label><input type="text" id="share-guild" value="'+escHtml(state.guild)+'" placeholder="MWI"'+ (shared?' readonly':'') +'></div>'+
-    '<div class="share-field"><label>'+t('password')+'</label><input type="text" id="share-password" placeholder="***"'+ (shared?' readonly':'') +'></div>'+
-    '<div class="share-field"><label>'+escHtml(t('cosApiBase'))+'</label><input type="text" id="share-cos-api" value="'+escHtml(cosApi)+'" placeholder="https://service-xxxx.gz.apigw.tencentcs.com/release/mwi"></div>'+
-    '<div class="share-field"><label>'+escHtml(t('cosToken'))+'</label><input type="text" id="share-cos-token" value="'+escHtml(cosTok)+'" placeholder=""></div>'+
-    '<div style="font-size:11px;color:var(--text-muted);margin:8px 0">'+t('shareHint')+'</div>'+
-    '<button class="btn" onclick="openCloudAdminLogin()">管理员验证</button>'+
-    '<button class="btn" onclick="openCloudDataDialog()">分项读取 / 导出云端数据</button>'+
+    '<div class="share-field"><label>'+t('guildName')+'</label><input type="text" id="share-guild" value="'+escHtml(state.guild)+'" placeholder="KUNPO"'+(shared?' readonly':'')+'></div>'+
+    '<div class="share-field"><label>'+t('password')+'</label><input type="password" id="share-password" placeholder="***" autocomplete="off"'+(shared?' readonly':'')+'></div>'+
+    '<div class="share-field"><label>'+t('cosApiBase')+'</label><input type="url" id="share-cos-api" value="'+escHtml(getCosApiBase())+'" placeholder="https://..."></div>'+
+    '<div class="share-field"><label>'+t('cosToken')+'</label><input type="password" id="share-cos-token" value="'+escHtml(getCosToken())+'" autocomplete="off"></div>'+
+    '<div class="share-field"><label>'+t('adminPassword')+'</label><input type="password" id="share-admin-password" value="'+escHtml(guildWebAdminInputValue())+'" autocomplete="off" placeholder="'+t('adminPasswordPlaceholder')+'"></div>'+
+    '<div style="font-size:11px;color:var(--text-muted);margin:8px 0">'+t('adminPasswordHint')+'</div>'+
     (shared ? '<div class="share-field"><label>'+t('currentUrl')+'</label><div class="share-url" onclick="copyShareUrl()">'+escHtml(getShareUrl())+'</div></div>' : '')+
-    '<div class="modal-actions">'+
-      '<button class="btn" onclick="closeShareDialog()">'+t('closeBtn')+'</button>'+
-      (shared
-        ? '<button class="btn btn-primary" onclick="saveShareCosConfig()">'+t('saveBtn')+'</button>'
-        : '<button class="btn btn-primary" onclick="createShare()">'+t('createShare')+'</button>')+
-    '</div>'+
-  '</div>';
+    '<div class="modal-actions"><button class="btn" onclick="closeShareDialog()">'+t('closeBtn')+'</button>'+
+    '<button class="btn btn-primary" id="share-save" onclick="'+(shared?'saveShareCosConfig()':'createShare()')+'">'+t(shared?'saveBtn':'createShare')+'</button></div></div>';
   document.body.appendChild(overlay);
 }
 function closeShareDialog() { const o = document.getElementById('share-overlay'); if (o) o.remove(); }
@@ -8355,49 +8327,39 @@ function copyShareUrl() {
   navigator.clipboard.writeText(getShareUrl()).then(() => alert(t('linkCopied')));
 }
 async function createShare() {
-  const guild = document.getElementById('share-guild').value.trim();
+  const guild = document.getElementById('share-guild').value.trim().toUpperCase();
   const password = document.getElementById('share-password').value.trim();
-  const apiBase = (document.getElementById('share-cos-api').value.trim() || '').replace(/\/+$/, '');
+  const apiBase = document.getElementById('share-cos-api').value.trim().replace(/\/+$/, '');
   const token = document.getElementById('share-cos-token').value.trim();
+  const admin = document.getElementById('share-admin-password').value.trim();
   if (!guild || !password || !apiBase || !token) { alert(t('fillAll')); return; }
+  const button = document.getElementById('share-save'); if (button) button.disabled = true;
   try {
-    // 保存云函数配置（COS 通道）：地址 + X-Auth 口令
-    localStorage.setItem('mwi_cos_api', apiBase);
-    localStorage.setItem('mwi_cos_token', token);
-    // 创建共享时启用本地编辑视图；服务端写入仍验证管理员口令。
-    try { localStorage.setItem('mwi_is_leader', '1'); } catch(e) {}
-    state.guild = guild;
-    // 共享空间ID在本地生成，用于云函数访问校验，不直接创建存储桶。
-    if (!state.binId) state.binId = 'mwi-' + Math.random().toString(36).slice(2, 10);
-    // 访问密码用于共享读取校验及本地兼容封装，与X-Auth上传口令分开。
-    state.encKey = await deriveKey(password, guild);
-    state.pwd = password;
-    state.isShared = true;
-    saveData();
-    closeShareDialog();
-    openShareDialog();
-    updateConnectionStatus();
-    renderExportScriptLinks();
-    syncMemberViewTabs();
+    const session = await guildWebCheckAdmin(admin, { ...guildWebOptions(), api: apiBase, token, guild });
+    const key = await deriveKey(password, guild);
+    localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
+    state.guild = guild; if (!state.binId) state.binId = 'mwi-' + Math.random().toString(36).slice(2, 10);
+    state.encKey = key; state.pwd = password; state.isShared = true;
+    localStorage.setItem('mwi_is_leader', '1'); guildWebUseAdmin(session); rememberSharedConnection();
+    saveData(); closeShareDialog(); updateConnectionStatus(); renderExportScriptLinks(); syncMemberViewTabs();
     alert(t('shareCreated'));
-  } catch(e) { alert(t('createFailed')+': '+(e && e.message ? e.message : e)); }
+  } catch (error) { alert(t('createFailed')+': '+error.message); }
+  finally { if (button) button.disabled = false; }
 }
-// 已共享后：仅保存云函数地址 + 口令（公会名/访问密码只读，改了会令已加密数据对不上）
-function saveShareCosConfig() {
-  const apiEl = document.getElementById('share-cos-api');
-  const tokEl = document.getElementById('share-cos-token');
-  const apiBase = (apiEl ? apiEl.value.trim() : '').replace(/\/+$/, '');
-  const token = tokEl ? tokEl.value.trim() : '';
+async function saveShareCosConfig() {
+  const apiBase = document.getElementById('share-cos-api').value.trim().replace(/\/+$/, '');
+  const token = document.getElementById('share-cos-token').value.trim();
+  const admin = document.getElementById('share-admin-password').value.trim();
+  if (!apiBase || !token) { alert(t('fillAll')); return; }
+  const button = document.getElementById('share-save'); if (button) button.disabled = true;
   try {
-    if (apiBase) localStorage.setItem('mwi_cos_api', apiBase);
-    if (token) localStorage.setItem('mwi_cos_token', token);
-  } catch(e) {}
-  saveData();
-  closeShareDialog();
-  openShareDialog();
-  updateConnectionStatus();
-  renderExportScriptLinks();
-  alert(t('cosConfigSaved'));
+    const session = await guildWebCheckAdmin(admin, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
+    localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
+    guildWebUseAdmin(session); rememberSharedConnection(); saveData();
+    closeShareDialog(); syncMemberViewTabs(); renderAll(); updateConnectionStatus(); renderExportScriptLinks();
+    alert(t('cosConfigSaved'));
+  } catch (error) { alert(error.message || String(error)); }
+  finally { if (button) button.disabled = false; }
 }
 // 顶栏连接状态文本。唯一来源，避免 renderAll 与 updateConnectionStatus 两处写法不一致互相覆盖。
 function connStatusText() {
@@ -8543,9 +8505,12 @@ async function init() {
   const progressMinSection = document.getElementById('progress-min-section');
   if (progressMinSection) progressMinSection.style.display = isGuildLeader() ? '' : 'none';
   const params = new URLSearchParams(window.location.search);
-  const guild = params.get('guild');
-  const bin = params.get('bin');
-  const pwd = params.get('pwd');
+  const savedConnection = readSharedConnection();
+  const resumeSaved = !params.has('guild') && !params.has('bin');
+  const guild = params.get('guild') || (resumeSaved ? savedConnection?.guild : null);
+  const bin = params.get('bin') || (resumeSaved ? savedConnection?.bin : null);
+  const savedMatches = savedConnection && String(guild).toUpperCase() === String(savedConnection.guild).toUpperCase() && bin === savedConnection.bin;
+  const pwd = params.has('pwd') ? params.get('pwd') : savedMatches ? savedConnection.password : null;
   if (guild && bin) {
     state.guild = guild; state.binId = bin; state.isShared = true;
     let loadedFromShare = false;
@@ -8555,6 +8520,7 @@ async function init() {
     }
     // 共享数据只从新版云函数读取，失败时保留本地数据。
     loadedFromShare = await loadFromCos();
+    if (loadedFromShare) rememberSharedConnection();
     updateConnectionStatus();
     if (!state.trials) state.trials = [{skill:0,max:20,targetLevel:START_LV},{skill:1,max:20,targetLevel:START_LV},{skill:2,max:20,targetLevel:START_LV},{skill:3,max:20,targetLevel:START_LV}];
     state.trials.forEach(t => { if (!t.targetLevel) t.targetLevel = START_LV; });
