@@ -414,6 +414,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
 /* 成员更新时间与数据大小 */
 .member-name-with-time { position:relative; padding-bottom:18px !important; }
 .member-updated { position:absolute; bottom:2px; right:6px; font-size:9px; line-height:12px; font-weight:normal; opacity:.65; white-space:nowrap; pointer-events:none; }
+.member-updated.member-update-overdue { color:var(--danger); opacity:1; }
 .member-name-with-time .member-updated { pointer-events:auto; }
 .data-size-dialog { width:min(660px,94vw); max-width:660px; max-height:85vh; overflow:auto; }
 .data-size-table { border-collapse:collapse; width:100%; margin:8px 0 14px; font-size:12px; }
@@ -427,6 +428,8 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
 .aura-member-select.aura-invalid { border-color:var(--danger); }
 .aura-invalid-note { color:var(--danger); font-size:10px; margin-top:4px; }
 .aura-profession-cell { font-size:11px; color:var(--text-muted); }
+.member-loadout-select { max-width:190px; width:100%; }
+.loadout-status { color:var(--text-muted); font-size:10px; max-width:190px; white-space:normal; margin-top:3px; }
 </style>
 </head>
 <body>
@@ -3872,112 +3875,154 @@ function svgIcon(id, w, h) {
 
 
 // === Rendering ===
-// ── 配装列：数据源 + 渲染 ─────────────────────────────────────────────
-// 从所有成员的 loadouts 里聚合出全部出现过的 settingSuffix。
-// 生活技能 10 个后缀（Milking/Foraging/…/Enhancing）总是显示，
-// 其余（战斗类如 Goblin、SnakeFang 等）来自成员数据。
-function collectLoadoutSuffixesFromMembers() {
-  const set = new Set();
-  for (const p of state.members) {
-    if (!Array.isArray(p.loadouts)) continue;
-    for (const entry of p.loadouts) {
-      if (!entry || !Array.isArray(entry.usedBy)) continue;
-      for (const u of entry.usedBy) {
-        if (u && u.settingSuffix) set.add(String(u.settingSuffix));
+// BEGIN MEMBER LOADOUT VIEW
+// 配装查看数据独立于成员资料，不能作为成员更新上传或改变试炼计算。
+let memberPlannerLoadoutCache = {signature:'', records:[], pending:null, status:'idle', error:''};
+const memberLoadoutSelections = new Map();
+function memberLoadoutIdentity(person) {
+  return person.server && person.characterId ? person.server+':'+person.characterId : 'local:'+person.id+':'+person.name;
+}
+function memberPlannerLoadoutSignature() {
+  const options=guildWebOptions();
+  return JSON.stringify([options.api,options.token,options.guild,guildWebAdminInputValue()]);
+}
+function invalidateMemberPlannerLoadouts() {
+  memberPlannerLoadoutCache={signature:'', records:[], pending:null, status:'idle', error:''};
+}
+async function ensureMemberPlannerLoadouts(force=false) {
+  if (!isGuildLeader() || state.memberView!=='members' || state.displayMode) return;
+  const signature=memberPlannerLoadoutSignature();
+  if (memberPlannerLoadoutCache.signature!==signature) invalidateMemberPlannerLoadouts();
+  if (memberPlannerLoadoutCache.pending) return memberPlannerLoadoutCache.pending;
+  if (!force && ['ready','error','unconfigured'].includes(memberPlannerLoadoutCache.status)) return;
+  const options=guildWebOptions(), password=guildWebAdminInputValue();
+  const cache=memberPlannerLoadoutCache;
+  cache.signature=signature;
+  if (!options.api || !options.token || !options.guild || !password) {cache.status='unconfigured';return;}
+  cache.status='loading'; cache.error='';
+  cache.pending=(async()=>{
+    try {
+      const result=await createGuildCloudTransport({...options,readerAdmin:password}).read(['planner']);
+      if (memberPlannerLoadoutCache!==cache || signature!==memberPlannerLoadoutSignature()) return;
+      cache.records=result.datasets.planner || []; cache.status='ready';
+    } catch(error) {
+      if (memberPlannerLoadoutCache!==cache) return;
+      cache.error=feedbackZh(error.message);cache.status='error';
+    } finally {
+      cache.pending=null;
+      if (memberPlannerLoadoutCache===cache && state.memberView==='members' && !state.displayMode) {
+        renderTableHeader();renderMemberTable();
       }
     }
-  }
-  return set;
+  })();
+  return cache.pending;
 }
-
-// 表头下拉：10 生活技能后缀（按序）+ 成员里出现过的其它后缀（去重、按字母排序）
+function plannerLoadoutSnapshot(person) {
+  if (memberPlannerLoadoutCache.signature!==memberPlannerLoadoutSignature()) return null;
+  return memberPlannerLoadoutCache.records.find(row=>row.server===person.server && row.characterId===person.characterId) || null;
+}
+function monsterLoadoutSuffix(hrid) {
+  return String(hrid).split('/').pop().split('_').map(word=>word.charAt(0).toUpperCase()+word.slice(1)).join('');
+}
+function loadoutSuffixLabel(suffix) {
+  const index=SKILL_KEYS.map(skillIdToPascalCase).indexOf(suffix);
+  if(index>=0)return skillLabel(index)+t('loadoutSuffix');
+  return ((I18N[state.lang].extraLoadoutLabels || {})[suffix] || suffix)+t('loadoutSuffix');
+}
+function memberAvailableLoadouts(person) {
+  const choices=[], byKey=new Map();
+  for(const [index,entry] of (Array.isArray(person.loadouts)?person.loadouts:[]).entries()) {
+    if(!entry?.loadout)continue;
+    const id=entry.loadoutId ?? entry.loadout.id ?? 'row-'+index;
+    const key='trial:'+id;
+    const suffixes=(entry.usedBy || []).filter(row=>row?.settingSuffix).map(row=>String(row.settingSuffix));
+    if(byKey.has(key)) {byKey.get(key).suffixes.push(...suffixes);continue;}
+    const choice={key,name:String(entry.loadout.name || '#'+id),group:'试炼资料配装',suffixes,wearableMap:entry.loadout.wearableItemMap || {}};
+    choices.push(choice);byKey.set(key,choice);
+  }
+  const snapshot=plannerLoadoutSnapshot(person);
+  for(const loadout of snapshot?.loadouts || []) {
+    const key='combat:'+loadout.id;
+    if(byKey.has(key))continue;
+    const choice={key,name:String(loadout.name || '#'+loadout.id),group:'模拟器战斗配装',suffixes:[],equipment:loadout.equipment || {}};
+    choices.push(choice);byKey.set(key,choice);
+  }
+  for(const [hrid,loadout] of Object.entries(snapshot?.labyrinth?.loadouts || {})) {
+    const suffix=monsterLoadoutSuffix(hrid);
+    choices.push({key:'labyrinth:'+hrid,name:loadoutSuffixLabel(suffix)+(loadout.name?' · '+loadout.name:''),
+      group:'模拟器迷宫战斗配装',suffixes:[suffix],equipment:loadout.equipment || {}});
+  }
+  return choices;
+}
+function selectedMemberLoadout(person, choices=memberAvailableLoadouts(person)) {
+  const key=String(state.guild || '')+'|'+memberLoadoutIdentity(person);
+  if(memberLoadoutSelections.has(key))return choices.find(row=>row.key===memberLoadoutSelections.get(key)) || null;
+  const selected=state.selectedLoadoutSuffix || 'Milking';
+  if(selected.startsWith('loadout-name:'))return choices.find(row=>row.name===selected.slice('loadout-name:'.length)) || null;
+  return choices.find(row=>row.suffixes.includes(selected)) || null;
+}
+function collectLoadoutSuffixesFromMembers() {
+  const suffixes=new Set();
+  for(const person of state.members)for(const choice of memberAvailableLoadouts(person))for(const suffix of choice.suffixes)suffixes.add(suffix);
+  return suffixes;
+}
 function renderLoadoutSelectHtml() {
-  const knownSuffixes = SKILL_KEYS.map(skillIdToPascalCase);
-  const knownSet = new Set(knownSuffixes);
-  let extras = [...collectLoadoutSuffixesFromMembers()].filter(s => !knownSet.has(s));
-  const orderArr = (I18N[state.lang].extraLoadoutOrder || []);
-  extras.sort((a, b) => {
-    const ia = orderArr.indexOf(a);
-    const ib = orderArr.indexOf(b);
-    if (ia >= 0 && ib >= 0) return ia - ib;
-    if (ia >= 0) return -1;
-    if (ib >= 0) return 1;
-    return a.localeCompare(b);
+  const known=SKILL_KEYS.map(skillIdToPascalCase), order=I18N[state.lang].extraLoadoutOrder || [];
+  const extras=[...collectLoadoutSuffixesFromMembers()].filter(suffix=>!known.includes(suffix)).sort((a,b)=>{
+    const ai=order.indexOf(a),bi=order.indexOf(b);
+    return ai>=0 && bi>=0 ? ai-bi : ai>=0 ? -1 : bi>=0 ? 1 : a.localeCompare(b);
   });
-
-  const current = state.selectedLoadoutSuffix || 'Milking';
-  const opts = [];
-  for (let i = 0; i < knownSuffixes.length; i++) {
-    const s = knownSuffixes[i];
-    const sel = s === current ? ' selected' : '';
-    opts.push('<option value="'+escHtml(s)+'"'+sel+'>'+escHtml(skillLabel(i)+t('loadoutSuffix'))+'</option>');
-  }
-  if (extras.length > 0) {
-    opts.push('<option disabled>──────</option>');
-    for (const s of extras) {
-      const sel = s === current ? ' selected' : '';
-      const label = (I18N[state.lang].extraLoadoutLabels && I18N[state.lang].extraLoadoutLabels[s]) || s;
-      opts.push('<option value="'+escHtml(s)+'"'+sel+'>'+escHtml(label + t('loadoutSuffix'))+'</option>');
-    }
-  }
-  // 若当前选中的后缀不在已知集合也不在 extras 里（比如成员新增前保存的值），补一个隐式项
-  if (!knownSet.has(current) && !extras.includes(current)) {
-    const label = (I18N[state.lang].extraLoadoutLabels && I18N[state.lang].extraLoadoutLabels[current]) || current;
-    opts.push('<option value="'+escHtml(current)+'" selected>'+escHtml(label + t('loadoutSuffix'))+'</option>');
-  }
-  return '<select class="loadout-select" onchange="updateSelectedLoadoutSuffix(this.value)">' + opts.join('') + '</select>';
+  const suffixes=[...known,...extras];
+  const current=state.selectedLoadoutSuffix || 'Milking';
+  const options=suffixes.map(suffix=>'<option value="'+escHtml(suffix)+'"'+(suffix===current?' selected':'')+'>'+escHtml(loadoutSuffixLabel(suffix))+'</option>');
+  const names=[...new Set(state.members.flatMap(person=>memberAvailableLoadouts(person).map(row=>row.name)))].sort((a,b)=>a.localeCompare(b,'zh-Hans-CN'));
+  if(names.length)options.push('<optgroup label="按配装名称统一切换">'+names.map(name=>{
+    const key='loadout-name:'+name;
+    return '<option value="'+escHtml(key)+'"'+(key===current?' selected':'')+'>'+escHtml(name)+'</option>';
+  }).join('')+'</optgroup>');
+  if(!suffixes.includes(current) && !(current.startsWith('loadout-name:') && names.includes(current.slice(13))))options.push('<option value="'+escHtml(current)+'" selected>'+escHtml(current.startsWith('loadout-name:')?current.slice(13):loadoutSuffixLabel(current))+'</option>');
+  return '<select class="loadout-select" aria-label="统一切换所有成员配装" onchange="updateSelectedLoadoutSuffix(this.value)">'+options.join('')+'</select>';
 }
-
-// 找当前成员在选中的 settingSuffix 下用的那份 loadout entry；找不到返回 null。
-function findLoadoutEntryBySuffix(p, suffix) {
-  if (!Array.isArray(p && p.loadouts) || p.loadouts.length === 0) return null;
-  for (const entry of p.loadouts) {
-    if (!entry || !Array.isArray(entry.usedBy)) continue;
-    if (entry.usedBy.some(u => u && u.settingSuffix === suffix)) return entry;
-  }
-  return null;
+function renderMemberLoadoutSelect(person,rowIndex,choices,selected) {
+  let options='<option value=""'+(!selected?' selected':'')+'>'+escHtml(t('noLoadout'))+'</option>';
+  for(const group of [...new Set(choices.map(row=>row.group))])options+='<optgroup label="'+escHtml(group)+'">'+choices.filter(row=>row.group===group).map(row=>'<option value="'+escHtml(row.key)+'"'+(selected?.key===row.key?' selected':'')+'>'+escHtml(row.name)+'</option>').join('')+'</optgroup>';
+  const cache=memberPlannerLoadoutCache;
+  const status=cache.status==='loading'?'正在读取模拟器配装…':cache.status==='error'?'模拟器配装读取失败：'+cache.error:cache.status==='unconfigured'?'配置管理员密码后可读取模拟器配装':'';
+  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?.name || t('noLoadout'))+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>'+
+    (status?'<div class="loadout-status">'+escHtml(status)+'</div>':'')+
+    (cache.status==='error'?'<button class="btn btn-sm" onclick="ensureMemberPlannerLoadouts(true)">重试读取</button>':'');
 }
-
-// 展示名：loadout.name 优先，其次 "#loadoutId"
-function loadoutDisplayNameForPerson(p, suffix) {
-  const entry = findLoadoutEntryBySuffix(p, suffix);
-  if (!entry) return null;
-  const name = entry.loadout && entry.loadout.name;
-  if (name) return String(name);
-  const id = entry.loadoutId || (entry.loadout && entry.loadout.id) || '?';
-  return '#' + id;
-}
-
-// 从"当前选中 suffix 对应的那份 loadout"里提取 {slot -> {iconId, enhance}}，
-// 供成员表格装备列展示。新格式 JSON 的 person.equipment 是空的，装备信息全在 loadouts 里。
-// 找不到 loadout / 该 loc 无装备 → 该 slot 缺项，UI 里当空槽渲染。
-function loadoutEquipmentMapForPerson(p, suffix) {
-  const entry = findLoadoutEntryBySuffix(p, suffix);
-  if (!entry) return null;
-  const wmap = entry.loadout && entry.loadout.wearableItemMap;
-  if (!wmap) return null;
-  const out = {};
-  for (const [loc, item] of Object.entries(wmap)) {
-    if (!item) continue;
-    const slot = ITEM_LOCATION_TO_SLOT[loc];
-    if (!slot) continue; // charm/trinket 等非计算槽位跳过
-    const iconId = item.itemHrid ? String(item.itemHrid).replace('/items/', '') : '';
-    const enhance = Number(item.enhancementLevel || 0);
-    if (!iconId && !(enhance > 0)) continue;
-    // 双手武器和主手都映射到"主手"，如果已经有 main_hand 明确装备则不被 two_hand 覆盖
-    if (slot === '主手' && out[slot] && loc === '/item_locations/two_hand') continue;
-    out[slot] = { iconId, enhance };
+function memberLoadoutEquipment(choice) {
+  if(!choice)return null;
+  const out={};
+  const slots={weapon:'主手',off_hand:'副手',head:'头部',body:'身体',hands:'手部',legs:'腿部',feet:'脚部',neck:'项链',earrings:'耳环',ring:'戒指',pouch:'袋子',back:'背部'};
+  const entries=choice.wearableMap?Object.entries(choice.wearableMap):Object.entries(choice.equipment || {});
+  for(const [location,item] of entries) {
+    if(!item)continue;
+    const slot=ITEM_LOCATION_TO_SLOT[location] || slots[location];
+    if(!slot || !item.itemHrid)continue;
+    if(slot==='主手' && out[slot] && location==='/item_locations/two_hand')continue;
+    out[slot]={iconId:String(item.itemHrid).replace('/items/',''),enhance:Number(item.enhancementLevel || 0)};
   }
   return out;
 }
-
-function updateSelectedLoadoutSuffix(suffix) {
-  state.selectedLoadoutSuffix = String(suffix || 'Milking');
-  try { localStorage.setItem('mwi_loadout_suffix', state.selectedLoadoutSuffix); } catch(e) {}
-  // 表头也要刷新才能让下拉的 selected 项跟上（浏览器不会自动重同步 selected 属性）
-  renderTableHeader();
-  renderMemberTable();
+function updateMemberLoadoutSelection(rowIndex,value) {
+  const person=state.members[rowIndex];
+  if(!person || !isGuildLeader())return;
+  const choices=memberAvailableLoadouts(person);
+  if(value && !choices.some(row=>row.key===value))return;
+  memberLoadoutSelections.set(String(state.guild || '')+'|'+memberLoadoutIdentity(person),value);
+  const row=document.getElementById('member-data-row-'+person.id);
+  if(row)row.outerHTML=renderMemberDataRow(person,rowIndex);
 }
+function updateSelectedLoadoutSuffix(suffix) {
+  state.selectedLoadoutSuffix=String(suffix || 'Milking');
+  memberLoadoutSelections.clear();
+  try{localStorage.setItem('mwi_loadout_suffix',state.selectedLoadoutSuffix);}catch(_){}
+  renderTableHeader();renderMemberTable();
+}
+
+// END MEMBER LOADOUT VIEW
 
 // 全局 buff 等级更新：写 state + localStorage + 重新计算与渲染。
 // 导入排刀固定期间只重算通关结果；其他情况沿用自动寻优。
@@ -4439,7 +4484,7 @@ function toggleSkillDropdown(key, ev) {
 }
 
 // ══ 光环设置模式（展示分配的子模式，与技能配置互斥）══
-// 每个试炼配置五个携带者下拉列表，下方显示已选成员的出战职业与对应光环等级。
+// 每个试炼配置五个携带者下拉列表，选项显示光环等级、名字、序号和职业。
 // 《光环设置》的 5 个可配置光环列，按「光环数据」(AURA_DATA_COLS) 显示顺序排列：
 // 速度 → 暴击 → 物理 → 元素 → 守护（invincible/revive/insanity 不在此配置）。每项含 key 与 icon。
 const AURA_CONFIG_COLS = [
@@ -4505,7 +4550,7 @@ function auraCandidates(block, column) {
 }
 function auraCandidateLabel(row) {
   const profession = displayMemberProfession(row.person) || '未选职业';
-  return row.level+'：'+row.person.name+'（序号 '+row.index+'） · '+profession;
+  return 'Lv'+row.level+'：'+row.person.name+'('+row.index+')*'+profession;
 }
 function refreshAuraBattleAssignments() {
   if (state.auraConfigMode) renderAuraConfigArea();
@@ -4528,18 +4573,10 @@ function renderAuraConfigArea() {
       let options = '<option value=""'+(!person?' selected':'')+'>未选择</option>';
       if (invalid) options += '<option value="saved-invalid" selected disabled>原选择不符条件：'+escHtml(person.name)+'（序号 '+current+'）</option>';
       options += candidates.map(row=>'<option value="'+row.index+'"'+(row.index===current?' selected':'')+'>'+escHtml(auraCandidateLabel(row))+'</option>').join('');
-      return '<td><select class="aura-member-select'+(invalid?' aura-invalid':'')+'" aria-label="'+escHtml(t('battleTrial')+' '+(b+1)+' '+auraColLabel(col))+'" title="仅当前战斗出战且光环等级大于25的成员，按等级降序；选择格式：等级：名字（序号） · 职业" onchange="onAuraInput('+b+','+ci+',this.value)">'+options+'</select>'+
+      return '<td><select class="aura-member-select'+(invalid?' aura-invalid':'')+'" aria-label="'+escHtml(t('battleTrial')+' '+(b+1)+' '+auraColLabel(col))+'" title="仅当前战斗出战且光环等级大于25的成员，按等级降序；选择格式：Lv35：name(序号)*职业" onchange="onAuraInput('+b+','+ci+',this.value)">'+options+'</select>'+
         (invalid?'<div class="aura-invalid-note">已保留原配置，请重新选择</div>':'')+'</td>';
     }).join('');
-    const professions = '<td class="aura-level-label">出战职业</td>'+AURA_CONFIG_COLS.map(function(col,ci) {
-      const person=auraMemberByIndex(vals[ci]);
-      return '<td class="aura-profession-cell">'+escHtml(person ? displayMemberProfession(person) || '未选职业' : '—')+'</td>';
-    }).join('');
-    const levels = '<td class="aura-level-label">等级</td>'+AURA_CONFIG_COLS.map(function(col,ci) {
-      const person=auraMemberByIndex(vals[ci]);
-      return '<td class="aura-level-cell" id="aura-lv-'+b+'-'+ci+'">'+(person?memberAuraLevel(person,col.key):'—')+'</td>';
-    }).join('');
-    html += '<div class="aura-config-block"><div class="aura-config-title">'+escHtml(t('battleTrial'))+' '+(b+1)+'</div><table class="aura-config-table"><thead><tr>'+head+'</tr></thead><tbody><tr>'+cells+'</tr><tr>'+professions+'</tr><tr>'+levels+'</tr></tbody></table></div>';
+    html += '<div class="aura-config-block"><div class="aura-config-title">'+escHtml(t('battleTrial'))+' '+(b+1)+'</div><table class="aura-config-table"><thead><tr>'+head+'</tr></thead><tbody><tr>'+cells+'</tr></tbody></table></div>';
   }
   area.innerHTML = html;
   area.scrollTop = scrollTop; area.scrollLeft = scrollLeft;
@@ -7047,10 +7084,13 @@ function renderMemberTable() {
     tbody.innerHTML = '<tr><td colspan="38" style="color:var(--text-faint);padding:20px">'+t('noMembers')+'</td></tr>';
     return;
   }
-  const suffix = state.selectedLoadoutSuffix || 'Milking';
-  const isLeader = isGuildLeader();
-  const maxIdx = state.members.length - 1;
-  tbody.innerHTML = state.members.map((p, rowIdx) => {
+  void ensureMemberPlannerLoadouts();
+  tbody.innerHTML = state.members.map((p,rowIdx) => renderMemberDataRow(p,rowIdx)).join('');
+}
+
+function renderMemberDataRow(p,rowIdx) {
+  const isLeader=isGuildLeader();
+  const maxIdx=state.members.length-1;
     const assign = state.assignment ? state.assignment[p.id] : -1;
     const assignClass = assign >= 0 ? 'assign-T'+(assign+1) : 'assign-none';
     let assignContent;
@@ -7064,14 +7104,12 @@ function renderMemberTable() {
     for (let s = 0; s < 10; s++) {
       skillCells += '<td class="skill-input"><input type="number" value="'+(p.levels[s]||0)+'" min="0" max="999" onchange="updateSkillLevel('+p.id+','+s+',this.value)"></td>';
     }
-    const loadoutName = loadoutDisplayNameForPerson(p, suffix);
-    const loadoutCell = loadoutName
-      ? '<td class="loadout-cell" title="'+escHtml(loadoutName)+'">'+escHtml(loadoutName)+'</td>'
-      : '<td class="loadout-cell loadout-empty">'+t('noLoadout')+'</td>';
-    // 新格式（p.loadouts 非空）：装备列显示"当前 suffix 对应的那套配装"里的装备；找不到 → 全空槽。
-    // 老格式（无 loadouts）：走原来的 p.equipment，允许手动挑装备。
-    const loadoutEquip = loadoutEquipmentMapForPerson(p, suffix);
-    const hasLoadouts = Array.isArray(p.loadouts) && p.loadouts.length > 0;
+    const choices = memberAvailableLoadouts(p);
+    const selected = selectedMemberLoadout(p, choices);
+    const loadoutName = selected ? selected.name : null;
+    const loadoutCell = '<td class="loadout-cell">'+renderMemberLoadoutSelect(p,rowIdx,choices,selected)+'</td>';
+    const loadoutEquip = memberLoadoutEquipment(selected);
+    const hasLoadouts = choices.length > 0 || (Array.isArray(p.loadouts) && p.loadouts.length > 0);
     let equipCells = '';
     for (let i = 0; i < EQUIP_TYPES.length; i++) {
       const slot = EQUIP_TYPES[i];
@@ -7092,14 +7130,14 @@ function renderMemberTable() {
     const idxCell = isLeader
       ? '<td class="idx-cell"><input class="idx-input" type="number" min="0" max="'+maxIdx+'" step="1" value="'+rowIdx+'" title="'+escHtml(t('indexTooltip'))+'" onchange="updateMemberIndex('+p.id+',this.value)"></td>'
       : '<td class="idx-cell">'+rowIdx+'</td>';
-    return '<tr>'+
+    return '<tr id="member-data-row-'+escHtml(p.id)+'">'+
       idxCell +
       '<td class="assign-cell '+assignClass+'">'+assignContent+'</td>'+
       '<td class="name-cell member-name-with-time"><input type="text" value="'+escHtml(p.name)+'" onchange="updateMemberName('+p.id+',this.value)">'+memberUpdatedHtml(p)+'</td>'+ 
       skillCells + loadoutCell + equipCells +
       '<td><button class="btn btn-sm btn-danger" onclick="removeMember('+p.id+')">'+t('deleteBtn')+'</button></td>'+
     '</tr>';
-  }).join('');
+
 }
 
 function renderSummary() {
@@ -7964,9 +8002,10 @@ function memberUpdatedHtml(person) {
   const stamp = Number(person && person._ts);
   const date = new Date(stamp);
   const valid = stamp > 0 && Number.isFinite(date.getTime());
+  const overdue = valid && Date.now() - stamp > 10 * 24 * 60 * 60 * 1000;
   const pad = n => String(n).padStart(2, '0');
   const full = valid ? date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) : '暂无时间记录';
-  return '<small class="member-updated" data-member-update="'+escHtml(person.id)+'" title="'+escHtml('成员资料最后更新时间：'+full)+'">'+escHtml(full)+'</small>';
+  return '<small class="member-updated'+(overdue ? ' member-update-overdue' : '')+'" data-member-update="'+escHtml(person.id)+'" title="'+escHtml('成员资料最后更新时间：'+full+(overdue ? '（超过10天未更新）' : ''))+'">'+escHtml(full)+'</small>';
 }
 function refreshMemberUpdatedTimes() {
   if (!document.querySelectorAll) return;
@@ -8360,6 +8399,7 @@ async function loadFromCos() {
     const data = await guildWebReadRecord();
     if (!data || !Array.isArray(data.members)) { state.__cosErr = t('cosNoData'); return false; }
     Object.assign(state, data);
+    invalidateMemberPlannerLoadouts();
     if (Array.isArray(state.members)) {
       let maxId = -1;
       state.members.forEach(p => { if (typeof p.id === 'number' && isFinite(p.id) && p.id > maxId) maxId = p.id; });
