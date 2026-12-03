@@ -430,6 +430,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
 .aura-profession-cell { font-size:11px; color:var(--text-muted); }
 .member-loadout-select { max-width:190px; width:100%; }
 .loadout-status { color:var(--text-muted); font-size:10px; max-width:190px; white-space:normal; margin-top:3px; }
+.member-plugin-version { position:absolute; left:6px; bottom:2px; font-size:9px; line-height:12px; font-weight:normal; opacity:.65; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -7936,7 +7937,7 @@ function slimMemberForUpload(p) {
 // Imported game profiles do not contain the V2 identity and conflict baseline.
 // Keep the baseline the user edited against; a refresh must not silently rebase stale edits.
 function preserveCloudMemberMetadata(target, source) {
-  for (const key of ['characterId', 'server', 'revision', '_cloudBaseline']) {
+  for (const key of ['characterId', 'server', 'revision', '_cloudBaseline', 'pluginVersion']) {
     if (source[key] !== undefined && target[key] === undefined) target[key] = source[key];
   }
 }
@@ -7973,7 +7974,8 @@ function memberUpdatedHtml(person) {
   const overdue = valid && Date.now() - stamp > 10 * 24 * 60 * 60 * 1000;
   const pad = n => String(n).padStart(2, '0');
   const full = valid ? date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) : '暂无时间记录';
-  return '<small class="member-updated'+(overdue ? ' member-update-overdue' : '')+'" data-member-update="'+escHtml(person.id)+'" title="'+escHtml('成员资料最后更新时间：'+full+(overdue ? '（超过10天未更新）' : ''))+'">'+escHtml(full)+'</small>';
+  const version = typeof person.pluginVersion === 'string' && person.pluginVersion ? '<small class="member-plugin-version" title="'+escHtml('上传插件版本：'+person.pluginVersion)+'">'+escHtml('v'+person.pluginVersion.replace(/^v/i,''))+'</small>' : '';
+  return '<span data-member-update="'+escHtml(person.id)+'">'+version+'<small class="member-updated'+(overdue ? ' member-update-overdue' : '')+'" title="'+escHtml('成员资料最后更新时间：'+full+(overdue ? '（超过10天未更新）' : ''))+'">'+escHtml(full)+'</small></span>';
 }
 function refreshMemberUpdatedTimes() {
   if (!document.querySelectorAll) return;
