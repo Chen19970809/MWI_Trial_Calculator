@@ -8106,7 +8106,7 @@ function createGuildCloudTransport(config) {
     let result; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {}
     let status = response.status;
     if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {} }
-    timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,status,failed:status<200 || status>=300 || !result?.ok,responseBytes:utf8(response.responseText || '').byteLength,server:result?.timing});
+    timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,status,failed:status<200 || status>=300 || !result?.ok,responseBytes:utf8(response.responseText || '').byteLength,serverTimingRequested:!!config.onTiming && body.action==='read',serverTimingReturned:!!result?.timing,server:result?.timing});
     if (status < 200 || status >= 300 || !result?.ok) {
       const error = new Error(result?.message || '云端操作失败（HTTP ' + status + '）'); error.status = status; throw error;
     }
@@ -8149,8 +8149,10 @@ function createGuildCloudTransport(config) {
       const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
       const data = bytes(envelope.d), tag = bytes(envelope.tag), ciphertext = new Uint8Array(data.length + tag.length); ciphertext.set(data); ciphertext.set(tag, data.length);
       const decoded = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv), additionalData: utf8(aad) }, key, ciphertext);
-      const page = JSON.parse(new TextDecoder().decode(decoded));
-      timing({kind:'decrypt',offset,durationMs:clock()-decryptStarted,plainBytes:decoded.byteLength});
+      if(envelope.compression && envelope.compression!=='gzip')throw new Error('云端响应压缩格式不受支持');
+      const plaintext = envelope.compression==='gzip' ? await new Response(new Blob([decoded]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : decoded;
+      const page = JSON.parse(new TextDecoder().decode(plaintext));
+      timing({kind:'decrypt',offset,durationMs:clock()-decryptStarted,plainBytes:plaintext.byteLength});
       const mergeStarted=clock();
       if (page.guild !== config.guild.toUpperCase()) throw new Error('返回数据不属于当前公会');
       if (rosterRevision && page.pagination?.rosterRevision !== rosterRevision) throw new Error('读取期间成员名单改变，请重新读取');
@@ -8169,6 +8171,7 @@ function createGuildCloudTransport(config) {
   async function read(parts = ['trials-all'], selection = {}) {
     try { return await readEncrypted(parts, selection); }
     catch (error) {
+      if(error.status===413 && selection.complete){const paged={...selection};delete paged.complete;try{return await readEncrypted(parts,paged);}catch(retryError){throw feedbackError(retryError);}}
       if(error.status===401){try{return await readEncrypted(parts,selection);}catch(retryError){throw feedbackError(retryError);}}
       throw feedbackError(error);
     }
@@ -8248,7 +8251,7 @@ async function guildWebReadRecord() {
     const client=password?createGuildCloudTransport({...options,readerAdmin:password}):guildWebClient();
     const readStarted=Date.now();
     let result;
-    try { result=await client.read(password?['trials-all','planner']:['trials-all']); }
+    try { result=await client.read(password?['trials-all','planner']:['trials-all'],typeof DecompressionStream==='function'?{complete:true,acceptCompression:'gzip'}:{}); }
     finally { if(typeof recordLoadingTiming==='function')recordLoadingTiming({kind:'cloudFlow',durationMs:Date.now()-readStarted}); }
     return { guild:result.guild, ...result.datasets, planner:result.datasets.planner || [], _cloudSharedBaseline:result._cloudSharedBaseline, _cloudRosterRevision:result.pagination?.rosterRevision };
   })();
@@ -8787,11 +8790,12 @@ function recordLoadingTiming(event) {
   if(!kinds.includes(event.kind))return;
   const clean={kind:event.kind,durationMs:Math.max(0,Number(event.durationMs)||0)};
   for(const key of ['offset','status','responseBytes','plainBytes'])if(Number.isFinite(event[key]))clean[key]=event[key];
+  for(const key of ['serverTimingRequested','serverTimingReturned'])if(typeof event[key]==='boolean')clean[key]=event[key];
   if(['read','grant','reader-open'].includes(event.action))clean.action=event.action;
   if(event.failed){clean.failed=true;loadingTiming.failed=true;}
   if(event.server && typeof event.server==='object'){
     clean.server={};
-    for(const key of ['rosterMs','memberDataMs','sharedDataMs','serializationMs','encryptionMs','totalMs','plainBytes','memberCount'])if(Number.isFinite(event.server[key]))clean.server[key]=Math.max(0,event.server[key]);
+    for(const key of ['rosterMs','memberDataMs','sharedDataMs','serializationMs','encryptionMs','totalMs','plainBytes','memberCount','aggregateMs','aggregateCacheHit','dirtyMembers','dirtyParts'])if(Number.isFinite(event.server[key]))clean.server[key]=Math.max(0,event.server[key]);
     for(const section of ['memberHistory','sharedHistory']){
       if(!event.server[section])continue;
       clean.server[section]={};
@@ -8813,7 +8817,7 @@ function finishLoadingTiming(error) {
   updateLoadingTimingUi();
 }
 function loadingTimingSnapshot() {
-  return {status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
+  return {diagnosticsVersion:'2026-12-04.1',status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
 }
 function loadingDuration(ms) { return ms>=1000?(ms/1000).toFixed(2)+' 秒':ms.toFixed(1)+' 毫秒'; }
 function updateLoadingTimingUi() {
@@ -8836,7 +8840,7 @@ function renderLoadingTimingReport(overlay) {
     ['　网页生成/导出密钥',sum(row=>row.kind==='key')],
     ['　建立读取会话请求',sum(row=>row.kind==='request' && ['grant','reader-open'].includes(row.action))],
     ['　分页请求合计（网络、网关和云端处理）',sum(row=>row.kind==='request' && row.action==='read')],
-    ['　网页解密与解析',sum(row=>row.kind==='decrypt')],
+    ['　网页解密、解压与解析',sum(row=>row.kind==='decrypt')],
     ['　网页合并分页',sum(row=>row.kind==='merge')],
     ['整理成员数据到页面状态',sum(row=>row.kind==='apply')],
     ['首次页面渲染调用',sum(row=>row.kind==='render')],
@@ -8844,6 +8848,7 @@ function renderLoadingTimingReport(overlay) {
   ];
   const status={idle:'尚未开始',loading:'正在加载',done:'加载完成',failed:'加载未完整成功'}[snapshot.status];
   let html='<div class="modal-dialog loading-timing-dialog"><div class="modal-title"><span>加载耗时</span><button class="modal-close" onclick="closeLoadingTimingDialog()">&times;</button></div>'+
+    '<p class="data-size-note">计时版本：'+escHtml(snapshot.diagnosticsVersion)+' · 请求云端计时：'+pages.filter(page=>page.serverTimingRequested).length+'/'+pages.length+' 页 · 已返回细分：'+serverPages.length+'/'+pages.length+' 页</p>'+
     '<p>'+escHtml(status)+' · 启动到处理完成：<strong>'+escHtml(loadingDuration(snapshot.totalMs))+'</strong></p>'+
     '<table class="data-size-table"><tbody>'+summaries.map(pair=>timed(...pair)).join('')+'</tbody></table>'+
     '<details open><summary>分页请求（'+pages.length+' 次）</summary><table class="data-size-table"><tbody>'+
@@ -8856,8 +8861,9 @@ function renderLoadingTimingReport(overlay) {
       row('成员资料：处理分区 / 历史记录',history('memberHistory','partitions')+' / '+history('memberHistory','eventCount'))+
       timed('成员分区列举累计',history('memberHistory','listingMsSum'))+timed('成员历史读取、解密及校验累计',history('memberHistory','readMsSum'))+timed('成员历史合并累计',history('memberHistory','mergeMsSum'))+
       row('公共设置：历史记录读取次数',String(history('sharedHistory','eventCount')))+
+      (serverPages.some(page=>page.server.aggregateMs!==undefined)?timed('总文件读取及增量整合',serverSum('aggregateMs'))+row('直接复用总文件次数',String(serverSum('aggregateCacheHit')))+row('本次补读的脏成员 / 数据部分',serverSum('dirtyMembers')+' / '+serverSum('dirtyParts')):'')+
       '</tbody></table></details>';
-  }else html+='<p class="data-size-note">尚无云端细分计时。部署配套新版云函数并重新打开网页后可查看；当前仍可测量浏览器端请求与处理耗时。</p>';
+  }else html+='<p class="data-size-note">尚无云端细分计时。'+(pages.some(page=>page.serverTimingRequested)?'网页已请求细分，但当前响应没有提供；请核对网页共享设置中的云函数地址，以及该地址触发的函数版本是否已部署发布。':'本次尚未完成携带计时标记的数据请求。')+'当前仍可测量浏览器端请求与处理耗时。</p>';
   html+='<p class="data-size-note">本报告只测本次启动，不会重新拉取数据。云端读取流程包含其缩进子项，不要重复相加；并行分区的累计耗时也不能与整体耗时直接相加。请求耗时包含网络和网关等，云函数内部计时不含进程启动与排队。渲染计时是同步调用耗时，不代表浏览器完成绘制的时间；不含 HTML 文件下载。数据大小为响应 JSON 的 UTF-8 字节数，非压缩网络流量。复制报告仅包含耗时与计数。</p>'+
     '<div class="modal-actions"><button class="btn" onclick="copyLoadingTimingReport()">复制耗时报告</button><button class="btn" onclick="closeLoadingTimingDialog()">关闭</button></div><div id="loading-timing-copy-status" role="status"></div></div>';
   overlay.innerHTML=html;
