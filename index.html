@@ -298,11 +298,11 @@ table.member-table th.assign-col { min-width:44px; }
 table.member-table th.name-col { min-width:90px; text-align:left; }
 table.member-table th.idx-col { min-width:44px; font-size:11px; }
 table.member-table td.idx-cell { font-variant-numeric:tabular-nums; color:var(--text-muted); font-size:12px; }
-#display-area table.member-table td.idx-cell.battle-trial-1-index { background:#b8bcc2; color:#1f2937; }
+#display-area table.member-table td.idx-cell.battle-trial-1-index { background:#0e53a8; color:#e2e8f0 }
 #display-area .battle-trial-1-row > td.idx-cell,
 #display-area .battle-trial-1-row > td.name-cell:not(.has-buff):not(.has-debuff),
 #display-area .battle-trial-1-row > td.prof-cell,
-#display-area .battle-trial-1-row > td.battle-cell:not(.aura-carrier-t1):not(.aura-carrier-t2):not(.aura-carrier-error) { background:#b8bcc2; color:#1f2937; }
+#display-area .battle-trial-1-row > td.battle-cell:not(.aura-carrier-t1):not(.aura-carrier-t2):not(.aura-carrier-error) { background:#0e53a8; color:#e2e8f0 }
 table.member-table td.idx-cell input.idx-input { width:44px; text-align:center; color:var(--text); }
 #btn-upload-cos.dirty { position:relative; border-color:#c25e00; }
 #btn-upload-cos.dirty::after { content:''; position:absolute; top:-3px; right:-3px; width:8px; height:8px; border-radius:50%; background:#c25e00; box-shadow:0 0 0 2px var(--bg); }
@@ -8799,7 +8799,11 @@ function recordLoadingTiming(event) {
   if(event.failed){clean.failed=true;loadingTiming.failed=true;}
   if(event.server && typeof event.server==='object'){
     clean.server={};
-    for(const key of ['rosterMs','memberDataMs','sharedDataMs','serializationMs','encryptionMs','totalMs','plainBytes','memberCount','aggregateMs','aggregateCacheHit','dirtyMembers','dirtyParts'])if(Number.isFinite(event.server[key]))clean.server[key]=Math.max(0,event.server[key]);
+    for(const key of ['rosterMs','memberDataMs','sharedDataMs','serializationMs','encryptionMs','totalMs','plainBytes','memberCount','aggregateMs','aggregateCacheHit','aggregateFastPath','dirtyMembers','dirtyParts'])if(Number.isFinite(event.server[key]))clean.server[key]=Math.max(0,event.server[key]);
+    if(event.server.aggregateStages){
+      clean.server.aggregateStages={};
+      for(const key of ['initialReadMs','totalListMs','totalDownloadMs','totalDecryptMs','totalInflateParseMs','totalHashMs','sourceReadMs','mergeMs','migrationMs','commitReloadMs','commitRosterMs','commitMergeMs','commitHashMs','commitSerializeMs','commitGzipMs','commitEncryptMs','putMs','verifyReadMs','verifyDigestMs','commitHeadMs','cleanupMs','viewsMs','dirtyClearMs','conditionalHits','conflicts','totalWrites'])if(Number.isFinite(event.server.aggregateStages[key]))clean.server.aggregateStages[key]=Math.max(0,event.server.aggregateStages[key]);
+    }
     for(const section of ['memberHistory','sharedHistory']){
       if(!event.server[section])continue;
       clean.server[section]={};
@@ -8821,7 +8825,7 @@ function finishLoadingTiming(error) {
   updateLoadingTimingUi();
 }
 function loadingTimingSnapshot() {
-  return {diagnosticsVersion:'2026-12-04.1',status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
+  return {diagnosticsVersion:'2026-12-04.2',status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
 }
 function loadingDuration(ms) { return ms>=1000?(ms/1000).toFixed(2)+' 秒':ms.toFixed(1)+' 毫秒'; }
 function updateLoadingTimingUi() {
@@ -8867,6 +8871,14 @@ function renderLoadingTimingReport(overlay) {
       row('公共设置：历史记录读取次数',String(history('sharedHistory','eventCount')))+
       (serverPages.some(page=>page.server.aggregateMs!==undefined)?timed('总文件读取及增量整合',serverSum('aggregateMs'))+row('直接复用总文件次数',String(serverSum('aggregateCacheHit')))+row('本次补读的脏成员 / 数据部分',serverSum('dirtyMembers')+' / '+serverSum('dirtyParts')):'')+
       '</tbody></table></details>';
+    const stages=serverPages.filter(page=>page.server.aggregateStages);
+    if(stages.length){
+      const stageSum=key=>stages.reduce((sum,page)=>sum+(page.server.aggregateStages[key] || 0),0);
+      html+='<details open><summary>总文件与增量保存细分</summary><p class="data-size-note">仅记录本次请求。总文件读取累计包含首次读取和提交前复核；构造提交数据包含名单复核，各项存在包含关系，请勿全部相加。</p><table class="data-size-table"><tbody>'+
+        [['首次读取总文件与脏标记（并行）','initialReadMs'],['总文件目录列举累计','totalListMs'],['总文件下载／条件检查累计','totalDownloadMs'],['总文件解密累计','totalDecryptMs'],['总文件解压及解析累计','totalInflateParseMs'],['总文件内容校验累计','totalHashMs'],['补读变化的数据部分（并行）','sourceReadMs'],['准备合并结构','mergeMs'],['迁移与待办检查','migrationMs'],['提交前版本复核（含总文件读取）','commitReloadMs'],['构造提交数据（含名单复核）','commitMergeMs'],['　其中：名单复核','commitRosterMs'],['生成新总文件内容校验值','commitHashMs'],['保存数据序列化','commitSerializeMs'],['保存数据压缩','commitGzipMs'],['保存数据加密','commitEncryptMs'],['写入COS','putMs'],['回读保存结果','verifyReadMs'],['加密字节摘要生成与比对','verifyDigestMs'],['提交后最新版本确认','commitHeadMs'],['清理上一份已确认提交','cleanupMs'],['更新插件轻量视图','viewsMs'],['确认并清除本次脏标记','dirtyClearMs']].map(([label,key])=>timed(label,stageSum(key))).join('')+
+        row('复用本次已验证总文件次数（COS确认未变）',String(stageSum('conditionalHits')))+row('总文件成功写入次数',String(stageSum('totalWrites')))+row('版本冲突重试次数',String(stageSum('conflicts')))+row('未变化快速返回次数',String(serverSum('aggregateFastPath')))+
+        '</tbody></table></details>';
+    }
   }else html+='<p class="data-size-note">尚无云端细分计时。'+(pages.some(page=>page.serverTimingRequested)?'网页已请求细分，但当前响应没有提供；请核对网页共享设置中的云函数地址，以及该地址触发的函数版本是否已部署发布。':'本次尚未完成携带计时标记的数据请求。')+'当前仍可测量浏览器端请求与处理耗时。</p>';
   html+='<p class="data-size-note">本报告只测本次启动，不会重新拉取数据。云端读取流程包含其缩进子项，不要重复相加；并行分区的累计耗时也不能与整体耗时直接相加。请求耗时包含网络和网关等，云函数内部计时不含进程启动与排队。渲染计时是同步调用耗时，不代表浏览器完成绘制的时间；不含 HTML 文件下载。数据大小为响应 JSON 的 UTF-8 字节数，非压缩网络流量。复制报告仅包含耗时与计数。</p>'+
     '<div class="modal-actions"><button class="btn" onclick="copyLoadingTimingReport()">复制耗时报告</button><button class="btn" onclick="closeLoadingTimingDialog()">关闭</button></div><div id="loading-timing-copy-status" role="status"></div></div>';
