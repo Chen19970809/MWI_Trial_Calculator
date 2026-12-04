@@ -299,6 +299,9 @@ table.member-table th.name-col { min-width:90px; text-align:left; }
 table.member-table th.idx-col { min-width:44px; font-size:11px; }
 table.member-table td.idx-cell { font-variant-numeric:tabular-nums; color:var(--text-muted); font-size:12px; }
 #display-area table.member-table td.idx-cell.battle-trial-1-index { background:#b8bcc2; color:#1f2937; }
+#display-area .battle-trial-1-row > td.idx-cell,
+#display-area .battle-trial-1-row > td.name-cell:not(.has-buff):not(.has-debuff),
+#display-area .battle-trial-1-row > td.prof-cell { background:#b8bcc2; color:#1f2937; }
 table.member-table td.idx-cell input.idx-input { width:44px; text-align:center; color:var(--text); }
 #btn-upload-cos.dirty { position:relative; border-color:#c25e00; }
 #btn-upload-cos.dirty::after { content:''; position:absolute; top:-3px; right:-3px; width:8px; height:8px; border-radius:50%; background:#c25e00; box-shadow:0 0 0 2px var(--bg); }
@@ -6132,7 +6135,7 @@ function renderDisplayArea() {
       const carrier = displayAuraCarrierInfo(p);
       const inBattleTrial1 = displayMemberBattleIcons(p).indexOf(state.displayBattleTrialIcons[0] || 0) >= 0;
       // 列顺序：序号 | 角色名 | 职业 | 战斗 | 生活（生活 = 生活试炼分配图标）
-      return '<tr>'+
+      return '<tr'+(inBattleTrial1 ? ' class="battle-trial-1-row"' : '')+'>'+
         '<td class="idx-cell'+(inBattleTrial1 ? ' battle-trial-1-index' : '')+'">'+rowIdx+'</td>'+
         displayNameCellHtml(p, rowIdx)+
         '<td class="prof-cell">'+displayProfessionSelectHtml(p, prof)+'</td>'+
