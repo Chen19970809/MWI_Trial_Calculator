@@ -45,17 +45,12 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .header { background:var(--header-bg); padding:10px 20px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; position:sticky; top:0; z-index:100; }
 .header-left { display:flex; align-items:center; gap:10px; }
 .header-right { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-.export-script-links { display:contents; }
 .btn { padding:6px 14px; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--text); cursor:pointer; font-size:13px; transition:all .15s; }
 .btn:hover { background:var(--hover); border-color:var(--text-muted); }
 .btn-primary { background:var(--accent); color:#fff; border-color:var(--accent); }
 .btn-primary:hover { background:var(--accent-hover); }
 #btn-calculate.calculating,
 #btn-calculate.calculating:hover { background-color:var(--text-faint); background-image:linear-gradient(var(--accent),var(--accent)); background-repeat:no-repeat; background-position:left; background-size:var(--life-calc-progress,0%) 100%; border-color:var(--text-faint); color:#fff; cursor:wait; opacity:1; transition:background-size .18s linear; }
-/* 下载脚本按钮：绿色高亮 + 呼吸光圈，引导成员安装导出脚本 */
-.btn-export-script { background:#1f9d55; color:#fff; border-color:#1f9d55; font-weight:600; animation:export-glow 2.4s ease-in-out infinite; }
-.btn-export-script:hover { background:#23b362; border-color:#23b362; color:#fff; }
-@keyframes export-glow { 0%,100% { box-shadow:0 0 0 0 rgba(31,157,85,.5);} 50% { box-shadow:0 0 0 6px rgba(31,157,85,0);} }
 .btn-danger { color:var(--danger); }
 .btn-sm { padding:3px 8px; font-size:12px; }
 .btn-icon { padding:6px 10px; font-size:16px; line-height:1; }
@@ -957,7 +952,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn" id="btn-data-size" onclick="showDataSizeDialog()">数据大小</button>
     <button class="btn" id="btn-open-team-doc" onclick="openTeamDoc()" title="">打开组队文档</button>
     <button class="btn" id="btn-update-levels" onclick="updateLevelsFromCsv()" style="display:none" title="">更新等级</button>
-    <span id="export-script-links" class="export-script-links"></span>
+    <button class="btn" id="btn-fine-tune" onclick="fineTuneCalculation()">微调计算</button>
     <button class="btn btn-primary" id="btn-calculate" onclick="calculateWithProgress()">计算最优分配</button>
   </div>
 </div>
@@ -1275,8 +1270,8 @@ const I18N = {
     title:'MWI 试炼计算器', trialConfig:'试炼配置', memberData:'成员数据', assignmentResult:'分配结果', scoreEstimate:'分数估算',
     levelCol:'等级', successRateCol:'成功率', workPowerCol:'工作能力', speedCol:'单次速度', doubleProgressCol:'双倍概率',
     addMember:'添加成员', share:'共享设置', importData:'导入',
-    exportScript:'下载脚本',
-    exportScriptTitle:'下载数据导出脚本（Tampermonkey），安装后可在游戏内一键导出角色数据',
+    fineTune:'微调计算',
+    fineTuneTitle:'保留当前人员分配，按当前设置重新计算结果',
     calculate:'计算最优分配', assignCol:'生活', nameCol:'角色名', maxMembers:'人数上限',
     displayAssign:'展示分配', displaySettings:'展示设置',
     skillConfig:'技能配置', skillConfigTip:'点击下方图标，从全部技能图标中单选一个', skillConfigPick:'选择技能', skillConfigNoProf:'请先排刀',
@@ -1340,7 +1335,7 @@ const I18N = {
     upload:'上传', uploadTooltip:'把当前本地数据同步到云端。会长端会强制覆盖远端；个人端仅按角色名合并本人这条。',
     uploadOk:'已上传到云端', uploadFail:'上传失败', uploading:'正在上传，请稍候…',
     uploadConfirmTitle:'确认上传', uploadSizeLabel:'本次上传数据大小：{size}',
-    uploadSizeHint:'提交修改的公共设置与成员字段；未修改的数据由云端保留。',
+    uploadSizeHint:'统计本次待提交请求 JSON 的大小，不含请求头；只提交对应范围的变化数据，未修改的数据由云端保留。',
     cancelUpload:'取消上传', confirmUpload:'确认上传',
     
     
@@ -1437,8 +1432,8 @@ const I18N = {
     title:'MWI Trial Calculator', trialConfig:'Trial Config', memberData:'Member Data', assignmentResult:'Assignment', scoreEstimate:'Score Estimate',
     levelCol:'Lv', successRateCol:'Success', workPowerCol:'Work', speedCol:'Speed', doubleProgressCol:'Double Chance',
     addMember:'Add Member', share:'Share', importData:'Import',
-    exportScript:'Download Script',
-    exportScriptTitle:'Download data export userscript (Tampermonkey) to export character data in-game',
+    fineTune:'Recalculate Results',
+    fineTuneTitle:'Recalculate results with current settings without changing assignments',
     calculate:'Calculate', assignCol:'Skilling', nameCol:'Name', maxMembers:'Max',
     displayAssign:'Display', displaySettings:'Display Settings',
     skillConfig:'Skill Config', skillConfigTip:'Click an icon to pick one (aura slot lists auras only, skill slots list non-auras)', skillConfigPick:'Pick a skill',
@@ -1505,7 +1500,7 @@ const I18N = {
     upload:'Upload', uploadTooltip:'Sync local data to cloud. Leader overwrites the remote; member merges only their own entry by name.',
     uploadOk:'Uploaded to cloud', uploadFail:'Upload failed', uploading:'Uploading, please wait…',
     uploadConfirmTitle:'Confirm Upload', uploadSizeLabel:'Data size to upload: {size}',
-    uploadSizeHint:'The leader will overwrite the cloud data. Upload starts after confirmation.',
+    uploadSizeHint:'Size of pending request JSON, excluding headers. Only changes in the selected scope are submitted; other cloud data is retained.',
     cancelUpload:'Cancel Upload', confirmUpload:'Confirm Upload',
     
     
@@ -1601,18 +1596,6 @@ function t(key) { return (I18N[state.lang] && I18N[state.lang][key]) || key; }
 function skillLabel(idx) { return I18N[state.lang].skillLabels[idx]; }
 function equipLabel(idx) { return I18N[state.lang].equipLabels[idx]; }
 function equipShortLabel(idx) { return I18N[state.lang].equipShort[idx]; }
-
-// ── 脚本下载地址配置 ───────────────────────────────────────────────────
-// 右上角「下载脚本」按钮指向的地址。部署时可直接改下面默认值；
-// 也可以在页面加载前通过 localStorage.setItem('mwi_script_download_url', '...') 覆盖，
-// 方便同一个 HTML 文件在不同环境/不同公会使用不同脚本包。
-const SCRIPT_DOWNLOAD_DEFAULT = 'KUNPO试炼专用.user.js';
-// const SCRIPT_DOWNLOAD_DEFAULT = 'KUNPO试炼专用.txt';
-const SCRIPT_DOWNLOAD_STORAGE_KEY = 'mwi_script_download_url';
-function getScriptDownloadUrl() {
-  try { return localStorage.getItem(SCRIPT_DOWNLOAD_STORAGE_KEY) || SCRIPT_DOWNLOAD_DEFAULT; }
-  catch(e) { return SCRIPT_DOWNLOAD_DEFAULT; }
-}
 
 // === Constants ===
 const SKILL_KEYS = ['milking','foraging','woodcutting','cheesesmithing','crafting','tailoring','cooking','brewing','alchemy','enhancing'];
@@ -4122,20 +4105,15 @@ function updateSelectedLoadoutSuffix(suffix) {
 
 // END MEMBER LOADOUT VIEW
 
-// 全局 buff 等级更新：写 state + localStorage + 重新计算与渲染。
-// 导入排刀固定期间只重算通关结果；其他情况沿用自动寻优。
+// 加成与约束变更只保存设置；结果由“微调计算”或“计算最优分配”更新。
 function updateGlobalBuff(key, val) {
   if (!state.globalBuffs) state.globalBuffs = { gathering:0, production:0, enhancingSpeed:0 };
   const n = Math.max(0, Math.floor(Number(val) || 0));
   state.globalBuffs[key] = n;
   try { localStorage.setItem('mwi_global_buffs', JSON.stringify(state.globalBuffs)); } catch(e) {}
-  // 已经有过一次分配 → 用新加成重算；没有分配也刷新一下成员表以便未来渲染时能反映
-  if (state.members && state.members.length > 0 && state.result) {
-    updateCalculation();
-  } else {
-    renderMemberTable();
-    renderSummary();
-  }
+  cancelLifeCalculation();
+  renderMemberTable();
+  renderSummary();
   syncGlobalBuffInputs();
   updateStaticText(); // 刷新 tooltip 中"当前等级"的最终加成数值
 }
@@ -4190,8 +4168,8 @@ function updateProgressMin(val) {
   const n = Math.max(0, Math.min(1, Number(val) / 100));
   state.progressMin = n;
   saveProgressMin();
-  if (state.members && state.members.length > 0 && state.result) updateCalculation();
-  else { renderMemberTable(); renderSummary(); }
+  cancelLifeCalculation();
+  renderMemberTable(); renderSummary();
   syncProgressMinInput();
 }
 function syncProgressMinInput() {
@@ -4202,16 +4180,16 @@ function updateGuildBuilding(key, val) {
   if (!state.guildBuildings) state.guildBuildings = GUILD_BUILDING_KEYS.reduce((o,k)=>(o[k]=0,o),{});
   state.guildBuildings[key] = Math.max(0, Math.min(GUILD_BUILDING_MAX_LEVEL, Math.floor(Number(val) || 0)));
   saveGuildBuildings();
-  if (state.members && state.members.length > 0 && state.result) updateCalculation();
-  else { renderMemberTable(); renderSummary(); }
+  cancelLifeCalculation();
+  renderMemberTable(); renderSummary();
   syncGuildBuildingInputs();
 }
 function updateGuildShrine(key, val) {
   if (!state.guildShrines) state.guildShrines = { power:0, tempo:0, builder:0 };
   state.guildShrines[key] = Math.max(0, Math.min(GUILD_SHRINE_MAX_LEVEL, Math.floor(Number(val) || 0)));
   saveGuildShrines();
-  if (state.members && state.members.length > 0 && state.result) updateCalculation();
-  else { renderMemberTable(); renderSummary(); }
+  cancelLifeCalculation();
+  renderMemberTable(); renderSummary();
   syncGuildShrineInputs();
 }
 function syncGuildBuildingInputs() {
@@ -6807,7 +6785,8 @@ function updateStaticText() {
     lvBtn.title = t('updateLevelsTooltip');
     lvBtn.style.display = isGuildLeader() ? '' : 'none';
   }
-  renderExportScriptLinks();
+  const fineTuneButton=document.getElementById('btn-fine-tune');
+  if(fineTuneButton){fineTuneButton.textContent=t('fineTune');fineTuneButton.title=t('fineTuneTitle');}
   document.getElementById('btn-calculate').textContent = t('calculate');
   if(lifeCalculationJob)setLifeCalculationProgress(lifeCalculationJob,lifeCalculationJob.progress);
   document.getElementById('btn-lang').textContent = t('language');
@@ -6862,13 +6841,6 @@ function isGuildLeader() {
   }
   catch(e) { return false; }
 }
-function renderExportScriptLinks() {
-  const container = document.getElementById('export-script-links');
-  if (!container) return;
-  const url = getScriptDownloadUrl();
-  container.innerHTML = '<a href="'+escHtml(url)+'" download class="btn btn-export-script" id="export-script-link" style="font-size:13px;padding:6px 14px" title="'+escHtml(t('exportScriptTitle'))+'">⬇ '+escHtml(t('exportScript'))+'</a>';
-}
-
 function makeTargetLevelOptions(selected) {
   const opts = [];
   for (let lv = START_LV; lv <= 300; lv += LV_PER_PASS) {
@@ -7601,38 +7573,41 @@ function refreshLockedLifeResults() {
   state.result = evaluateLifeAssignment(people, cfgs, assignment, buildPersonMetricsMap(people));
   return true;
 }
-// 自动刷新入口：导入后只评估固定队伍；无固定排刀时沿用原行为。
+// 自动刷新只评估已有队伍，绝不触发寻优；没有排刀时保持未分配。
 function updateCalculation() {
   cancelLifeCalculation();
   if (refreshLockedLifeResults()) renderAssignmentResults();
-  else calculate();
+  else if(state.result) fineTuneCalculation();
 }
-// 只有主动点击「计算最优分配」才释放导入排刀并重新寻优。
-function calculate() {
+// 按展示页的生活分配来源取值，保留未分配、导入排刀和单独覆盖。
+function currentLifeAssignment() {
+  const lock=lifeAssignmentLock();
+  return (state.members || []).map(p=>{
+    const override=(state.displayLifeOverrides || {})[String(p.id)];
+    const plan=lock ? null : displayPlanFor(p);
+    const value=lock ? lock.byName[String(p.name || '').trim()]
+      : override!==undefined && override!==null ? override
+      : plan ? plan[0] : (state.assignment || {})[p.id];
+    return Number.isInteger(value) && value>=0 && value<state.trials.length ? value : -1;
+  });
+}
+// 只重算当前分配的结果；不寻优、不裁员、不清除锁定或单独修改。
+function fineTuneCalculation() {
   cancelLifeCalculation();
-  if (state.members.length === 0) { alert(t('addMembersFirst')); return; }
+  if (state.members.length === 0) { alert(t('addMembersFirst')); return false; }
   const t0 = performance.now();
-  lifeAssignmentLock();
-  lifeLockCache = null;
-  persistLifeAssignmentLock();
-  state.displayLifeOverrides = {};
-  try { localStorage.removeItem('mwi_display_life_overrides'); } catch(e) {}
-  state.result = runAssignment(state.members, state.trials);
-  // runAssignment 返回的 assignment 是 Array(P)，assignment[k] = 第 k 个 people 分到的 trialIdx。
-  // 为了兼容"稀疏 / 稳定的 person.id"，转成 { [person.id]: trialIdx } map，
-  // renderMemberTable 用 state.assignment[p.id] 才不会错位。
-  const arr = state.result.assignment || [];
-  const map = {};
-  state.members.forEach((p, k) => { map[p.id] = arr[k]; });
-  state.assignment = map;
+  const assignment=currentLifeAssignment();
+  const result=withLifeTrialSimulationCache(()=>evaluateLifeAssignment(state.members,state.trials,assignment,buildPersonMetricsMap(state.members)));
+  state.result=result;
+  state.assignment=Object.fromEntries(state.members.map((p,index)=>[p.id,assignment[index]]));
   renderDisplayArea();
-  const t1 = performance.now();
   renderAssignmentResults();
   const bar = document.getElementById('summary-bar');
-  bar.innerHTML += ' <span style="color:var(--text-faint);font-size:11px">('+(t1-t0).toFixed(0)+'ms)</span>';
+  if(bar)bar.innerHTML += ' <span style="color:var(--text-faint);font-size:11px">('+(performance.now()-t0).toFixed(0)+'ms)</span>';
+  return true;
 }
 
-// 手动计算在独立线程中运行；自动刷新仍沿用同步入口，启动读取与导入锁定逻辑不变。
+// 仅“计算最优分配”在独立线程中寻优，自动刷新不重新分配人员。
 let lifeCalculationJob = null;
 function setLifeCalculationProgress(job, value) {
   if(job && job!==lifeCalculationJob)return;
@@ -8560,10 +8535,10 @@ async function guildWebApplyReceipt(body,result) {
     }
   }
 }
-async function guildWebPutRecord(data, scope = 'all') {
+async function guildWebPutRecord(data, scope = 'all', preparedCalls) {
   if (isGuildLeader()) {
     const secret = await guildWebAdminPassword();
-    const calls = await guildWebAdminCalls(data, scope);
+    const calls = preparedCalls || await guildWebAdminCalls(data, scope);
     try {
       for (const body of calls) {
         const sent=JSON.parse(JSON.stringify({...body,wantReceipt:true}));
@@ -8640,8 +8615,14 @@ async function uploadToServerCos(scope) {
   const btn = document.getElementById('btn-upload-cos'); if (btn) { btn.disabled = true; btn.classList.add('busy'); }
   try {
     const data = { guild: state.guild, members: (state.members || []).map(slimMemberForUpload), trials: state.trials, plan: state.plan || null, profs: state.profs || null, _cloudSharedBaseline: state._cloudSharedBaseline, _cloudRosterRevision: state._cloudRosterRevision };
-    if (isGuildLeader() && !await showUploadConfirmModal(new Blob([JSON.stringify(data)]).size)) return false;
-    const result = await guildWebPutRecord(data, scope);
+    let preparedCalls;
+    if(isGuildLeader()){
+      const calls=await guildWebAdminCalls(data,scope);
+      preparedCalls=Object.assign(calls.map(body=>JSON.parse(JSON.stringify({...body,wantReceipt:true}))),{skippedMembers:calls.skippedMembers});
+      const sizeBytes=preparedCalls.reduce((sum,body)=>sum+new Blob([JSON.stringify({guild:state.guild,...body,apiVersion:2})]).size,0);
+      if(!await showUploadConfirmModal(sizeBytes))return false;
+    }
+    const result = await guildWebPutRecord(data, scope, preparedCalls);
     if (isGuildLeader() && (await guildWebAdminCalls(state,'all')).length) markDirty();
     else clearDirty();
     try { localStorage.setItem(getStorageKey(),JSON.stringify({guild:state.guild,members:state.members,trials:state.trials,plan:state.plan,profs:state.profs})); } catch(_) {}
@@ -8807,7 +8788,7 @@ async function runBackupImport(withUpload) {
       // 成功上云后，本浏览器默认通道切到 COS：下次「获取」走桶，分享链接自动带 src=cos
       clearDirty();
       closeBackupImportDialog();
-      try { updateConnectionStatus(); renderExportScriptLinks(); } catch(e) {}
+      try { updateConnectionStatus(); } catch(e) {}
       showUploadSuccessModal(t('backupUploaded'));
       return;
     }
@@ -8897,7 +8878,7 @@ async function createShare() {
     state.guild = guild; if (!state.binId) state.binId = 'mwi-' + Math.random().toString(36).slice(2, 10);
     state.pwd = password; state.isShared = true;
     localStorage.setItem('mwi_is_leader', '1'); guildWebUseAdmin(session); rememberSharedConnection();
-    saveData(); closeShareDialog(); updateConnectionStatus(); renderExportScriptLinks(); syncMemberViewTabs();
+    saveData(); closeShareDialog(); updateConnectionStatus(); syncMemberViewTabs();
     alert(t('shareCreated'));
   } catch (error) { alert(t('createFailed')+': '+error.message); }
   finally { if (button) button.disabled = false; }
@@ -8913,7 +8894,7 @@ async function saveShareCosConfig() {
     await guildWebInitializeSpace(session, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
     localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
     guildWebUseAdmin(session); rememberSharedConnection(); saveData();
-    closeShareDialog(); syncMemberViewTabs(); renderAll(); updateConnectionStatus(); renderExportScriptLinks();
+    closeShareDialog(); syncMemberViewTabs(); renderAll(); updateConnectionStatus();
     alert(session.value ? '云函数配置已保存，共享空间已初始化；刷新网页后统一读取数据。' : t('cosConfigSaved'));
   } catch (error) { alert(error.message || String(error)); }
   finally { if (button) button.disabled = false; }
