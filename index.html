@@ -3478,7 +3478,29 @@ function expectedRate(m, T) {
   return sr * contributionPerAction / m.actionSeconds;
 }
 
+// 缓存仅在一次寻优中存活；按指标对象及原顺序区分队伍，避免跨数据使用旧结果。
+let lifeTrialSimulationCache = null;
+function withLifeTrialSimulationCache(fn) {
+  const previous = lifeTrialSimulationCache;
+  lifeTrialSimulationCache = { ids:new WeakMap(), nextId:1, results:new Map() };
+  try { return fn(); }
+  finally { lifeTrialSimulationCache = previous; }
+}
 function simulateTrialProgress(metricsList) {
+  const cache = lifeTrialSimulationCache;
+  if (!cache) return simulateTrialProgressUncached(metricsList);
+  const key = metricsList.map(function(m) {
+    if (!cache.ids.has(m)) cache.ids.set(m, cache.nextId++);
+    return cache.ids.get(m);
+  }).join(',');
+  if (cache.results.has(key)) return { ...cache.results.get(key) };
+  const result = simulateTrialProgressUncached(metricsList);
+  // 限制内存占用；淘汰缓存只影响速度，不影响计算结果。
+  if (cache.results.size >= 20000) cache.results.delete(cache.results.keys().next().value);
+  cache.results.set(key, result);
+  return { ...result };
+}
+function simulateTrialProgressUncached(metricsList) {
   const N = metricsList.length; if (N===0) return { passes:0, finalT:START_LV, timeLeft:TRIAL_DURATION, carry:0 };
   const countMult = 1 + COUNT_INFLATION*N;
   let T = START_LV, passes = 0, carry = 0, timeLeft = TRIAL_DURATION;
@@ -3721,16 +3743,47 @@ function buildPersonMetricsMap(people) {
   return people.map(p => SKILL_KEYS.map((_,s) => computePersonSkillMetrics(p, s)));
 }
 
-function initialAssignment(people, cfgs, mm) {
+function initialAssignment(people, cfgs, mm, referenceLevels) {
   const P=people.length, src=0, sink=P+5; const flow=new MinCostFlow(P+6);
   for(let p=0;p<P;p++) flow.addEdge(src,1+p,1,0);
   const pjEdge=Array.from({length:P},()=>new Array(NUM_TRIALS).fill(-1));
-  for(let p=0;p<P;p++){ for(let j=0;j<NUM_TRIALS;j++){ const m=mm[p][cfgs[j].skill]; if(m.baseLevel<=0||m.baseRatePerSecond<=0)continue; const cost=-Math.max(1,Math.round(expectedRate(m,START_LV)*100)); pjEdge[p][j]=flow.edgeCount; flow.addEdge(1+p,1+P+j,1,cost); } }
+  for(let p=0;p<P;p++){ for(let j=0;j<NUM_TRIALS;j++){ const m=mm[p][cfgs[j].skill]; if(m.baseLevel<=0||m.baseRatePerSecond<=0)continue; const level=Number.isFinite(referenceLevels && referenceLevels[j])?referenceLevels[j]:START_LV; const cost=-Math.max(1,Math.round(expectedRate(m,level)*100)); pjEdge[p][j]=flow.edgeCount; flow.addEdge(1+p,1+P+j,1,cost); } }
   for(let j=0;j<NUM_TRIALS;j++) flow.addEdge(1+P+j,sink,cfgs[j].max,0);
   flow.run(src,sink);
   const a=new Array(P).fill(-1);
   for(let p=0;p<P;p++){ for(let j=0;j<NUM_TRIALS;j++){ const e=pjEdge[p][j]; if(e>=0 && flow.capOf(e)===0){ a[p]=j; break; } } }
   return a;
+}
+
+// 先选个人最擅长的地区；超员时，把转到当前空位损失最小的人移出。
+// 没有可用空位时允许候补，不强制满员；稳定遍历保证相同输入得到相同起点。
+function transferLossInitialAssignment(people, cfgs, mm) {
+  const rates=people.map((_,p)=>cfgs.map(cfg=>{
+    const m=mm[p][cfg.skill];
+    return m.baseLevel>0 && m.baseRatePerSecond>0?expectedRate(m,START_LV):0;
+  }));
+  const counts=new Array(NUM_TRIALS).fill(0),assignment=new Array(people.length).fill(-1);
+  const capacity=cfgs.map(cfg=>Math.max(0,Math.floor(Number(cfg.max)||0)));
+  for(let p=0;p<people.length;p++){
+    let best=-1,rate=0;
+    for(let j=0;j<NUM_TRIALS;j++)if(rates[p][j]>rate){best=j;rate=rates[p][j];}
+    if(best>=0){assignment[p]=best;counts[best]++;}
+  }
+  while(counts.some((count,j)=>count>capacity[j])){
+    let chosen=-1,target=-1,loss=Infinity;
+    for(let p=0;p<people.length;p++){
+      const from=assignment[p];
+      if(from<0 || counts[from]<=capacity[from])continue;
+      let alternative=-1,rate=0;
+      for(let j=0;j<NUM_TRIALS;j++)if(j!==from && counts[j]<capacity[j] && rates[p][j]>rate){alternative=j;rate=rates[p][j];}
+      const delta=rates[p][from]-rate;
+      if(delta<loss){chosen=p;target=alternative;loss=delta;}
+    }
+    if(chosen<0)break;
+    counts[assignment[chosen]]--;assignment[chosen]=target;
+    if(target>=0)counts[target]++;
+  }
+  return assignment;
 }
 
 function localSearch(assignment, people, cfgs, mm) {
@@ -3816,13 +3869,36 @@ function localSearch(assignment, people, cfgs, mm) {
         }
       }
     }
+    // 先完成原有移动和交换，避免候补阶段改变原搜索路径后反而得到较低收益。
+    if(improved)continue;
+    // 阶段 3：候补替换已分配成员。人数保持不变，因此满员地区也能评估换人。
+    for(let p=0;p<P;p++){
+      if(assignment[p]>=0)continue;
+      let bestTrial=-1,bestReplaced=-1,bestGain=0,bestTokens=0,bestPenalty=currentPenalty,bestValue=currentValue;
+      for(let j=0;j<NUM_TRIALS;j++){
+        const incoming=mm[p][cfgs[j].skill];
+        if(incoming.baseLevel<=0)continue;
+        for(const q of lists[j]){
+          const metrics=metricsWithout(j,q).concat([incoming]);
+          const tokens=tokenReward(metrics);
+          const candTokens=totalTokens()+tokens-tTokens[j];
+          const penalty=progressConstraintPenaltyForCandidate(lists,mm,cfgs,j,metrics,-1,[]);
+          const value=effectiveValue(candTokens,penalty),gain=value-currentValue;
+          if(gain>bestGain){bestTrial=j;bestReplaced=q;bestGain=gain;bestTokens=tokens;bestPenalty=penalty;bestValue=value;}
+        }
+      }
+      if(bestGain>1e-9){
+        const index=lists[bestTrial].indexOf(bestReplaced);
+        if(index<0)continue;
+        lists[bestTrial].splice(index,1);lists[bestTrial].push(p);
+        assignment[p]=bestTrial;assignment[bestReplaced]=-1;
+        tTokens[bestTrial]=bestTokens;currentPenalty=bestPenalty;currentValue=bestValue;improved=true;
+      }
+    }
   }
 }
 
-function runAssignment(people, cfgs) {
-  const mm=buildPersonMetricsMap(people);
-  const assignment=initialAssignment(people,cfgs,mm);
-  localSearch(assignment,people,cfgs,mm);
+function clampLifeAssignment(assignment, people, cfgs, mm) {
   // 兜底：若算法异常导致某地区超上限，按代币贡献从低到高移除多余成员
   for(let j=0;j<NUM_TRIALS;j++){
     const max=cfgs[j].max;
@@ -3835,12 +3911,48 @@ function runAssignment(people, cfgs) {
         const others=ids.filter(q=>q!==p).map(q=>mm[q][cfgs[j].skill]);
         return {p, tokens:tokenReward(others)};
       });
-      scores.sort((a,b)=>a.tokens-b.tokens);
+      // 移除后剩余代币越高，表示移除该成员的损失越小。
+      scores.sort((a,b)=>b.tokens-a.tokens);
       const keep=new Set(scores.slice(ids.length-max).map(s=>s.p));
       for(let p=0;p<people.length;p++) if(assignment[p]===j && !keep.has(p)) assignment[p]=-1;
     }
   }
-  return evaluateLifeAssignment(people, cfgs, assignment, mm);
+}
+// 用现有最终展示的总代币及进度惩罚比较方案；同分时保留先得到的基准方案。
+function lifeAssignmentObjective(assignment, people, cfgs, mm) {
+  const lists=Array.from({length:NUM_TRIALS},()=>[]);
+  assignment.forEach((j,p)=>{if(j>=0)lists[j].push(p);});
+  let tokens=0;
+  for(let j=0;j<NUM_TRIALS;j++){
+    const ordered=lists[j].slice().sort((p,q)=>people[p].name.localeCompare(people[q].name,'zh-Hans-CN'));
+    tokens+=tokenReward(ordered.map(p=>mm[p][cfgs[j].skill]));
+  }
+  return effectiveValue(tokens,progressConstraintPenalty(lists,mm,cfgs));
+}
+function runAssignment(people, cfgs) {
+  return withLifeTrialSimulationCache(function() {
+    const mm=buildPersonMetricsMap(people),seen=new Set();
+    let bestAssignment=null,bestValue=-Infinity;
+    const consider=seed=>{
+      const key=seed.join(',');
+      if(seen.has(key))return;
+      seen.add(key);
+      const assignment=seed.slice();
+      localSearch(assignment,people,cfgs,mm);
+      clampLifeAssignment(assignment,people,cfgs,mm);
+      const value=lifeAssignmentObjective(assignment,people,cfgs,mm);
+      if(bestAssignment===null || value>bestValue+1e-9){bestAssignment=assignment;bestValue=value;}
+    };
+    // 基准起点完整寻优后始终参与比较，不会被其他起点覆盖为较低分方案。
+    consider(initialAssignment(people,cfgs,mm));
+    const baseline=bestAssignment,groups=Array.from({length:NUM_TRIALS},()=>[]);
+    baseline.forEach((j,p)=>{if(j>=0)groups[j].push(mm[p][cfgs[j].skill]);});
+    // 各区使用基准方案预计到达的等级，至少按高于起始30级的关卡衡量后程贡献。
+    const higherLevels=groups.map(metrics=>Math.max(START_LV+3*LV_PER_PASS,finalLv(metrics)));
+    consider(initialAssignment(people,cfgs,mm,higherLevels));
+    consider(transferLossInitialAssignment(people,cfgs,mm));
+    return evaluateLifeAssignment(people,cfgs,bestAssignment,mm);
+  });
 }
 // 仅评估既定排刀，不做寻优、换人或按人数上限裁剪。
 function evaluateLifeAssignment(people, cfgs, assignment, mm) {
