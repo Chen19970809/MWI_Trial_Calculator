@@ -50,6 +50,8 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .btn:hover { background:var(--hover); border-color:var(--text-muted); }
 .btn-primary { background:var(--accent); color:#fff; border-color:var(--accent); }
 .btn-primary:hover { background:var(--accent-hover); }
+#btn-calculate.calculating,
+#btn-calculate.calculating:hover { background-color:var(--text-faint); background-image:linear-gradient(var(--accent),var(--accent)); background-repeat:no-repeat; background-position:left; background-size:var(--life-calc-progress,0%) 100%; border-color:var(--text-faint); color:#fff; cursor:wait; opacity:1; transition:background-size .18s linear; }
 /* 下载脚本按钮：绿色高亮 + 呼吸光圈，引导成员安装导出脚本 */
 .btn-export-script { background:#1f9d55; color:#fff; border-color:#1f9d55; font-weight:600; animation:export-glow 2.4s ease-in-out infinite; }
 .btn-export-script:hover { background:#23b362; border-color:#23b362; color:#fff; }
@@ -956,7 +958,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn" id="btn-open-team-doc" onclick="openTeamDoc()" title="">打开组队文档</button>
     <button class="btn" id="btn-update-levels" onclick="updateLevelsFromCsv()" style="display:none" title="">更新等级</button>
     <span id="export-script-links" class="export-script-links"></span>
-    <button class="btn btn-primary" id="btn-calculate" onclick="calculate()">计算最优分配</button>
+    <button class="btn btn-primary" id="btn-calculate" onclick="calculateWithProgress()">计算最优分配</button>
   </div>
 </div>
 
@@ -3929,9 +3931,11 @@ function lifeAssignmentObjective(assignment, people, cfgs, mm) {
   }
   return effectiveValue(tokens,progressConstraintPenalty(lists,mm,cfgs));
 }
-function runAssignment(people, cfgs) {
+function runAssignment(people, cfgs, onProgress, preparedMetrics) {
   return withLifeTrialSimulationCache(function() {
-    const mm=buildPersonMetricsMap(people),seen=new Set();
+    const mm=preparedMetrics || buildPersonMetricsMap(people),seen=new Set();
+    const progress=typeof onProgress==='function'?onProgress:function(){};
+    progress(0);
     let bestAssignment=null,bestValue=-Infinity;
     const consider=seed=>{
       const key=seed.join(',');
@@ -3945,12 +3949,15 @@ function runAssignment(people, cfgs) {
     };
     // 基准起点完整寻优后始终参与比较，不会被其他起点覆盖为较低分方案。
     consider(initialAssignment(people,cfgs,mm));
+    progress(1/3);
     const baseline=bestAssignment,groups=Array.from({length:NUM_TRIALS},()=>[]);
     baseline.forEach((j,p)=>{if(j>=0)groups[j].push(mm[p][cfgs[j].skill]);});
     // 各区使用基准方案预计到达的等级，至少按高于起始30级的关卡衡量后程贡献。
     const higherLevels=groups.map(metrics=>Math.max(START_LV+3*LV_PER_PASS,finalLv(metrics)));
     consider(initialAssignment(people,cfgs,mm,higherLevels));
+    progress(2/3);
     consider(transferLossInitialAssignment(people,cfgs,mm));
+    progress(1);
     return evaluateLifeAssignment(people,cfgs,bestAssignment,mm);
   });
 }
@@ -6802,6 +6809,7 @@ function updateStaticText() {
   }
   renderExportScriptLinks();
   document.getElementById('btn-calculate').textContent = t('calculate');
+  if(lifeCalculationJob)setLifeCalculationProgress(lifeCalculationJob,lifeCalculationJob.progress);
   document.getElementById('btn-lang').textContent = t('language');
   document.getElementById('btn-theme').textContent = t('theme');
   const pcLbl = document.getElementById('btn-pull-cos-label');
@@ -7595,11 +7603,13 @@ function refreshLockedLifeResults() {
 }
 // 自动刷新入口：导入后只评估固定队伍；无固定排刀时沿用原行为。
 function updateCalculation() {
+  cancelLifeCalculation();
   if (refreshLockedLifeResults()) renderAssignmentResults();
   else calculate();
 }
 // 只有主动点击「计算最优分配」才释放导入排刀并重新寻优。
 function calculate() {
+  cancelLifeCalculation();
   if (state.members.length === 0) { alert(t('addMembersFirst')); return; }
   const t0 = performance.now();
   lifeAssignmentLock();
@@ -7620,6 +7630,97 @@ function calculate() {
   renderAssignmentResults();
   const bar = document.getElementById('summary-bar');
   bar.innerHTML += ' <span style="color:var(--text-faint);font-size:11px">('+(t1-t0).toFixed(0)+'ms)</span>';
+}
+
+// 手动计算在独立线程中运行；自动刷新仍沿用同步入口，启动读取与导入锁定逻辑不变。
+let lifeCalculationJob = null;
+function setLifeCalculationProgress(job, value) {
+  if(job && job!==lifeCalculationJob)return;
+  const button=document.getElementById('btn-calculate');
+  if(!button)return;
+  if(!job){
+    button.disabled=false;button.classList.remove('calculating');
+    button.style.removeProperty('--life-calc-progress');button.removeAttribute('aria-busy');
+    button.textContent=t('calculate');return;
+  }
+  job.progress=Math.max(job.progress || 0,Math.min(100,Math.max(0,Number(value)||0)));
+  button.disabled=true;button.classList.add('calculating');button.setAttribute('aria-busy','true');
+  button.style.setProperty('--life-calc-progress',job.progress+'%');
+  button.textContent=t('calculate')+'… '+Math.floor(job.progress)+'%';
+}
+function cancelLifeCalculation() {
+  const job=lifeCalculationJob;if(!job)return;
+  job.cancelled=true;if(job.cancel)job.cancel();
+  lifeCalculationJob=null;setLifeCalculationProgress(null);
+}
+function lifeCalculationInputKey() {
+  return JSON.stringify({guild:state.guild,members:state.members,trials:state.trials,globalBuffs:state.globalBuffs,guildBuildings:state.guildBuildings,guildShrines:state.guildShrines,progressMin:state.progressMin,lifeOverrides:state.displayLifeOverrides,lock:lifeAssignmentLock()});
+}
+function lifeCalculationPaint() {
+  return new Promise(resolve=>{
+    if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(resolve));
+    else setTimeout(resolve,0);
+  });
+}
+function lifeAssignmentWorkerSource() {
+  const constants={NUM_TRIALS,START_LV,LV_PER_PASS,COUNT_INFLATION,TRIAL_DURATION,MAX_PASS_GUARD,BASE_TOTAL_PT,PT_GROWTH,GUILD_SHRINE_MAX_LEVEL,PROGRESS_MIN_DEFAULT,PROGRESS_PENALTY_WEIGHT,SUCCESS_BASE,SUCCESS_ABOVE,SUCCESS_BELOW,SUCCESS_MIN};
+  const functions=[successRate,expectedRate,withLifeTrialSimulationCache,simulateTrialProgress,simulateTrialProgressUncached,computePasses,finalLv,tokenReward,currentLayerProgress,getProgressMin,progressConstraintPenalty,progressConstraintPenaltyForCandidate,effectiveValue,MinCostFlow,initialAssignment,transferLossInitialAssignment,localSearch,clampLifeAssignment,lifeAssignmentObjective,runAssignment,evaluateLifeAssignment];
+  return '"use strict";const '+Object.entries(constants).map(([key,value])=>key+'='+JSON.stringify(value)).join(',')+';let state=null,lifeTrialSimulationCache=null;\n'+
+    functions.map(fn=>fn.toString()).join('\n')+'\nself.onmessage=function(event){const d=event.data;state=d.settings;try{const result=runAssignment(d.people,d.cfgs,function(value){self.postMessage({type:"progress",value:value});},d.mm);self.postMessage({type:"result",assignment:result.assignment});}catch(error){self.postMessage({type:"error",message:String(error&&error.message||error)});}};';
+}
+function runLifeAssignmentBackground(job,people,cfgs,mm) {
+  const update=value=>setLifeCalculationProgress(job,8+85*value);
+  if(typeof Worker!=='function' || typeof Blob!=='function' || typeof URL.createObjectURL!=='function')return Promise.resolve(runAssignment(people,cfgs,update,mm).assignment);
+  return new Promise((resolve,reject)=>{
+    let worker,url,settled=false;
+    const cleanup=()=>{if(worker){worker.terminate();worker=null;}if(url){URL.revokeObjectURL(url);url=null;}job.worker=null;job.cancel=null;};
+    const finish=(error,assignment)=>{if(settled)return;settled=true;cleanup();if(error)reject(error);else resolve(assignment);};
+    const fallback=()=>{if(settled)return;cleanup();if(job.cancelled){finish(Object.assign(new Error('已取消本次计算'),{cancelled:true}));return;}try{finish(null,runAssignment(people,cfgs,update,mm).assignment);}catch(error){finish(error);}};
+    job.cancel=()=>finish(Object.assign(new Error('已取消本次计算'),{cancelled:true}));
+    try{
+      url=URL.createObjectURL(new Blob([lifeAssignmentWorkerSource()],{type:'text/javascript'}));
+      worker=new Worker(url);job.worker=worker;
+      worker.onmessage=event=>{
+        if(settled || job.cancelled)return;
+        const data=event.data || {};
+        if(data.type==='progress'){if(Number.isFinite(data.value))update(data.value);}
+        else if(data.type==='result')finish(null,data.assignment);
+        else if(data.type==='error')finish(new Error('生活试炼计算失败：'+data.message));
+      };
+      worker.onerror=event=>{if(event && event.preventDefault)event.preventDefault();fallback();};
+      const fields=['baseLevel','effLevel','actionSeconds','workP','dblP','baseRatePerSecond','successBonus'];
+      worker.postMessage({people:people.map(p=>({id:p.id,name:p.name,levels:p.levels})),cfgs,mm:mm.map(row=>row.map(m=>Object.fromEntries(fields.map(key=>[key,m[key]])))),settings:{progressMin:state.progressMin,guildShrines:state.guildShrines || {}}});
+    }catch(error){fallback();}
+  });
+}
+function calculateWithProgress() {
+  if(lifeCalculationJob)return lifeCalculationJob.promise;
+  if(state.members.length===0){alert(t('addMembersFirst'));return Promise.resolve(false);}
+  const job={progress:0,cancelled:false,worker:null,cancel:null,promise:null};
+  lifeCalculationJob=job;setLifeCalculationProgress(job,0);
+  job.promise=(async()=>{
+    const started=performance.now();
+    try{
+      await lifeCalculationPaint();if(job.cancelled)return false;
+      const signature=lifeCalculationInputKey(),people=state.members.slice(),cfgs=state.trials.map(cfg=>({...cfg}));
+      const mm=buildPersonMetricsMap(people);setLifeCalculationProgress(job,5);
+      const assignment=await runLifeAssignmentBackground(job,people,cfgs,mm);
+      if(job.cancelled || lifeCalculationJob!==job)return false;
+      if(signature!==lifeCalculationInputKey())throw new Error('计算期间数据已变化，本次结果未应用，请重新计算');
+      if(!Array.isArray(assignment) || assignment.length!==people.length || assignment.some((j,p)=>!Number.isInteger(j)||j < -1||j>=NUM_TRIALS||(j>=0&&mm[p][cfgs[j].skill].baseLevel<=0)) || cfgs.some((cfg,j)=>assignment.filter(x=>x===j).length>cfg.max))throw new Error('计算结果校验失败，请重新计算');
+      setLifeCalculationProgress(job,96);
+      const result=evaluateLifeAssignment(people,cfgs,assignment,mm);
+      // 成功后才解除固定排刀并替换结果，失败或数据变化时保留原有分配。
+      lifeAssignmentLock();lifeLockCache=null;persistLifeAssignmentLock();
+      state.displayLifeOverrides={};try{localStorage.removeItem('mwi_display_life_overrides');}catch(e){}
+      state.result=result;state.assignment={};people.forEach((p,index)=>{state.assignment[p.id]=assignment[index];});
+      renderDisplayArea();renderAssignmentResults();setLifeCalculationProgress(job,100);
+      const bar=document.getElementById('summary-bar');if(bar)bar.innerHTML+=' <span style="color:var(--text-faint);font-size:11px">('+(performance.now()-started).toFixed(0)+'ms)</span>';
+      return true;
+    }catch(error){if(!job.cancelled)alert(feedbackZh(error.message || String(error)));return false;}
+    finally{if(lifeCalculationJob===job){lifeCalculationJob=null;setLifeCalculationProgress(null);}}
+  })();
+  return job.promise;
 }
 
 // === Import ===
