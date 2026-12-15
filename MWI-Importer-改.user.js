@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.5.0
+// @version      2.5.2
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -15,6 +15,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
 // @connect      api.textdb.online
+// @connect      clipboard.im
 // @require      https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js
 // @downloadURL https://raw.githubusercontent.com/Chen19970809/MWI_Trial_Calculator/refs/heads/main/MWI-Importer-%E6%94%B9.user.js
 // @updateURL https://raw.githubusercontent.com/Chen19970809/MWI_Trial_Calculator/refs/heads/main/MWI-Importer-%E6%94%B9.user.js
@@ -1783,7 +1784,7 @@
                 groupTab.click();
                 exportBtn.click();
                 await sleep(150);
-                text = await navigator.clipboard.readText();
+                text = await readSimulatorClipboardText();
             } catch (e) {
                 showLoadoutToast("读取剪贴板失败（需允许剪贴板权限）: " + (e?.message || e), "error");
                 return;
@@ -3695,6 +3696,35 @@
         if (!data?.player || typeof data.player !== 'object' || Array.isArray(data.player)) throw new Error('剪贴板中缺少你所在位置的有效角色数据');
         return data;
     }
+    function matchSelfClipboardData(text, position, current) {
+        const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
+        const root = decode(JSON.parse(text));
+        if (!root || typeof root !== 'object') throw new Error('剪贴板不是有效的模拟器数据');
+        const fields = ['staminaLevel','intelligenceLevel','attackLevel','meleeLevel','defenseLevel','rangedLevel','magicLevel'];
+        const matches = data => fields.every(key => {
+            const a = data?.player?.[key], b = current?.player?.[key];
+            return a != null && a !== '' && b != null && b !== '' && Number.isFinite(Number(a)) && Number.isFinite(Number(b))
+                && Number(a) > 0 && Number(b) > 0 && Math.abs(Number(a)-Number(b)) <= 5;
+        });
+        const candidates = new Map();
+        const isTeam = root.players != null || root.player_number != null || Object.keys(root).some(key => /^\d+$/.test(key));
+        if (isTeam) {
+            const positions = new Set();
+            for (const key of Object.keys(root)) if (/^[1-5]$/.test(key)) positions.add(Number(key)-1);
+            for (const key of Object.keys(root.players || {})) if (/^[0-4]$/.test(key)) positions.add(Number(key));
+            for (const index of [...positions].sort((a,b)=>a-b)) {
+                try {
+                    const value = Object.prototype.hasOwnProperty.call(root,String(index+1)) ? decode(root[index+1]) : decode(root.players?.[index]);
+                    if (value?.player && typeof value.player === 'object' && !Array.isArray(value.player)) candidates.set(index,value);
+                } catch (_) { /* 单个位置损坏时仍可查找其他位置。 */ }
+            }
+        } else candidates.set(position,selectSelfClipboardData(text,position));
+        const original = candidates.get(position);
+        if (matches(original)) return {data:original,dataPosition:position,matched:true,relocated:false};
+        for (const [index,data] of candidates) if (index !== position && matches(data)) return {data,dataPosition:index,matched:true,relocated:true};
+        if (!original) throw new Error('未找到该角色对应数据，且原队伍位置也没有可用于对比的数据');
+        return {data:original,dataPosition:position,matched:false,relocated:false};
+    }
     function normalizeSelfComparison(data) {
         function canonical(value) {
             if (Array.isArray(value)) return value.map(canonical);
@@ -3777,7 +3807,7 @@
         visit(left,right,[]);
         return rows.sort((a,b) => a.priority - b.priority || a.order - b.order).map(({path,simulator,current}) => ({path,simulator,current}));
     }
-    function renderSelfComparisonPage(container, simulator, current) {
+    function renderSelfComparisonPage(container, simulator, current, forceAllRed = false) {
         const a = normalizeSelfComparison(simulator), b = normalizeSelfComparison(current);
         const element = (tag, text, className) => {
             const node = document.createElement(tag);
@@ -3791,7 +3821,7 @@
         root.appendChild(style);
         function valueCell(x,y) {
             const holder = element('div');
-            const different = changed(x,y);
+            const different = forceAllRed || changed(x,y);
             const box = element('div', formatSelfComparisonValue(x), 'mwi-value' + (different ? ' mwi-changed' : ''));
             if (different) box.appendChild(element('span', '（当前：' + formatSelfComparisonValue(y) + '）', 'mwi-current'));
             holder.appendChild(box);
@@ -3799,7 +3829,7 @@
         }
         function triggerCell(x,y) {
             const details = element('div', undefined, 'mwi-trigger');
-            const different = changed(x,y);
+            const different = forceAllRed || changed(x,y);
             const toggle = element('button', different ? '有改动' : '触发条件', different ? 'mwi-changed' : '');
             toggle.type = 'button';
             toggle.setAttribute('aria-expanded', 'false');
@@ -3812,7 +3842,7 @@
                 toggle.setAttribute('aria-expanded', String(!body.hidden));
             });
             const field = (value, isChanged) => {
-                const node = element('div', formatSelfComparisonValue(value), 'mwi-value' + (isChanged ? ' mwi-changed' : ''));
+                const node = element('div', formatSelfComparisonValue(value), 'mwi-value' + (forceAllRed || isChanged ? ' mwi-changed' : ''));
                 node.style.cssText = 'font-size:12px;min-height:26px;padding:4px 7px';
                 return node;
             };
@@ -3863,10 +3893,10 @@
         }
         for (const [field,label] of [['houseRooms','房屋'],['guildBuffs','神龛'],['achievements','成就']]) {
             const details=element('details',undefined,'mwi-extra');
-            details.appendChild(element('summary', label + (changed(a[field],b[field])?' · 有改动':''), changed(a[field],b[field])?'mwi-changed':''));
+            details.appendChild(element('summary', label + (changed(a[field],b[field])?' · 有改动':''), forceAllRed || changed(a[field],b[field])?'mwi-changed':''));
             for(const key of new Set([...Object.keys(a[field]),...Object.keys(b[field])])) {
                 const fallback = field === 'achievements' ? false : 0;
-                if (!changed(a[field][key] ?? fallback, b[field][key] ?? fallback)) continue;
+                if (!forceAllRed && !changed(a[field][key] ?? fallback, b[field][key] ?? fallback)) continue;
                 const line=element('div',undefined,'mwi-line'); line.appendChild(element('span',translateSelfComparisonName(key)));
                 line.appendChild(valueCell(a[field][key] ?? (field==='achievements'?false:0),b[field][key] ?? (field==='achievements'?false:0))); details.appendChild(line);
             }
@@ -3918,7 +3948,7 @@
         container.appendChild(root);
     }
     let closeSelfComparisonDialog = null;
-    function showSelfComparisonDialog(name, position, source, rows, simulator, current) {
+    function showSelfComparisonDialog(name, position, source, rows, simulator, current, match = {matched:true,relocated:false,dataPosition:position}) {
         closeSelfComparisonDialog?.();
         const overlay = document.createElement('div');
         overlay.dataset.mwiSelfComparison = '';
@@ -3989,13 +4019,20 @@
         content.style.cssText = 'overflow:auto;min-height:0';
         panel.appendChild(content);
         const status = document.createElement('p');
-        status.textContent = source + '。' + (rows.length ? '发现 ' + rows.length + ' 项差异：' : '未发现角色数据差异。');
+        status.textContent = source + '。' + (!match.matched ? '角色匹配未通过，按原位置展示对比。' : rows.length ? '发现 ' + rows.length + ' 项差异：' : '未发现角色数据差异。');
         content.appendChild(status);
+        if (match.relocated || !match.matched) {
+            const warning = document.createElement('p');
+            warning.textContent = match.matched ? '你当前队伍位置：' + (position+1) + '，数据位置：' + (match.dataPosition+1)
+                : '未找到该角色对应数据。你当前队伍位置：' + (position+1) + '，仍使用数据位置：' + (position+1) + ' 对比，模拟数据全部标红。';
+            warning.style.cssText = 'color:#e02020;background:#fff1f1;padding:10px;border:1px solid #ff7777;border-radius:5px;font-weight:700';
+            content.appendChild(warning);
+        }
         const legend = document.createElement('p');
         legend.textContent = '以下展示剪贴板模拟配置（只读）。红色标出改动，同一行括号注明当前值；触发条件仅显示模拟值，房屋、神龛及成就可展开查看。';
         legend.style.cssText = 'font-size:12px;color:#666;margin:0 0 16px';
         content.appendChild(legend);
-        renderSelfComparisonPage(content, simulator, current);
+        renderSelfComparisonPage(content, simulator, current, !match.matched);
         overlay.appendChild(panel);
         document.addEventListener('keydown', onKey);
         document.body.appendChild(overlay);
@@ -4008,14 +4045,14 @@
         button.textContent = '正在对比…';
         try {
             // 点击时立即读取，保留浏览器授予的剪贴板读取权限。
-            const text = await navigator.clipboard.readText();
+            const text = await readSimulatorClipboardText();
             const {props} = getAutoPartyContext();
             const signature = autoPartySignature(props);
             const members = getAutoPartyRoster(props);
             const position = members.findIndex(member => member.name === currentTabCharacter);
             if (position < 0) throw new Error('无法确定自己在当前队伍中的位置，请刷新游戏后重试');
             const member = members[position];
-            const simulated = selectSelfClipboardData(text, position);
+            // 等本人缓存或实时数据就绪后，再用七项战斗等级校验剪贴板位置。
             const cached = parseCachedObject(selfComparisonCacheKey(props, member));
             let current, source;
             if (cached?.profile?.sharableCharacter?.name === member.name
@@ -4046,7 +4083,9 @@
             if (snapshot?.characterInfo) {
                 current.labyrinth = Object.fromEntries(['labyrinthCombatDamageLevel','labyrinthAttackSpeedLevel','labyrinthCastSpeedLevel','labyrinthCriticalRateLevel','labyrinthExperienceLevel'].map(k => [k, snapshot.characterInfo[k] ?? 0]));
             }
-            showSelfComparisonDialog(member.name, position, source, groupSelfDataDifferences(simulated, current), simulated, current);
+            const match = matchSelfClipboardData(text, position, current);
+            const simulated = match.data;
+            showSelfComparisonDialog(member.name, position, source, groupSelfDataDifferences(simulated, current), simulated, current, match);
         } catch (error) {
             alert('单人数据对比失败：' + error.message);
         } finally {
@@ -4218,6 +4257,78 @@
             guildBuffs,
             labyrinth,
         };
+    }
+    function parseNetworkClipboardAddress(text) {
+        const input = String(text || '').trim();
+        if (!/^https:\/\/clipboard\.im(?:[\/:?#]|$)/i.test(input)) return null;
+        let url;
+        try { url = new URL(input); } catch (_) { throw new Error('网络剪贴板地址无效'); }
+        if (url.origin !== 'https://clipboard.im' || url.username || url.password || url.port) throw new Error('仅支持 https://clipboard.im/ 的剪贴板链接');
+        let parts;
+        try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); }
+        catch (_) { throw new Error('网络剪贴板地址无效'); }
+        if (parts.length === 2 && /^[a-z]{2}(?:-[A-Za-z]{2,4})?$/.test(parts[0])) parts.shift();
+        if (parts.length !== 1 || !/^[A-Za-z0-9]{5,32}$/.test(parts[0])) throw new Error('请复制具体的网络剪贴板链接，例如 https://clipboard.im/myitems');
+        return 'https://clipboard.im/api/clipboard/' + encodeURIComponent(parts[0]);
+    }
+    function promptNetworkClipboardPassword() {
+        return new Promise((resolve, reject) => {
+            const overlay = document.createElement('div');
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4)';
+            const box = document.createElement('form');
+            box.style.cssText = 'background:#fff;color:#152334;border-radius:8px;padding:20px;width:360px;max-width:92vw';
+            box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true');
+            const label = document.createElement('label');
+            label.textContent = '网络剪贴板需要密码';
+            const input = document.createElement('input');
+            input.type = 'password'; input.autocomplete = 'off'; input.required = true;
+            input.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:8px';
+            label.appendChild(input); box.appendChild(label);
+            const confirm = document.createElement('button'); confirm.type = 'submit'; confirm.textContent = '读取';
+            const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消';
+            cancel.style.marginLeft = '8px';
+            const finish = (error,value) => {input.value='';overlay.remove();document.removeEventListener('keydown',onKey);if(error)reject(error);else resolve(value);};
+            const onKey = event => {if(event.key==='Escape'){event.preventDefault();finish(new Error('已取消读取网络剪贴板'));}};
+            box.addEventListener('submit',event=>{event.preventDefault();finish(null,input.value);});
+            cancel.addEventListener('click',()=>finish(new Error('已取消读取网络剪贴板')));
+            box.appendChild(confirm);box.appendChild(cancel);overlay.appendChild(box);document.body.appendChild(overlay);
+            document.addEventListener('keydown',onKey);input.focus();
+        });
+    }
+    function requestNetworkClipboard(api, password = '') {
+        return new Promise((resolve,reject) => {
+            if (typeof GM_xmlhttpRequest !== 'function') {reject(new Error('缺少网络剪贴板访问权限，请重新安装最新版脚本'));return;}
+            GM_xmlhttpRequest({method:'GET',url:api,anonymous:true,timeout:20000,redirect:'error',
+                headers:{Accept:'application/json',...(password?{Authorization:'Bearer '+password}:{})},
+                onload:response=>{
+                    try {
+                        if (response.finalUrl && new URL(response.finalUrl).origin !== 'https://clipboard.im') throw new Error('网络剪贴板发生意外跳转，已停止读取');
+                        if (response.status===401 || response.status===403) {const error=new Error('网络剪贴板需要密码或密码不正确');error.needsPassword=true;throw error;}
+                        if (response.status<200 || response.status>=300) throw new Error('网络剪贴板读取失败（HTTP '+response.status+'）');
+                        const board=JSON.parse(response.responseText);
+                        if (!board || board.redirect) throw new Error('网络剪贴板尚无数据或地址已更改，请核对链接');
+                        if (board.has_password && !Array.isArray(board.files)) {const error=new Error('网络剪贴板需要密码或密码不正确');error.needsPassword=true;throw error;}
+                        if (typeof board.text_content!=='string' || !board.text_content.trim()) throw new Error('网络剪贴板没有可读取的文字数据');
+                        resolve(board.text_content.trim());
+                    } catch(error) {reject(error);}
+                },
+                onerror:()=>reject(new Error('无法连接网络剪贴板，请检查网络和脚本访问权限')),
+                ontimeout:()=>reject(new Error('读取网络剪贴板超时，请稍后重试')),
+                onabort:()=>reject(new Error('已取消读取网络剪贴板')),
+            });
+        });
+    }
+    async function readSimulatorClipboardText() {
+        const text = await navigator.clipboard.readText();
+        const api = parseNetworkClipboardAddress(text);
+        if (!api) return text;
+        try { return await requestNetworkClipboard(api); }
+        catch(error) {
+            if (!error.needsPassword) throw error;
+            let password = await promptNetworkClipboardPassword();
+            try {return await requestNetworkClipboard(api,password);}
+            finally {password='';}
+        }
     }
     async function writeClipboard(text) {
         if (typeof GM_setClipboard === 'function') { GM_setClipboard(text, 'text'); return; }
@@ -4470,7 +4581,7 @@
         if (!owner) throw new Error('当前角色尚未加载完成，请刷新游戏后重试');
         const initial = readSelectedImportLoadout();
         const targetId = initial.target.id ?? initial.target.characterLoadoutId;
-        const text = await navigator.clipboard.readText();
+        const text = await readSimulatorClipboardText();
         const payload = JSON.parse(text);
         if (!Array.isArray(payload?.player?.equipment)) throw new Error('剪贴板内容不是单人模拟器导入数据');
         // 读取剪贴板后重新读取当前配装，避免等待期间切换配装或角色。
