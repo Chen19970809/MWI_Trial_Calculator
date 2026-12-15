@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.5.2
+// @version      2.5.5
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -321,6 +321,8 @@
             if(init_client_data) {
                 GM_setValue("initData_levelExperienceTable", init_client_data.levelExperienceTable);
                 GM_setValue("initData_abilityDetailMap", init_client_data.abilityDetailMap);
+                GM_setValue("initData_itemDetailMap", init_client_data.itemDetailMap || {});
+                GM_setValue("initData_equipmentTypeDetailMap", init_client_data.equipmentTypeDetailMap || {});
             }
 
         }else if (obj && obj.type === "new_battle"){
@@ -4420,14 +4422,64 @@
             importSimInFlight = false;
         }
     }
+    function readImportEquipmentMetadata() {
+        let items = GM_getValue('initData_itemDetailMap', {}) || {};
+        let types = GM_getValue('initData_equipmentTypeDetailMap', {}) || {};
+        let abilities = GM_getValue('initData_abilityDetailMap', {}) || {};
+        try {
+            const data = JSON.parse(LZString.decompressFromUTF16(localStorage.getItem('initClientData')));
+            if (data?.itemDetailMap) items = data.itemDetailMap;
+            if (data?.equipmentTypeDetailMap) types = data.equipmentTypeDetailMap;
+            if (data?.abilityDetailMap) abilities = data.abilityDetailMap;
+        } catch (_) { /* 已缓存的游戏物品类型仍可用于校验。 */ }
+        return {items, types, abilities};
+    }
+    function getDefaultImportCombatTriggers(key, slotType, metadata) {
+        const detail = slotType === 'ability_trigger' ? metadata.abilities[key] : metadata.items[key]?.consumableDetail;
+        const fail = () => new Error('无法获取「' + translateSelfComparisonName(key) + '」的游戏默认触发条件，请刷新游戏加载物品及技能数据后重试；本次导入未执行');
+        if (!detail || typeof detail !== 'object' || Array.isArray(detail)) throw fail();
+        // 游戏“重置为默认”使用 defaultCombatTriggers || []，并将 value 按整数解析。
+        const defaults = detail.defaultCombatTriggers;
+        if (defaults == null) return [];
+        if (!Array.isArray(defaults) || defaults.some(t => !t || typeof t !== 'object'
+            || !t.dependencyHrid || !t.conditionHrid || !t.comparatorHrid)) throw fail();
+        return defaults.map(t => ({dependencyHrid:t.dependencyHrid,conditionHrid:t.conditionHrid,
+            comparatorHrid:t.comparatorHrid,value:parseInt(t.value,10)||0}));
+    }
+    function resolveImportEquipmentLocation(itemHrid, allLoadouts, snapshot, metadata) {
+        const detail = metadata.items[itemHrid]?.equipmentDetail;
+        const type = detail?.type || detail?.typeHrid;
+        const location = metadata.types[type]?.itemLocationHrid
+            || (typeof type === 'string' && type.startsWith('/equipment_types/') ? type.replace('/equipment_types/','/item_locations/') : '');
+        if (location) return location;
+        // 老缓存没有物品类型时，只采用游戏配装或本人穿戴中唯一一致的槽位。
+        const observed = new Set();
+        for (const loadout of allLoadouts) for (const [slot,hash] of Object.entries(loadout.wearableMap || {})) {
+            if (getItemByHash(hash)?.itemHrid === itemHrid) observed.add(slot);
+        }
+        for (const item of getCollectionValues(snapshot.characterItems)) {
+            if (item.itemHrid === itemHrid && String(item.itemLocationHrid || '').startsWith('/item_locations/')
+                && item.itemLocationHrid !== '/item_locations/inventory') observed.add(item.itemLocationHrid);
+        }
+        return observed.size === 1 ? [...observed][0] : '';
+    }
     function buildLoadoutImportPlan(target, payload, allLoadouts, snapshot) {
         const updates = [];
         const warnings = [];
+        const metadata = readImportEquipmentMetadata();
         // 3a. 装备：先清空剪贴板里没有的槽位，再写入
         const payloadSlots = {};
         for (const eq of payload.player.equipment) {
-            if (eq?.itemLocationHrid && eq.itemHrid) payloadSlots[eq.itemLocationHrid] = eq;
+            if (!eq?.itemLocationHrid || !eq.itemHrid || isIgnoredEquipmentSlot(eq.itemLocationHrid)) continue;
+            const slot = resolveImportEquipmentLocation(eq.itemHrid, allLoadouts, snapshot, metadata) || eq.itemLocationHrid;
+            if (isIgnoredEquipmentSlot(slot)) continue;
+            if (slot !== eq.itemLocationHrid) warnings.push(translateSelfComparisonName(eq.itemHrid) + ' 槽位已校正：'
+                + translateSelfComparisonName(eq.itemLocationHrid) + ' → ' + translateSelfComparisonName(slot));
+            const previous = payloadSlots[slot];
+            if (previous && (previous.itemHrid !== eq.itemHrid || Number(previous.enhancementLevel || 0) !== Number(eq.enhancementLevel || 0))) throw new Error('导入数据中' + translateSelfComparisonName(slot) + '存在多个冲突装备，未执行导入');
+            payloadSlots[slot] = {...eq, itemLocationHrid:slot};
         }
+        if (payloadSlots['/item_locations/two_hand'] && (payloadSlots['/item_locations/main_hand'] || payloadSlots['/item_locations/off_hand'])) throw new Error('导入数据同时包含双手武器和主手或副手装备，未执行导入');
         for (const loc of Object.keys(target.wearableMap || {})) {
             if (!payloadSlots[loc] && target.wearableMap[loc] && !isIgnoredEquipmentSlot(loc)) {
                 updates.push({ slotType: "equipment", slotKey: loc, itemIdentifier: "" });
@@ -4484,18 +4536,16 @@
             if (((target.drinkItemHrids || [])[i] || "") === desired) continue; // 与当前配装一致，可忽略
             updates.push({ slotType: "drink", slotKey: String(i), itemIdentifier: desired });
         }
-        // 3d. 触发器：技能触发器 + 消耗品(食物/饮料)触发器，逐键比对内容
+        // 3d. 只更新本次所选技能、食物、饮料的条件，保留未使用项目的历史设置。
         const currentTriggers = Object.assign({}, target.abilityCombatTriggersMap || {}, target.consumableCombatTriggersMap || {});
         const desiredTriggers = payload.triggerMap || {};
+        const payloadAbilityHrids = new Set(abilityUpdates.map(update => update.identifier).filter(Boolean));
         const payloadFoodHrids = new Set(payloadFood.map(f => f?.itemHrid).filter(Boolean));
-        const targetFoodHrids = new Set((target.foodItemHrids || []).filter(Boolean));
         const payloadDrinkHrids = new Set(payloadDrinks.map(f => f?.itemHrid).filter(Boolean));
-        const targetDrinkHrids = new Set((target.drinkItemHrids || []).filter(Boolean));
         const classifyTriggerKey = (key) => {
-            if (String(key).startsWith("/abilities/")) return "ability_trigger";
-            if (payloadFoodHrids.has(key) || targetFoodHrids.has(key)) return "food_trigger";
-            if (payloadDrinkHrids.has(key) || targetDrinkHrids.has(key) || key.includes("coffee")) return "drink_trigger";
-            return "food_trigger";
+            if (payloadAbilityHrids.has(key)) return "ability_trigger";
+            if (payloadFoodHrids.has(key)) return "food_trigger";
+            return "drink_trigger";
         };
         // 兼容两种取值形态：直接是数组，或 { combatTriggers: [...] }
         const normalizeTriggers = (value) => {
@@ -4511,9 +4561,13 @@
         const triggerSignature = (list) => list
             .map(t => [t.dependencyHrid, t.conditionHrid, t.comparatorHrid, String(t.value)].join("|"))
             .sort().join(";");
-        const allTriggerKeys = new Set([...Object.keys(currentTriggers), ...Object.keys(desiredTriggers)]);
-        for (const key of allTriggerKeys) {
-            const desired = normalizeTriggers(desiredTriggers[key]);
+        const selectedTriggerKeys = new Set([...payloadAbilityHrids, ...payloadFoodHrids, ...payloadDrinkHrids]);
+        for (const key of selectedTriggerKeys) {
+            const raw = desiredTriggers[key];
+            const useGameDefault = !Object.prototype.hasOwnProperty.call(desiredTriggers,key) || raw == null
+                || (typeof raw === 'object' && !Array.isArray(raw) && Object.prototype.hasOwnProperty.call(raw,'combatTriggers') && raw.combatTriggers == null);
+            if (!useGameDefault && !Array.isArray(raw) && !Array.isArray(raw?.combatTriggers)) throw new Error('「' + translateSelfComparisonName(key) + '」的触发条件格式错误，本次导入未执行');
+            const desired = useGameDefault ? getDefaultImportCombatTriggers(key,classifyTriggerKey(key),metadata) : normalizeTriggers(raw);
             const current = normalizeTriggers(currentTriggers[key]);
             if (triggerSignature(desired) === triggerSignature(current)) continue; // 与当前配装一致，可忽略
             updates.push({
@@ -4521,6 +4575,7 @@
                 slotKey: key,
                 itemIdentifier: "",
                 combatTriggers: desired,
+                usingGameDefault: useGameDefault,
             });
         }
         return {updates, warnings};
@@ -4563,7 +4618,8 @@
             const values = update.slotType === 'food' ? target.foodItemHrids : target.drinkItemHrids;
             return (update.slotType === 'food' ? '食物槽 ' : '饮料槽 ') + (Number(update.slotKey) + 1) + '：' + named(values?.[update.slotKey]) + ' → ' + named(update.itemIdentifier);
         }
-        return named(update.slotKey) + ' 触发条件 → ' + formatCompactCombatTriggers(update.combatTriggers);
+        return named(update.slotKey) + ' 触发条件 → ' + formatCompactCombatTriggers(update.combatTriggers)
+            + (update.usingGameDefault ? '（游戏默认）' : '');
     }
     function invalidateImportedComparisonCache(owner, loadoutId) {
         if (typeof GM_listValues !== 'function') return;
