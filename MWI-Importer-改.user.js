@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.5.8
+// @version      2.5.9
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -4273,6 +4273,7 @@
     function getCollectionValues(collection) {
         if (Array.isArray(collection)) return collection;
         if (collection instanceof Map) return [...collection.values()];
+        if (collection && typeof collection.get === 'function' && typeof collection.values === 'function') return Array.from(collection.values());
         if (collection && typeof collection === 'object') return Object.values(collection);
         return [];
     }
@@ -4531,8 +4532,8 @@
         setTimeout(() => el.remove(), duration);
     }
     // ── 配装页《导入模拟器数据》：把剪贴板里的模拟器 JSON 逐槽位写进当前选中的配装 ──
-    function sendLoadoutSlotUpdate(loadoutId, slotType, slotKey, itemIdentifier, combatTriggers) {
-        if (!gameSocket) throw new Error("尚未捕获游戏 WebSocket，请刷新游戏页后重试");
+    function sendLoadoutSlotUpdate(loadoutId, slotType, slotKey, itemIdentifier, combatTriggers, sendUpdate) {
+        if (typeof sendUpdate !== 'function') throw new Error('未找到游戏原生配装保存接口，请刷新游戏后重试；未发送改动');
         const slotUpdate = {
             id: loadoutId,
             slotType: slotType,
@@ -4540,13 +4541,8 @@
             itemIdentifier: itemIdentifier,
         };
         if (combatTriggers) slotUpdate.combatTriggers = combatTriggers;
-        gameSocket.send(JSON.stringify({
-            type: "update_loadout_slot",
-            updateLoadoutSlotData: {
-                characterLoadoutSlotUpdate: slotUpdate,
-            },
-            ts: Date.now(),
-        }));
+        // 与原生装备选择器使用同一个保存入口，交由游戏处理连接及请求字段。
+        sendUpdate(slotUpdate);
     }
     // 在角色所有配装的 wearableMap 里找「同 hrid 同强化」的现成 itemIdentifier（本身就是合法引用）
     function findIdentifierFromLoadouts(allLoadouts, itemHrid, enhancementLevel) {
@@ -4569,6 +4565,16 @@
         const iid = pick.id != null ? pick.id : pick.itemId;
         if (iid == null) return null;
         return `${iid}::${pick.itemLocationHrid || "/item_locations/inventory"}::${itemHrid}::${pick.enhancementLevel || 0}`;
+    }
+    function findIdentifierFromLiveItemMap(snapshot, itemHrid, enhancementLevel) {
+        const map=snapshot.characterItemMap;
+        if (!map || typeof map.entries!=='function') return null;
+        for(const [identifier,item] of map.entries()) {
+            if(typeof identifier!=='string' || item?.itemHrid!==itemHrid || Number(item.enhancementLevel||0)!==Number(enhancementLevel||0)) continue;
+            const parsed=getItemByHash(identifier);
+            if(parsed?.itemHrid===itemHrid && Number(parsed.enhancementLevel||0)===Number(enhancementLevel||0)) return identifier;
+        }
+        return null;
     }
     function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
     let importSimInFlight = false;
@@ -4658,7 +4664,8 @@
             if (curItem && curItem.itemHrid === eq.itemHrid && Number(curItem.enhancementLevel || 0) === Number(eq.enhancementLevel || 0)) {
                 continue; // 与当前配装一致，可忽略
             }
-            const identifier = findIdentifierFromLoadouts(allLoadouts, eq.itemHrid, eq.enhancementLevel)
+            const identifier = findIdentifierFromLiveItemMap(snapshot, eq.itemHrid, eq.enhancementLevel)
+                || findIdentifierFromLoadouts(allLoadouts, eq.itemHrid, eq.enhancementLevel)
                 || findIdentifierFromItems(snapshot, eq.itemHrid, eq.enhancementLevel);
             if (identifier) {
                 const picked = getItemByHash(identifier);
@@ -4747,17 +4754,52 @@
         }
         return {updates, warnings};
     }
+    function readNativeLoadoutPanelAccess(panel) {
+        const result = {};
+        if (!panel) return result;
+        const target = panel.wrappedJSObject || panel;
+        try {
+            for (const key of Reflect.ownKeys(target).filter(key => /^__react(?:Fiber|InternalInstance)\$/.test(String(key)))) {
+                let hops = 0;
+                for (let fiber = target[key]; fiber && hops++ < 200; fiber = fiber.return) {
+                    const instance = fiber.stateNode;
+                    const props = instance?.props || fiber.memoizedProps;
+                    if (instance?.state?.selectedCharacterLoadoutId != null && props?.characterLoadoutDict && result.selectedId == null) {
+                        result.selectedId = instance.state.selectedCharacterLoadoutId;
+                        result.loadouts = props.characterLoadoutDict;
+                    }
+                    if (!result.sendUpdate && typeof props?.updateLoadoutSlotHandler === 'function') result.sendUpdate = update => props.updateLoadoutSlotHandler(update);
+                }
+            }
+        } catch (_) { /* 下方仍可使用当前游戏页面的公开组件方法。 */ }
+        return result;
+    }
     function readSelectedImportLoadout() {
         const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
         const details = panel?.querySelector(LOADOUT_COPY_SELECTORS.loadoutDetails);
         const name = getLoadoutName(details);
         const react = getLoadoutReactData(details);
         const host = getGameHost();
-        const fromReact = getCollectionValues(react?.characterLoadoutDict);
-        const loadouts = fromReact.length ? fromReact : getCollectionValues(host?.state?.characterLoadoutMap);
-        const target = loadouts.find(item => item?.name === name);
+        const access = readNativeLoadoutPanelAccess(panel);
+        const fromReact = getCollectionValues(access.loadouts || react?.characterLoadoutDict);
+        const loadouts = fromReact.length ? fromReact : getCollectionValues(host?.state?.characterLoadoutDict || host?.state?.characterLoadoutMap);
+        const target = access.selectedId != null ? loadouts.find(item => String(item?.id ?? item?.characterLoadoutId) === String(access.selectedId)) : loadouts.find(item => item?.name === name);
         if (!target || (target.id ?? target.characterLoadoutId) == null) throw new Error('未找到当前选中的配装');
-        return {target, loadouts, host};
+        const sendUpdate = access.sendUpdate || (typeof host?.handleUpdateLoadoutSlot === 'function' ? update => host.handleUpdateLoadoutSlot(update) : null);
+        return {target, loadouts, host, sendUpdate};
+    }
+    async function waitForLoadoutImportUpdate(owner, loadoutId, update) {
+        for (let attempt=0;attempt<40;attempt++) {
+            if (currentTabCharacter !== owner) throw new Error('角色已变化，已停止后续导入');
+            let selected;
+            try {selected=readSelectedImportLoadout();} catch (_) { /* 原生界面更新时可能短暂重新挂载。 */ }
+            if (selected) {
+                if (String(selected.target.id ?? selected.target.characterLoadoutId) !== String(loadoutId)) throw new Error('所选配装已变化，已停止后续导入');
+                if (!importUpdateStillNeeded(selected.target,update)) return;
+            }
+            await sleep(200);
+        }
+        throw new Error('等待游戏确认保存超时，该项未确认生效，已停止后续导入');
     }
     function importUpdateStillNeeded(target, update) {
         if (update.slotType === 'equipment') {
@@ -4813,7 +4855,7 @@
         const own = getCharacterSnapshot(owner) || {};
         const state = selected.host?.state;
         const ownState = state?.character?.name === owner ? state : {};
-        const snapshot = {...own, ...ownState, characterItems:getCollectionValues(ownState.characterItems || own.characterItems)};
+        const snapshot = {...own, ...ownState, characterItems:getCollectionValues(ownState.characterItems || ownState.characterItemMap || own.characterItems)};
         const target = JSON.parse(JSON.stringify(selected.target));
         const {updates, warnings} = buildLoadoutImportPlan(target, payload, selected.loadouts, snapshot);
         if (!updates.length) {
@@ -4821,22 +4863,28 @@
             return;
         }
         const changes = [];
+        let pendingChange = '';
         try {
             for (const update of updates) {
                 if (changes.length) await sleep(500 + Math.floor(Math.random() * 1000));
-                const latest = readSelectedImportLoadout().target;
+                const latestSelection = readSelectedImportLoadout();
+                const latest = latestSelection.target;
                 if (currentTabCharacter !== owner || String(latest.id ?? latest.characterLoadoutId) !== String(targetId)) throw new Error('角色或所选配装已变化，已停止后续导入');
                 if (!importUpdateStillNeeded(latest, update)) continue;
                 const description = describeLoadoutImportUpdate(latest, update);
-                sendLoadoutSlotUpdate(targetId, update.slotType, update.slotKey, update.itemIdentifier, update.combatTriggers);
+                sendLoadoutSlotUpdate(targetId, update.slotType, update.slotKey, update.itemIdentifier, update.combatTriggers, latestSelection.sendUpdate);
+                pendingChange = description;
+                invalidateImportedComparisonCache(owner, targetId);
+                await waitForLoadoutImportUpdate(owner,targetId,update);
                 changes.push(description);
-                if (changes.length === 1) invalidateImportedComparisonCache(owner, targetId);
+                pendingChange = '';
             }
         } catch (error) {
-            showLoadoutToast('导入中止：' + error.message + (changes.length ? '\n已发送的改动：\n' + changes.join('\n') : ''), 'error', 15000);
+            showLoadoutToast('导入中止：' + error.message + (changes.length ? '\n已确认保存的改动：\n' + changes.join('\n') : '')
+                + (pendingChange ? '\n已提交但未确认：\n' + pendingChange : ''), 'error', 15000);
             return;
         }
-        showLoadoutToast((changes.length ? '已向配装「' + target.name + '」发送 ' + changes.length + ' 项改动：\n' + changes.join('\n') : '当前配装已一致，无需改动')
+        showLoadoutToast((changes.length ? '配装「' + target.name + '」已确认保存 ' + changes.length + ' 项改动：\n' + changes.join('\n') : '当前配装已一致，无需改动')
             + (warnings.length ? '\n提醒：' + warnings.join('；') : ''), 'success', changes.length || warnings.length ? 15000 : 2500);
     }
     async function copyCombatSimulatorData() {
