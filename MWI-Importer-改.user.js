@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.5.5
+// @version      2.5.8
 // @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -14,6 +14,7 @@
 // @grant        GM_deleteValue
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // @connect      api.textdb.online
 // @connect      clipboard.im
 // @require      https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js
@@ -36,6 +37,8 @@
     const IMPORTER_SIM_CHARACTER_KEY = "mwi_importer_sim_character_v1";
     let currentTabCharacter = "";
     let simulatorImportSequence = 0;
+    const simulatorCharacterIdentities = new Map();
+    let nativeSimulatorExportContext = null;
     const simulatorTeamState = {character: "", manual: false, initialized: false, attempts: 0};
     function parseCachedObject(key) {
         try {
@@ -174,6 +177,7 @@
     } else if (document.URL.includes("mooneycalc")) {
         addImportButton1();
     } else if( document.URL.includes("MWICombatSimulatorTest") || document.URL.includes("localhost")){
+        startNativeSimulatorIdentityExport();
         addImportButton4();
         waitSimulationResultsLoading();
     }
@@ -783,7 +787,7 @@
         let initData_abilityDetailMap = GM_getValue("initData_abilityDetailMap");
 
         const playerObj = {};
-        playerObj.player = {};
+        playerObj.player = {name:obj.character?.name};
 
         // Levels
         for (const skill of obj.characterSkills) {
@@ -1018,7 +1022,7 @@
         let initData_abilityDetailMap = GM_getValue("initData_abilityDetailMap");
 
         const playerObj = {};
-        playerObj.player = {};
+        playerObj.player = {name:profile.profile.sharableCharacter?.name};
 
         // Levels
         for (const skill of profile.profile.characterSkills) {
@@ -1641,6 +1645,159 @@
     }
 
 
+    function normalizeSimulatorCharacterId(value) {
+        if (!/^[1-9]\d*$/.test(String(value ?? ''))) return null;
+        return Number.isSafeInteger(Number(value)) ? Number(value) : String(value);
+    }
+    function readSimulatorCharacterIdentity(data) {
+        if (!data || typeof data !== 'object') return null;
+        const rawName = String(data.player?.name || data.characterName || '').trim();
+        const name = /^[1-5]$/.test(rawName) || /^player[1-5]$/i.test(rawName) ? '' : rawName;
+        const id = data.characterIdSource === 'position' ? null : normalizeSimulatorCharacterId(data.characterId ?? data.characterID);
+        return id == null && !name ? null : {id,name,source:id == null ? 'position' : data.characterIdSource === 'game' ? 'game' : 'data'};
+    }
+    function resolveSimulatorCharacterIdentity(name, snapshot) {
+        const candidates = [];
+        if (snapshot?.character?.name === name) candidates.push({id:snapshot.character.id,name});
+        for (const [id,member] of Object.entries(snapshot?.partyInfo?.sharableCharacterMap || {})) {
+            if (member?.name === name) candidates.push({id:member.id ?? member.characterID ?? id,name});
+        }
+        const own = getCharacterSnapshot(name);
+        if (own) candidates.push({id:own.character.id,name});
+        const shared = parseCachedObject(name)?.profile?.sharableCharacter;
+        if (shared?.name === name) candidates.push({id:shared.id ?? shared.characterID ?? shared.characterId,name});
+        const found = candidates.find(value => normalizeSimulatorCharacterId(value.id) != null);
+        return found ? {...found,source:'game'} : name ? {name,source:'position'} : null;
+    }
+    function withSimulatorCharacterIdentity(data, identity, position) {
+        const id = normalizeSimulatorCharacterId(identity?.id);
+        const result = {...data,characterId:id ?? position+1,characterIdSource:id == null ? 'position' : identity.source || 'data'};
+        const {name:existingName,...player} = data.player || {};
+        const name = String(identity?.name || existingName || data.characterName || position+1);
+        result.player = {name,...player};
+        delete result.characterName;
+        return result;
+    }
+    function decorateNativeSimulatorExport(text, mode, identities, activePosition) {
+        let root;
+        try {root = JSON.parse(text);} catch (_) {return text;}
+        if (!root || typeof root !== 'object' || Array.isArray(root)) return text;
+        const decorate = (raw,position) => {
+            let value;
+            try {value=typeof raw === 'string' ? JSON.parse(raw) : raw;} catch (_) {return raw;}
+            if (!value?.player || typeof value.player !== 'object') return raw;
+            const identity = readSimulatorCharacterIdentity(value) || identities.get(position) || null;
+            const result = withSimulatorCharacterIdentity(value,identity,position);
+            return typeof raw === 'string' ? JSON.stringify(result) : result;
+        };
+        if (mode === 'solo' && root.player) return JSON.stringify(decorate(root,activePosition));
+        if (mode !== 'group') return text;
+        const result = {...root};
+        for (let i=0;i<5;i++) if (Object.prototype.hasOwnProperty.call(root,String(i+1))) result[i+1]=decorate(root[i+1],i);
+        if (root.players && typeof root.players === 'object') {
+            result.players = Array.isArray(root.players) ? [...root.players] : {...root.players};
+            for(let i=0;i<5;i++) if(Object.prototype.hasOwnProperty.call(root.players,String(i))) result.players[i]=decorate(root.players[i],i);
+        }
+        return JSON.stringify(result);
+    }
+    function simulatorActivePosition() {
+        const tab = document.querySelector('#playerTab .nav-link.active');
+        const match = /^player([1-5])-tab$/.exec(tab?.id || '');
+        return match ? Number(match[1])-1 : 0;
+    }
+    function syncSimulatorMemberNameLabels(positions) {
+        for(const position of positions) {
+            const tab=document.getElementById('player'+(position+1)+'-tab');
+            if(tab) tab.textContent=simulatorCharacterIdentities.get(position)?.name || 'Player '+(position+1);
+        }
+    }
+    function simulatorMemberExportLabel(data,position,allowPage = false) {
+        const name=readSimulatorCharacterIdentity(data)?.name;
+        if(name) return name;
+        if(allowPage) {
+            const known=simulatorCharacterIdentities.get(position)?.name;
+            if(known) return known;
+            const tab=document.getElementById('player'+(position+1)+'-tab')?.textContent?.trim();
+            if(tab && !/^player\s*[1-5]$/i.test(tab) && !/^[1-5]$/.test(tab)) return tab;
+        }
+        return 'Player '+(position+1);
+    }
+    function rememberNativeSimulatorImport(mode, activePosition) {
+        const decode = raw => typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const changed=new Set();
+        const set = (position,raw) => {
+            let identity=null;
+            try {
+                const data=decode(raw);
+                if(!data?.player || typeof data.player!=='object' || Array.isArray(data.player)) return;
+                identity=readSimulatorCharacterIdentity(data);
+            } catch (_) {return;}
+            if(identity) simulatorCharacterIdentities.set(position,identity);
+            else simulatorCharacterIdentities.delete(position);
+            changed.add(position);
+        };
+        if(mode==='solo') {
+            const value=document.getElementById('inputSetSolo')?.value?.trim();
+            if(value) set(activePosition,value);
+            return [...changed];
+        }
+        const all=document.getElementById('inputSetGroupCombatAll')?.value?.trim();
+        if(all) {
+            let group;
+            try {group=decode(all);} catch (_) {return [];}
+            if(!group || typeof group!=='object' || Array.isArray(group)) return [];
+            simulatorCharacterIdentities.clear();
+            for(let i=0;i<5;i++) {
+                changed.add(i);
+                const raw=Object.prototype.hasOwnProperty.call(group,String(i+1))?group[i+1]:group.players?.[i];
+                if(raw!=null) set(i,raw);
+            }
+        } else for(let i=0;i<5;i++) {
+            const value=document.getElementById('inputSetGroupCombatplayer'+(i+1))?.value?.trim();
+            if(value) set(i,value);
+        }
+        return [...changed];
+    }
+    function startNativeSimulatorIdentityExport() {
+        const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        const clipboard = page.navigator?.clipboard;
+        if (!clipboard || typeof clipboard.writeText !== 'function') return;
+        const original = clipboard.writeText;
+        if (original.__mwiCharacterIdentityExport) return;
+        function writeText(text) {
+            let output=text;
+            const context=nativeSimulatorExportContext;
+            if(context) {
+                nativeSimulatorExportContext=null;
+                try {output=decorateNativeSimulatorExport(text,context.mode,new Map(simulatorCharacterIdentities),context.position);}
+                catch(error){console.warn('[MWI-Importer] 导出角色ID补充失败',error);}
+            }
+            return Reflect.apply(original,clipboard,[output]);
+        }
+        writeText.__mwiCharacterIdentityExport=true;
+        try {clipboard.writeText=writeText;} catch(error){console.warn('[MWI-Importer] 无法接入原生导出',error);return;}
+        if(clipboard.writeText!==writeText) return;
+        document.addEventListener('click',event=>{
+            const button=event.target?.closest?.('#buttonExportSet, #buttonImportSet');
+            if(!button) return;
+            const active=document.querySelector('#importTab .nav-link.active');
+            const mode=active?.id==='group-combat-tab'?'group':active?.id==='solo-tab'?'solo':null;
+            if(!mode) return;
+            const position=simulatorActivePosition();
+            if(button.id==='buttonImportSet') {
+                try {
+                    const changed=rememberNativeSimulatorImport(mode,position);
+                    // 原生处理会读取并清空输入框，随后再同步页签名称。
+                    Promise.resolve().then(()=>syncSimulatorMemberNameLabels(changed));
+                } catch(error) {console.warn('[MWI-Importer] 导入角色ID读取失败',error);}
+                return;
+            }
+            const context={mode,position};
+            nativeSimulatorExportContext=context;
+            // 原生导出在点击处理函数中同步调用 writeText，仅处理这一次复制。
+            Promise.resolve().then(()=>{if(nativeSimulatorExportContext===context)nativeSimulatorExportContext=null;});
+        },true);
+    }
     function constructImportJsonObj_team(obj,checkedProfile) {
         let init_character_obj = JSON.parse(GM_getValue("profile_"+ checkedProfile));
         // 当前登录角色的名字（无合并存档时回退登录快照用）
@@ -1697,6 +1854,7 @@
             } else {
                 exportObj.players[player_num] = constructPlayerExportObjFromProfile(team_mate_obj);
             }
+            exportObj.players[player_num] = withSimulatorCharacterIdentity(exportObj.players[player_num], resolveSimulatorCharacterIdentity(mateName,init_character_obj), player_num);
         }
         // Zone
         const target = combatTargetFromProfile(init_character_obj);
@@ -1752,29 +1910,29 @@
     function collectGroupEntries(group) {
         const list = [];
         if (!group || typeof group !== "object") return list;
-        const pushEntry = (v) => {
+        const pushEntry = (v,position) => {
             if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { return; } }
-            if (v && typeof v === "object") list.push(v);
+            if (v?.player && typeof v.player === "object") list.push({data:v,position});
         };
-        const pushAll = (map) => {
+        const pushAll = (map,oneBased = false) => {
             Object.keys(map)
+                .filter(k => /^\d+$/.test(k))
                 .sort((a, b) => (Number(a) || 0) - (Number(b) || 0))
-                .forEach(k => pushEntry(map[k]));
+                .forEach(k => pushEntry(map[k],Number(k)-(oneBased?1:0)));
         };
         if (Array.isArray(group)) {
-            group.forEach(pushEntry);
+            group.forEach((value,index)=>pushEntry(value,index));
+        } else if(Object.keys(group).some(k => /^[1-5]$/.test(k))) {
+            pushAll(group,true);
         } else if (group.players) {
             pushAll(group.players);
         } else if (group.playerDataMap) {
-            pushAll(group.playerDataMap);
-        } else {
-            const numericKeys = Object.keys(group).filter(k => /^\d+$/.test(k));
-            if (numericKeys.length > 0) pushAll(group);
+            pushAll(group.playerDataMap,true);
         }
         // 判空过滤；若全部被判空但确实有数据，则原样保留（避免结构差异误杀）
-        const nonBlank = list.filter(data => !isBlankSimPlayer(data.player || data));
+        const nonBlank = list.filter(entry => !isBlankSimPlayer(entry.data.player));
         const picked = nonBlank.length ? nonBlank : list;
-        return picked.map((data, idx) => ({ label: "player" + (idx + 1), data: data }));
+        return picked.map(({data,position}) => ({label:simulatorMemberExportLabel(data,position),data,position}));
     }
     async function exportSingleTeamMemberData() {
         // 1) 首选：模拟器自带导出（buttonExportSet）——拿到的是当前 UI 的实时状态（包含修改后的 trigger 等编辑）
@@ -1794,10 +1952,9 @@
             if (text) {
                 let entries = [];
                 try { entries = collectGroupEntries(JSON.parse(text)); } catch (e) { entries = []; }
-                // 用模拟器页签上的名字作为标签（有真实名字时更友好）
+                // 优先使用数据中的名字，原生默认页签不能覆盖 player.name。
                 entries.forEach((entry, idx) => {
-                    const tabName = document.querySelector(`a#player` + (idx + 1) + `-tab`)?.textContent?.trim() || "";
-                    if (tabName) entry.label = tabName;
+                    entry.label=simulatorMemberExportLabel(entry.data,entry.position ?? idx,true);
                 });
                 if (entries.length) {
                     showExportMemberDialog(entries);
@@ -1813,8 +1970,7 @@
             let data = null;
             try { data = JSON.parse(input.value); } catch (e) { data = null; }
             if (!data || !data.player || isBlankSimPlayer(data.player)) continue;
-            const tabName = document.querySelector(`a#player` + i + `-tab`)?.textContent?.trim() || "";
-            entries.push({ label: tabName || ("player" + i), data: data });
+            entries.push({label:simulatorMemberExportLabel(data,i-1,true),data,position:i-1});
         }
         if (entries.length) {
             showExportMemberDialog(entries);
@@ -1882,7 +2038,8 @@
         entries.forEach((entry, idx) => {
             const opt = document.createElement('option');
             opt.value = String(idx);
-            opt.textContent = entry.label;
+            const name=readSimulatorCharacterIdentity(entry.data)?.name;
+            opt.textContent = name || entry.label;
             select.appendChild(opt);
         });
         const btnRow = document.createElement('div');
@@ -1896,7 +2053,10 @@
         okBtn.addEventListener('click', async () => {
             const entry = entries[Number(select.value)] || entries[0];
             try {
-                await writeClipboard(JSON.stringify(entry.data));
+                const position = entry.position ?? (Number(select.value) || 0);
+                const data = withSimulatorCharacterIdentity(entry.data,readSimulatorCharacterIdentity(entry.data)
+                    || {name:/^player[1-5]$/i.test(entry.label || '')?'':entry.label,source:'position'},position);
+                await writeClipboard(JSON.stringify(data));
                 showLoadoutToast('已复制「' + entry.label + '」的数据到剪贴板');
                 overlay.remove();
                 exportMemberDialog = null;
@@ -1957,7 +2117,8 @@
         playerObj.houseRooms = playerObj.houseRooms || {};
         playerObj.achievements = playerObj.achievements || {};
         playerObj.guildBuffs = playerObj.guildBuffs || {};
-        return playerObj;
+        const position = (battleObj.players || []).indexOf(member);
+        return withSimulatorCharacterIdentity(playerObj,resolveSimulatorCharacterIdentity(memberName,init_character_obj),Math.max(0,position));
     }
 
     async function observeResults() {
@@ -2352,7 +2513,7 @@
                 }
                 const merged = makeAutoPartyProfile(profile, loadout);
                 profiles.push({member, merged});
-                result.players[i] = constructPlayerExportObjFromProfile({profile: merged});
+                result.players[i] = withSimulatorCharacterIdentity(constructPlayerExportObjFromProfile({profile: merged}), {id:member.id,name:member.name,source:'game'}, i);
             }
             if (autoPartySignature(getAutoPartyContext().props) !== signature) throw new Error('队伍成员或配装已变化，请重新获取');
             const target = combatTargetFromProfile(getCharacterSnapshot(owner));
@@ -3737,8 +3898,13 @@
         delete normalized.zone;
         delete normalized.difficultyTier;
         delete normalized.simulationTime;
+        delete normalized.characterId;
+        delete normalized.characterID;
+        delete normalized.characterName;
+        delete normalized.characterIdSource;
         delete normalized.labyrinth;
         normalized.player = {...normalized.player};
+        delete normalized.player.name;
         for (const key of Object.keys(normalized.player)) {
             if (key.endsWith('Level') && normalized.player[key] !== '') normalized.player[key] = Number(normalized.player[key]);
         }
@@ -3981,7 +4147,8 @@
         exportButton.textContent = '导出数据';
         exportButton.title = '复制此处展示的本角色模拟配置，可用于配装页“导入模拟器数据”';
         exportButton.style.cssText = closeButton.style.cssText;
-        const exportPayload = JSON.stringify(simulator);
+        const exportPayload = JSON.stringify(withSimulatorCharacterIdentity(simulator,readSimulatorCharacterIdentity(simulator)
+            || (match.matched ? resolveSimulatorCharacterIdentity(name,getCharacterSnapshot(name)) : null),match.dataPosition));
         exportButton.addEventListener('click', async () => {
             exportButton.disabled = true;
             try {
@@ -4178,7 +4345,7 @@
                 if (own?.character?.name === owner) snap = own;
             } catch (e) {}
         }
-        const player = {};
+        const player = {name:owner || snap.character?.name};
         // 战斗等级（与导入器一致：skillHrid 包含匹配）
         const levelProps = { stamina: 'staminaLevel', intelligence: 'intelligenceLevel', attack: 'attackLevel', melee: 'meleeLevel', defense: 'defenseLevel', ranged: 'rangedLevel', magic: 'magicLevel' };
         for (const skill of state.characterSkills || snap.characterSkills || []) {
