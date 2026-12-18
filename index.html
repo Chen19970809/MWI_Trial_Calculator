@@ -943,7 +943,8 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
   <div class="header-right">
     <button class="btn btn-icon" id="btn-lang" onclick="toggleLang()">中/EN</button>
     <button class="btn btn-icon" id="btn-theme" onclick="toggleTheme()">🌙</button>
-    <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传</span></button>
+    <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" onmouseenter="updateUploadChangeSummary()" onfocus="updateUploadChangeSummary()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传</span></button>
+    <button class="btn" id="btn-reset-usage" onclick="resetCloudUsage()" style="display:none" title="管理员清零普通接口及第三方读取的分钟、今日计数">清除次数</button>
     <button class="btn" id="btn-share" onclick="openShareDialog()">共享设置</button>
     <button class="btn" id="btn-import-backup" onclick="importBackupFile()" title="">📥 <span id="btn-import-backup-label">导入备份</span></button>
     <button class="btn" id="btn-import-json" onclick="importJson()">导入</button>
@@ -6798,7 +6799,7 @@ function updateStaticText() {
   const ucLbl = document.getElementById('btn-upload-cos-label');
   if (ucLbl) ucLbl.textContent = t('uploadDataCos');
   const ucBtn = document.getElementById('btn-upload-cos');
-  if (ucBtn) ucBtn.title = t('uploadTooltipCos');
+  if (ucBtn && !state.dirty) ucBtn.title = t('uploadTooltipCos');
   const connEl = document.getElementById('conn-status');
   if (connEl) connEl.textContent = connStatusText();
   updatePullStatus();
@@ -8094,15 +8095,50 @@ function saveData() {
   if (fixedLife) renderAssignmentResults();
 }
 // 顶栏"上传"按钮上加一个"有未上传的本地改动"的红点提示。
+let uploadSummaryRevision=0,uploadSummaryTimer=null;
+function scheduleUploadChangeSummary() {
+  uploadSummaryRevision++;
+  clearTimeout(uploadSummaryTimer);
+  const button=document.getElementById('btn-upload-cos');if(button)button.title='有未上传改动，正在汇总…';
+  uploadSummaryTimer=setTimeout(()=>{void updateUploadChangeSummary();},180);
+}
+async function updateUploadChangeSummary() {
+  const button=document.getElementById('btn-upload-cos');if(!button)return;
+  if(!state.dirty){button.title=t('uploadTooltipCos');return;}
+  const revision=++uploadSummaryRevision;
+  try{
+    const calls=await guildWebAdminCalls(state,'all'),lines=[],labels={trials:'试炼配置',plan:'排刀',skills:'技能设置',auras:'光环设置',profs:'职业目录'};
+    const shared=new Set(),professionIds=new Set(),profileIds=new Set(),fields=new Set();let order=0;
+    for(const call of calls){
+      for(const part of Object.keys(call.changes || {}))shared.add(labels[part] || part);
+      if(call.action==='display-order')order+=call.order.length;
+      const rows=call.action==='professions-batch'?call.updates:call.action==='member-update'?[call]:[];
+      for(const row of rows){
+        const id=row.server+'/'+row.characterId;
+        if(row.patch?.professions)professionIds.add(id);
+        if(row.patch?.profile){profileIds.add(id);for(const key of Object.keys(row.patch.profile))fields.add(({levels:'等级',equipment:'装备',loadouts:'配装',houseRoomLevels:'房屋',achievements:'成就',achievementsValue:'成就加成',shrines:'神龛',auras:'光环',actionTypeBuffs:'行动加成',achievementActionTypeBuffsDict:'成就加成'})[key] || '成员字段');}
+      }
+    }
+    if(shared.size)lines.push('公共设置：'+[...shared].join('、'));
+    if(professionIds.size)lines.push('成员职业：'+professionIds.size+'人（职业列表／出战职业）');
+    if(profileIds.size)lines.push('成员资料：'+profileIds.size+'人（'+[...fields].join('、')+'）');
+    if(order)lines.push('成员顺序：'+order+'人');
+    const scopes={professions:'职业',skills:'技能与光环',members:'成员资料',settings:'公共设置与职业',all:'全部'};
+    const title=lines.length?'待上传改动：\n'+lines.join('\n')+'\n当前上传按钮范围：'+scopes[guildWebUploadScope()]:'未检测到可上传字段变化，可能仅修改了本地显示设置';
+    if(state.dirty && revision===uploadSummaryRevision)button.title=title;
+  }catch(_){if(state.dirty && revision===uploadSummaryRevision)button.title='有未上传改动，暂时无法汇总；上传前仍会按当前范围检查变化';}
+}
 function markDirty() {
   state.dirty = true;
   const btn = document.getElementById('btn-upload-cos');
   if (btn) btn.classList.add('dirty');
+  scheduleUploadChangeSummary();
 }
 function clearDirty() {
   state.dirty = false;
+  uploadSummaryRevision++;clearTimeout(uploadSummaryTimer);
   const btn = document.getElementById('btn-upload-cos');
-  if (btn) btn.classList.remove('dirty');
+  if (btn) {btn.classList.remove('dirty');btn.title=t('uploadTooltipCos');}
 }
 function loadData() {
   try {
@@ -8294,11 +8330,20 @@ function createGuildCloudTransport(config) {
     const requestStarted=clock();
     let response;
     try { response = await config.post(url.toString(), JSON.stringify({ guild: config.guild, ...body, ...(config.onTiming && body.action==='read'?{measureTiming:true}:{}), apiVersion: 2 }), { 'Content-Type': 'application/json', 'X-Auth': config.token, ...extraHeaders }); }
-    catch (error) { timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,failed:true});throw error; }
-    let result; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {}
+    catch (error) {
+      const failureStage=error?.loadingFailureStage==='response-body'?'response-body':'connection';
+      const errorName=['TypeError','AbortError','NetworkError','TimeoutError','SyntaxError','Error'].includes(error?.name)?error.name:'OtherError';
+      timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,failed:true,failureStage,errorName,
+        ...(Number.isInteger(error?.loadingResponseStatus)&&error.loadingResponseStatus>=100&&error.loadingResponseStatus<=599?{status:error.loadingResponseStatus}:{}),
+        ...(typeof navigator!=='undefined'&&typeof navigator.onLine==='boolean'?{online:navigator.onLine}:{}),
+        serverTimingRequested:!!config.onTiming&&body.action==='read',serverTimingReturned:false});throw error;
+    }
+    let result,invalidJson=false; try { result = JSON.parse(response.responseText || '{}'); } catch (_) {invalidJson=true;}
     let status = response.status;
-    if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {} }
-    timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,status,failed:status<200 || status>=300 || !result?.ok,responseBytes:utf8(response.responseText || '').byteLength,serverTimingRequested:!!config.onTiming && body.action==='read',serverTimingReturned:!!result?.timing,server:result?.timing});
+    if (result && typeof result.body === 'string' && typeof result.statusCode === 'number') { status = result.statusCode; try { result = JSON.parse(result.body); } catch (_) {invalidJson=true;} }
+    timing({kind:'request',action:body.action,offset:body.offset,durationMs:clock()-requestStarted,status,failed:status<200 || status>=300 || !result?.ok,
+      ...(status<200||status>=300?{failureStage:'http'}:invalidJson?{failureStage:'json'}:!result?.ok?{failureStage:'server'}:{}),
+      responseBytes:utf8(response.responseText || '').byteLength,serverTimingRequested:!!config.onTiming && body.action==='read',serverTimingReturned:!!result?.timing,server:result?.timing});
     if (status < 200 || status >= 300 || !result?.ok) {
       const error = new Error(result?.message || '云端操作失败（HTTP ' + status + '）'); error.status = status; throw error;
     }
@@ -8370,12 +8415,17 @@ function createGuildCloudTransport(config) {
   }
   return { call, read };
 }
-
 let guildWebCache = null, guildWebAdmin = { signature: '', value: '' };
 function guildWebOptions() {
   return { api: getCosApiBase(), token: getCosToken(), guild: String(state.guild || '').toUpperCase(), bin: state.binId, password: state.pwd,
     ...(typeof recordLoadingTiming==='function'?{onTiming:recordLoadingTiming}:{}),
-    post: async (url, body, headers) => { const response = await fetch(url, { method: 'POST', headers, body, credentials: 'omit', cache: 'no-store' }); return { status: response.status, responseText: await response.text() }; } };
+    post: async (url, body, headers) => {
+      let response;
+      try { response=await fetch(url,{method:'POST',headers,body,credentials:'omit',cache:'no-store'}); }
+      catch(error){try{error.loadingFailureStage='connection';}catch(_){}throw error;}
+      try { return {status:response.status,responseText:await response.text()}; }
+      catch(error){try{error.loadingFailureStage='response-body';error.loadingResponseStatus=response.status;}catch(_){}throw error;}
+    } };
 }
 function guildWebClient() {
   const options = guildWebOptions(), signature = JSON.stringify([options.api, options.token, options.guild, options.bin, options.password]);
@@ -8479,6 +8529,7 @@ async function guildWebAdminCalls(data, scope = 'all') {
     calls.push({ action: 'shared-update', observedAt: Date.now(), ...(scope==='plan'?{publishPlan:true}:{}), ...(Object.keys(relevant).length === Object.keys(changes).length ? { baseline: relevant } : {}), changes });
   }
   const profiles = ['all', 'members'].includes(scope), professions = full || scope === 'professions';
+  const professionUpdates=[];
   const allowed = 'levels equipment loadouts houseRoomLevels achievements achievementsValue shrines auras actionTypeBuffs achievementActionTypeBuffsDict'.split(' ');
   calls.skippedMembers = [];
   for (const member of data.members || []) {
@@ -8495,10 +8546,18 @@ async function guildWebAdminCalls(data, scope = 'all') {
       if (Array.isArray(data.profs?.byName?.[member.name])) values.list = data.profs.byName[member.name];
       if (typeof data.profs?.sel?.[member.name] === 'string') values.selected = data.profs.sel[member.name];
       const changed = await guildWebChangedFields(values, member._cloudBaseline?.professions);
-      if (Object.keys(changed).length) patch.professions = changed;
+      if (Object.keys(changed).length) professionUpdates.push({server:member.server,characterId:member.characterId,observedAt:Date.now(),...(member._cloudBaseline?.professions?{baseline:{professions:member._cloudBaseline.professions}}:{}),patch:{professions:changed}});
     }
     if (Object.keys(patch).length) calls.push({ action: 'member-update', server: member.server, characterId: member.characterId, observedAt: Date.now(), ...(member._cloudBaseline ? { baseline: Object.fromEntries(Object.keys(patch).filter(part => member._cloudBaseline[part]).map(part => [part, member._cloudBaseline[part]])) } : {}), patch });
   }
+  // 113人的普通职业变化合成一次请求；超大公会按人数和UTF-8大小分批，低于云函数4MB请求上限。
+  let batch=[],batchBytes=0;
+  for(const update of professionUpdates){
+    const bytes=new TextEncoder().encode(JSON.stringify(update)).byteLength+1;
+    if(batch.length && (batch.length>=200 || batchBytes+bytes>3*1024*1024)){calls.push({action:'professions-batch',updates:batch});batch=[];batchBytes=0;}
+    batch.push(update);batchBytes+=bytes;
+  }
+  if(batch.length)calls.push({action:'professions-batch',updates:batch});
   if (['all', 'members'].includes(scope) && data._cloudRosterRevision) {
     const order = (data.members || []).filter(row => row.characterId && row.server && row.id !== row._cloudBaseline?.displayId).map(row => ({ server: row.server, characterId: row.characterId, displayId: row.id }));
     if (order.length) calls.push({ action: 'display-order', baseRevision: data._cloudRosterRevision, order });
@@ -8511,7 +8570,35 @@ function guildWebUploadScope() {
   if (state.memberView === 'members' && !state.displayMode) return 'members';
   return 'settings';
 }
+let guildWebUsageResetRunning=false;
+async function resetCloudUsage() {
+  if(guildWebUsageResetRunning)return;
+  if(!state.isShared || !isGuildLeader()){alert('仅已连接公会云端的管理员可清除次数');return;}
+  guildWebUsageResetRunning=true;
+  const button=document.getElementById('btn-reset-usage');if(button)button.disabled=true;
+  try{
+    const secret=guildWebAdminInputValue() || await guildWebAdminPassword();
+    const result=await guildWebClient().call({action:'usage-reset'},{Authorization:'Bearer '+secret});
+    alert(result.message || '云端限额计数已清零');
+  }catch(error){alert(feedbackZh(error.message || String(error)));}
+  finally{guildWebUsageResetRunning=false;if(button)button.disabled=false;}
+}
 async function guildWebApplyReceipt(body,result) {
+  if(body.action==='professions-batch'){
+    if(!Array.isArray(result.results) || result.results.length!==body.updates.length)throw new Error('批量职业更新缺少逐人回执，请部署配套新版云函数');
+    const failures=[];
+    for(let i=0;i<body.updates.length;i++){
+      const update=body.updates[i],item=result.results[i];
+      if(!item || item.server!==update.server || item.characterId!==update.characterId)throw new Error('批量职业更新回执与请求不一致，请重新读取后核对');
+      if(item.ok===true)await guildWebApplyReceipt(update,item);
+      else failures.push(item);
+    }
+    if(failures.length){
+      const detail=failures.slice(0,3).map(item=>{const member=state.members.find(row=>row.server===item.server&&row.characterId===item.characterId);return (member?.name || 'ID '+item.characterId)+'：'+(item.message || '更新失败');}).join('；');
+      throw new Error('职业批量上传：成功'+(result.results.length-failures.length)+'人，失败'+failures.length+'人。'+detail+'。成功部分已保留；再次上传只提交尚未成功的变化。');
+    }
+    return;
+  }
   if(body.action==='display-order') {
     if(result.revision)state._cloudRosterRevision=result.revision;
     for(const item of body.order || []){
@@ -8562,7 +8649,6 @@ async function guildWebPutRecord(data, scope = 'all', preparedCalls) {
   await guildWebApplyReceipt(sent,result);
   return result;
 }
-
 // END GUILD CLOUD WEB
 
 
@@ -8908,6 +8994,7 @@ function updateConnectionStatus() {
   const el = document.getElementById('conn-status');
   if (el) el.textContent = state.isShared ? connStatusText() : feedbackZh(t('offlineMode'));
   for (const id of ['btn-upload-cos']) { const button = document.getElementById(id); if (button) button.style.display = state.isShared ? '' : 'none'; }
+  const resetButton=document.getElementById('btn-reset-usage');if(resetButton)resetButton.style.display=state.isShared&&isGuildLeader()?'':'none';
   applyHiddenButtons(); updatePullStatus();
 }
 // 界面精简：已全面切到 COS 通道后，以下入口保留为可选功能，统一隐藏。
@@ -8974,7 +9061,7 @@ function initStickyLayout() {
 }
 
 // BEGIN LOADING TIMING
-// 仅记录本次启动的阶段名、耗时和数量，不保存口令、地址、角色信息或数据正文。
+// 仅记录本次启动的阶段名、耗时、数量及固定错误分类，不保存口令、地址、角色信息或数据正文。
 const loadingTiming = {status:'idle',startedAt:0,started:0,totalMs:0,events:[],failed:false};
 function loadingClock() { return typeof performance!=='undefined' && performance.now?performance.now():Date.now(); }
 function startLoadingTiming() {
@@ -8989,6 +9076,9 @@ function recordLoadingTiming(event) {
   const clean={kind:event.kind,durationMs:Math.max(0,Number(event.durationMs)||0)};
   for(const key of ['offset','status','responseBytes','plainBytes'])if(Number.isFinite(event[key]))clean[key]=event[key];
   for(const key of ['serverTimingRequested','serverTimingReturned'])if(typeof event[key]==='boolean')clean[key]=event[key];
+  if(typeof event.online==='boolean')clean.online=event.online;
+  if(['connection','response-body','json','http','server'].includes(event.failureStage))clean.failureStage=event.failureStage;
+  if(['TypeError','AbortError','NetworkError','TimeoutError','SyntaxError','Error','OtherError'].includes(event.errorName))clean.errorName=event.errorName;
   if(['read','grant','reader-open'].includes(event.action))clean.action=event.action;
   if(event.failed){clean.failed=true;loadingTiming.failed=true;}
   if(event.server && typeof event.server==='object'){
@@ -9019,7 +9109,7 @@ function finishLoadingTiming(error) {
   updateLoadingTimingUi();
 }
 function loadingTimingSnapshot() {
-  return {diagnosticsVersion:'2026-12-04.2',status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
+  return {diagnosticsVersion:'2026-12-18.1',status:loadingTiming.status,startedAt:loadingTiming.startedAt,totalMs:loadingTiming.status==='loading'?Math.max(0,loadingClock()-loadingTiming.started):loadingTiming.totalMs,events:loadingTiming.events.map(row=>JSON.parse(JSON.stringify(row)))};
 }
 function loadingDuration(ms) { return ms>=1000?(ms/1000).toFixed(2)+' 秒':ms.toFixed(1)+' 毫秒'; }
 function updateLoadingTimingUi() {
@@ -9037,6 +9127,11 @@ function renderLoadingTimingReport(overlay) {
   const serverPages=pages.filter(row=>row.server);
   const row=(label,value)=>'<tr><td>'+escHtml(label)+'</td><td>'+escHtml(value)+'</td></tr>';
   const timed=(label,value)=>row(label,loadingDuration(value));
+  const failureText=page=>{
+    const stages={connection:'未收到可用响应：网络、CORS 或连接中断等原因需查浏览器日志','response-body':'已收到响应头，但响应正文接收失败',json:'响应不是有效 JSON',http:'服务器或网关返回 HTTP 错误',server:'云端返回业务错误'};
+    const names={TypeError:'请求类型异常',AbortError:'请求被取消',NetworkError:'网络异常',TimeoutError:'超时异常',SyntaxError:'解析异常',Error:'请求异常',OtherError:'其他异常'};
+    return (page.failureStage?' · '+stages[page.failureStage]:'')+(page.errorName?' · '+names[page.errorName]:'')+(page.online===false?' · 浏览器报告离线':page.online===true?' · 浏览器报告在线（不代表云端可达）':'');
+  };
   const summaries=[
     ['云端读取流程（含会话、所有分页及网页解密）',sum(row=>row.kind==='cloudFlow')],
     ['　网页生成/导出密钥',sum(row=>row.kind==='key')],
@@ -9054,7 +9149,7 @@ function renderLoadingTimingReport(overlay) {
     '<p>'+escHtml(status)+' · 启动到处理完成：<strong>'+escHtml(loadingDuration(snapshot.totalMs))+'</strong></p>'+
     '<table class="data-size-table"><tbody>'+summaries.map(pair=>timed(...pair)).join('')+'</tbody></table>'+
     '<details open><summary>分页请求（'+pages.length+' 次）</summary><table class="data-size-table"><tbody>'+
-    pages.map((page,index)=>row('第 '+(index+1)+' 次 · 成员偏移 '+(page.offset ?? 0)+(page.failed?' · 失败':'')+(page.status?' · HTTP '+page.status:''),loadingDuration(page.durationMs)+(page.responseBytes!==undefined?' · '+formatBytes(page.responseBytes):''))).join('')+'</tbody></table></details>';
+    pages.map((page,index)=>row('第 '+(index+1)+' 次 · 成员偏移 '+(page.offset ?? 0)+(page.failed?' · 失败':'')+(page.status?' · HTTP '+page.status:'')+failureText(page),loadingDuration(page.durationMs)+(page.responseBytes!==undefined?' · '+formatBytes(page.responseBytes):''))).join('')+'</tbody></table></details>';
   if(serverPages.length){
     const serverSum=key=>serverPages.reduce((total,page)=>total+(page.server[key] || 0),0);
     const history=(section,key)=>serverPages.reduce((total,page)=>total+(page.server[section]?.[key] || 0),0);
@@ -9073,8 +9168,8 @@ function renderLoadingTimingReport(overlay) {
         row('复用本次已验证总文件次数（COS确认未变）',String(stageSum('conditionalHits')))+row('总文件成功写入次数',String(stageSum('totalWrites')))+row('版本冲突重试次数',String(stageSum('conflicts')))+row('未变化快速返回次数',String(serverSum('aggregateFastPath')))+
         '</tbody></table></details>';
     }
-  }else html+='<p class="data-size-note">尚无云端细分计时。'+(pages.some(page=>page.serverTimingRequested)?'网页已请求细分，但当前响应没有提供；请核对网页共享设置中的云函数地址，以及该地址触发的函数版本是否已部署发布。':'本次尚未完成携带计时标记的数据请求。')+'当前仍可测量浏览器端请求与处理耗时。</p>';
-  html+='<p class="data-size-note">本报告只测本次启动，不会重新拉取数据。云端读取流程包含其缩进子项，不要重复相加；并行分区的累计耗时也不能与整体耗时直接相加。请求耗时包含网络和网关等，云函数内部计时不含进程启动与排队。渲染计时是同步调用耗时，不代表浏览器完成绘制的时间；不含 HTML 文件下载。数据大小为响应 JSON 的 UTF-8 字节数，非压缩网络流量。复制报告仅包含耗时与计数。</p>'+
+  }else html+='<p class="data-size-note">尚无云端细分计时。'+(pages.some(page=>page.failed&&!page.status)?'数据请求未收到可用响应，无法判断云端是否已执行完成。':pages.some(page=>page.serverTimingRequested)?'网页已请求细分，但当前响应没有提供；请核对网页共享设置中的云函数地址，以及该地址触发的函数版本是否已部署发布。':'本次尚未完成携带计时标记的数据请求。')+'当前仍可测量浏览器端请求与处理耗时。</p>';
+  html+='<p class="data-size-note">本报告只测本次启动，不会重新拉取数据。云端读取流程包含其缩进子项，不要重复相加；并行分区的累计耗时也不能与整体耗时直接相加。请求耗时包含网络和网关等，云函数内部计时不含进程启动与排队。渲染计时是同步调用耗时，不代表浏览器完成绘制的时间；不含 HTML 文件下载。数据大小为响应 JSON 的 UTF-8 字节数，非压缩网络流量。复制报告仅包含耗时、计数与固定错误分类，不含原始报错正文。</p>'+
     '<div class="modal-actions"><button class="btn" onclick="copyLoadingTimingReport()">复制耗时报告</button><button class="btn" onclick="closeLoadingTimingDialog()">关闭</button></div><div id="loading-timing-copy-status" role="status"></div></div>';
   overlay.innerHTML=html;
 }
@@ -9092,7 +9187,6 @@ async function copyLoadingTimingReport() {
     if(node){node.innerHTML='<div>请手动复制以下报告：</div><textarea readonly style="width:100%;height:160px"></textarea>';const area=node.querySelector('textarea');area.value=text;area.select();}
   }
 }
-
 // END LOADING TIMING
 
 // === Init ===
