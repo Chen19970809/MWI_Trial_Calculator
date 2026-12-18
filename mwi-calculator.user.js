@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.1.6
+// @version      0.1.7
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -596,19 +596,53 @@
             const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(data)));
             return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
         }
+        // 新版网络剪切板压缩传输；旧版 JSON 配置仍可直接导入。
+        static maxConfigChars = 16 * 1024 * 1024;
+        static maxPackedChars = 2 * 1024 * 1024;
+        static getCompressionCodec() {
+            if (typeof LZString === 'undefined' || typeof LZString.compressToBase64 !== 'function'
+                || typeof LZString.decompressFromBase64 !== 'function') {
+                throw new Error('压缩组件未加载，请刷新游戏或检查脚本依赖后重试');
+            }
+            return LZString;
+        }
         static async pack(data, characterID) {
             const clean = this.validate(data);
             const text = JSON.stringify({ format: 'MWI_CALCULATOR_CONFIG', version: 1, source: { characterID, server: location.hostname, exportedAt: new Date().toISOString() }, data: clean, sha256: await this.digest(clean) });
-            if (text.length > 2 * 1024 * 1024) throw new Error('配置超过2MB，请精简后再导出');
-            return text;
+            if (text.length > this.maxConfigChars) throw new Error('配置原文过大，请减少预设或物品后再导出（上限 ' + this.maxConfigChars + ' 字符）');
+            const packed = JSON.stringify({ format: 'MWI_CALCULATOR_CONFIG_COMPRESSED', version: 1,
+                encoding: 'lz-string-base64', originalLength: text.length,
+                content: this.getCompressionCodec().compressToBase64(text) });
+            if (packed.length > this.maxPackedChars) throw new Error('压缩后的配置仍过大，请减少预设或物品后再导出（上限 ' + this.maxPackedChars + ' 字符）');
+            return packed;
         }
         static async unpack(text) {
-            if (!text || text.length > 2 * 1024 * 1024) throw new Error('剪切板内容为空或过大');
+            if (typeof text !== 'string') throw new Error('剪切板文字格式异常，请核对地址和导出内容');
+            if (!text.trim()) throw new Error('读取到的剪切板文字为空，请核对地址、密码并重新导出');
+            if (text.length > this.maxConfigChars) throw new Error('剪切板原文超过导入上限，请在来源设备更新脚本后重新压缩导出（上限 ' + this.maxConfigChars + ' 字符）');
             let payload;
-            try { payload = JSON.parse(text); } catch (_) { throw new Error('剪切板文字不是有效配置，请确认已从计算器导出'); }
+            try { payload = JSON.parse(text.trim()); } catch (_) { throw new Error('剪切板文字不是有效配置，请确认已从计算器导出'); }
+            const compressed = payload?.format === 'MWI_CALCULATOR_CONFIG_COMPRESSED';
+            if (compressed) {
+                if (payload.version !== 1 || payload.encoding !== 'lz-string-base64') throw new Error('压缩配置版本不兼容，请更新计算器脚本');
+                if (text.length > this.maxPackedChars) throw new Error('压缩配置超过导入上限，请精简后重新导出');
+                if (!Number.isSafeInteger(payload.originalLength) || payload.originalLength <= 0
+                    || payload.originalLength > this.maxConfigChars) throw new Error('压缩配置的原文长度无效或过大');
+                if (typeof payload.content !== 'string' || !payload.content.length || payload.content.length % 4 !== 0
+                    || !/^[A-Za-z0-9+/]+={0,3}$/.test(payload.content)) throw new Error('压缩配置不完整或已损坏，请重新导出');
+                const codec = this.getCompressionCodec();
+                let decoded;
+                try { decoded = codec.decompressFromBase64(payload.content); }
+                catch (_) { throw new Error('压缩配置解压失败，请重新导出'); }
+                if (typeof decoded !== 'string' || decoded.length !== payload.originalLength)
+                    throw new Error('压缩配置解压后长度不一致，内容可能已被截断，请重新导出');
+                try { payload = JSON.parse(decoded); }
+                catch (_) { throw new Error('解压后的配置格式无效，请重新导出'); }
+            }
             if (payload?.format !== 'MWI_CALCULATOR_CONFIG' || payload.version !== 1 || !MWI_Calculator_Calculator.normalizeCharacterID(payload.source?.characterID)) throw new Error('不是此计算器支持的完整配置或版本不兼容');
             if (typeof payload.sha256 !== 'string' || payload.sha256 !== await this.digest(payload.data)) throw new Error('配置完整性校验失败，当前数据未更改');
-            return { source: payload.source, data: this.validate(payload.data) };
+            return { source: payload.source, data: this.validate(payload.data),
+                compressed, transferBytes: new TextEncoder().encode(text).length };
         }
         static merge(local, incoming) {
             const union = (a, b, key) => {
@@ -695,7 +729,7 @@
                 label.appendChild(input);
             }
             const note = document.createElement('div');
-            note.textContent = mode === 'export' ? '保存目标清单、分类、展开状态、自定义预设和已应用预设。确定后覆盖该剪切板的文字，保留文件。未设密码时会使用所填密码保护地址。' : '读取后可选择合并、覆盖或取消。合并保留本地已有同名物品和预设，覆盖还原整份配置。';
+            note.textContent = mode === 'export' ? '保存目标清单、分类、展开状态、自定义预设和已应用预设。确定后覆盖该剪切板的文字，保留文件。未设密码时会使用所填密码保护地址。' : '自动识别压缩配置和旧版配置，无需复制全文。读取后可选择合并、覆盖或取消。合并保留本地同名项，覆盖还原整份配置。';
             note.style.cssText = 'margin:12px 0;color:#bac9e6;font-size:12px';
             const status = document.createElement('div'); status.setAttribute('role', 'status'); status.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0;color:#f5d18c';
             const actions = document.createElement('div'); actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
@@ -729,16 +763,23 @@
                         const text = await this.pack(this.capture(), id);
                         guard();
                         await this.upload(destination, secret, text, guard, controller.signal);
-                        status.textContent = '导出成功。请在另一台设备使用相同地址和密码导入。';
+                        const packedBytes = new TextEncoder().encode(text).length;
+                        const packedSize = packedBytes < 1024 ? packedBytes + ' B' : (packedBytes / 1024).toFixed(2) + ' KB';
+                        status.textContent = '导出成功。压缩后数据大小：' + packedSize + '。请在另一台设备更新计算器脚本，再使用相同地址和密码导入。';
                     } else {
                         const board = await this.read(destination, secret, controller.signal);
                         const payload = await this.unpack(board.text_content);
                         guard();
-                        const choice = await c.showImportModeDialog(payload.source.characterID);
-                        if (!choice) { status.textContent = '已取消导入，当前配置未更改。'; return; }
+                        const size = payload.transferBytes < 1024
+                            ? payload.transferBytes + ' B'
+                            : (payload.transferBytes / 1024).toFixed(2) + ' KB';
+                        const sizeNote = (payload.compressed ? '压缩数据大小：' : '旧版未压缩数据大小：') + size;
+                        status.textContent = sizeNote + '，校验通过，请选择导入方式。';
+                        const choice = await c.showImportModeDialog(payload.source.characterID, sizeNote);
+                        if (!choice) { status.textContent = sizeNote + '。已取消导入，当前配置未更改。'; return; }
                         guard();
                         this.apply(payload.data, choice, guard);
-                        status.textContent = choice === 'overwrite' ? '覆盖导入成功，已还原剪切板配置。' : '合并导入成功，已保留本地同名项并新增缺少项。';
+                        status.textContent = sizeNote + '。' + (choice === 'overwrite' ? '覆盖导入成功，已还原剪切板配置。' : '合并导入成功，已保留本地同名项并新增缺少项。');
                     }
                     cancel.textContent = '关闭';
                 } catch (error) { if (!controller.signal.aborted) status.textContent = error.message || '操作失败，当前配置未更改'; }
@@ -1069,15 +1110,15 @@
          }
 
         // 导入方式选择弹窗，resolve('merge' | 'overwrite' | null)
-        static showImportModeDialog(sourceID) {
+        static showImportModeDialog(sourceID, sizeNote = '') {
             return new Promise(resolve => {
                 const finish = value => { overlay.remove(); resolve(value); };
                 const overlay = document.createElement('div');
                 overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
                 const box = this.createImportDialogBox();
                 const text = document.createElement('div');
-                text.style.cssText = 'margin-bottom:12px';
-                text.textContent = `将角色 ${sourceID} 的清单导入到当前角色 ${this.activeCharacterID}：`;
+                text.style.cssText = 'margin-bottom:12px;white-space:pre-line';
+                text.textContent = (sizeNote ? sizeNote + '\n' : '') + `将角色 ${sourceID} 的清单导入到当前角色 ${this.activeCharacterID}：`;
                 const btnRow = document.createElement('div');
                 btnRow.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap';
                 const mkBtn = (label, bg, title, value) => {
