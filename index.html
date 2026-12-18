@@ -953,6 +953,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn" id="btn-data-size" onclick="showDataSizeDialog()">数据大小</button>
     <button class="btn" id="btn-open-team-doc" onclick="openTeamDoc()" title="">打开组队文档</button>
     <button class="btn" id="btn-update-levels" onclick="updateLevelsFromCsv()" style="display:none" title="">更新等级</button>
+    <button class="btn" id="btn-export-levels" onclick="exportLevelsCsv()" style="display:none" title="导出所有成员的17项等级；缺失等级留空">导出等级</button>
     <button class="btn" id="btn-fine-tune" onclick="fineTuneCalculation()">微调计算</button>
     <button class="btn btn-primary" id="btn-calculate" onclick="calculateWithProgress()">计算最优分配</button>
   </div>
@@ -6787,6 +6788,7 @@ function updateStaticText() {
     lvBtn.style.display = isGuildLeader() ? '' : 'none';
   }
   const fineTuneButton=document.getElementById('btn-fine-tune');
+  const exportLevelsButton=document.getElementById('btn-export-levels');if(exportLevelsButton)exportLevelsButton.style.display=isGuildLeader()?'':'none';
   if(fineTuneButton){fineTuneButton.textContent=t('fineTune');fineTuneButton.title=t('fineTuneTitle');}
   document.getElementById('btn-calculate').textContent = t('calculate');
   if(lifeCalculationJob)setLifeCalculationProgress(lifeCalculationJob,lifeCalculationJob.progress);
@@ -7944,6 +7946,27 @@ function parseCsvLine(line) {
 }
 
 // 会长端顶栏「更新等级」按钮：选 CSV 文件 → 按角色名更新成员 levels 与 houseRoomLevels。
+function exportLevelsCsv() {
+  if(!isGuildLeader()){alert(t('leaderOnly'));return;}
+  const members=state.members || [];
+  if(!members.length){alert(t('addMembersFirst'));return;}
+  const keys=SKILL_KEYS.concat(['stamina','intelligence','attack','defense','melee','ranged','magic']);
+  const escape=value=>/[",\r\n]/.test(String(value))?'"'+String(value).replace(/"/g,'""')+'"':String(value);
+  const rows=[['角色名',...keys]];
+  for(const person of members){
+    const snapshot=plannerLoadoutSnapshot(person),skills=new Map((snapshot?.skills || []).map(skill=>[String(skill.id || '').replace('/skills/',''),skill.level]));
+    rows.push([person.name || '',...keys.map((key,index)=>{
+      const value=index<SKILL_KEYS.length?person.levels?.[index]:skills.get(key);
+      return value!==null && value!==undefined && value!=='' && Number.isFinite(Number(value)) && Number(value)>=0?Math.floor(Number(value)):'';
+    })]);
+  }
+  const csv='\uFEFF'+rows.map(row=>row.map(escape).join(',')).join('\r\n')+'\r\n';
+  const date=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const name='MWI_'+String(state.guild || '公会').replace(/[\\/:*?"<>|]/g,'_')+'_'+members.length+'人_'+date+'.csv';
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');
+  link.href=url;link.download=name;document.body.appendChild(link);
+  try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+}
 function updateLevelsFromCsv() {
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
   const input = document.createElement('input');
