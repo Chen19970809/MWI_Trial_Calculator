@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.1.7
+// @version      0.1.8
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -235,27 +235,35 @@
         }
     }
     class DisplayItem {
+        // 符石仅包含三种核心和七种灵珠，避免把其他以 _orb 结尾的物品归入此类。
+        static talismanItems = new Set([
+            '/items/basic_talisman_core',
+            '/items/reshaping_orb',
+            '/items/reforging_orb',
+            '/items/focus_orb',
+            '/items/advanced_talisman_core',
+            '/items/mutation_orb',
+            '/items/exchange_orb',
+            '/items/expert_talisman_core',
+            '/items/attunement_orb',
+            '/items/binding_orb',
+        ]);
+        // 目标、缺口、详情和按分类批量添加共用同一套规则。
+        static getCategoryHrid(itemHrid) {
+            if (DisplayItem.talismanItems.has(itemHrid)) return '/item_categories/talisman';
+            if (itemHrid.endsWith('_refinement_shard')) return '/item_categories/refinement';
+            if ([...MWI_Calculator_ActionDetailPlus.processableItemMap.values()].includes(itemHrid)) return '/item_categories/materials';
+            if (itemHrid.endsWith('_tea')) return '/item_categories/tea';
+            if (itemHrid.endsWith('_coffee')) return '/item_categories/coffee';
+            return MWI_Calculator.initClientData?.itemDetailMap?.[itemHrid].categoryHrid;
+        }
         constructor(itemHrid, count) {
             this.itemHrid = itemHrid;
             this.count = count;
             this.initDisplayProperties();
         }
         initDisplayProperties() {
-            if (this.itemHrid.endsWith('_refinement_shard')) {
-                this.categoryHrid = '/item_categories/refinement';
-            }
-            else if ([...MWI_Calculator_ActionDetailPlus.processableItemMap.values()].includes(this.itemHrid)) {
-                this.categoryHrid = '/item_categories/materials';
-            }
-            else if (this.itemHrid.endsWith('_tea')) {
-                this.categoryHrid = '/item_categories/tea';
-            }
-            else if (this.itemHrid.endsWith('_coffee')) {
-                this.categoryHrid = '/item_categories/coffee';
-            }
-            else {
-                this.categoryHrid = MWI_Calculator.initClientData?.itemDetailMap?.[this.itemHrid].categoryHrid;
-            }
+            this.categoryHrid = DisplayItem.getCategoryHrid(this.itemHrid);
             this.displayName = MWI_Calculator_I18n.getItemName(this.itemHrid);
             this.iconHref = MWI_Calculator_Utils.getIconHrefByItemHrid(this.itemHrid);
             this.sortIndex = MWI_Calculator_Utils.getSortIndexByItemHrid(this.itemHrid);
@@ -2157,21 +2165,8 @@
             const key = this.getPresetsStorageKey();
             if (!key) return false;
             try {
-                // 从未保存过预设（键不存在）时写入 BUILTIN_PRESETS 并立即落盘锁定，
-                // 避免之后用户清空预设又被内置模板还原。
-                if (GM_getValue(key, null) == null) {
-                    for (const preset of this.BUILTIN_PRESETS || []) {
-                        if (!preset || typeof preset.name !== 'string' || !preset.name) continue;
-                        if (!Array.isArray(preset.items)) continue;
-                        const items = preset.items
-                            .filter(item => item && typeof item.itemHrid === 'string' && Number.isFinite(item.count))
-                            .map(item => ({ itemHrid: item.itemHrid, count: item.count }));
-                        if (items.length > 0) this.presetMap.set(preset.name, { items, alertRatio: this.normalizeAlertRatio(preset.alertRatio) });
-                    }
-                    if (this.presetMap.size > 0) this.savePresets();
-                    return this.presetMap.size > 0;
-                }
-                const loaded = JSON.parse(GM_getValue(key, '[]'));
+                const saved = GM_getValue(key, null);
+                const loaded = saved == null ? [] : JSON.parse(saved);
                 if (!Array.isArray(loaded)) return false;
                 for (const preset of loaded) {
                     if (!preset || typeof preset.name !== 'string' || !preset.name) continue;
@@ -2182,6 +2177,25 @@
                         items.push({ itemHrid: item.itemHrid, count: item.count });
                     }
                     this.presetMap.set(preset.name, { items, alertRatio: this.normalizeAlertRatio(preset.alertRatio) });
+                }
+                // 旧模板只在首次使用时写入。带 seedId 的新模板按角色补一次，
+                // 等当前服务器具备所需物品后再添加，保留同名预设及后续删除操作。
+                const seedKey = key + '_BuiltinPresetIds';
+                const installed = new Set(GM_getValue(seedKey, []));
+                const previousSize = installed.size;
+                const itemMap = MWI_Calculator.initClientData?.itemDetailMap;
+                for (const preset of this.BUILTIN_PRESETS || []) {
+                    if (preset.seedId) {
+                        if (installed.has(preset.seedId) || !preset.items.every(item => itemMap?.[item.itemHrid])) continue;
+                        installed.add(preset.seedId);
+                    } else if (saved != null) continue;
+                    if (this.presetMap.has(preset.name)) continue;
+                    const items = preset.items.map(item => ({ ...item }));
+                    this.presetMap.set(preset.name, { items, alertRatio: this.normalizeAlertRatio(preset.alertRatio) });
+                }
+                if (saved == null || installed.size !== previousSize) {
+                    if (!this.savePresets()) return false;
+                    if (installed.size !== previousSize) GM_setValue(seedKey, [...installed]);
                 }
                 return true;
             }
@@ -3335,23 +3349,9 @@
             const itemDetailMap = MWI_Calculator.initClientData?.itemDetailMap;
             if (!itemDetailMap) return;
             let addedCount = 0;
-            Object.entries(itemDetailMap).forEach(([itemHrid, detail]) => {
+            Object.keys(itemDetailMap).forEach(itemHrid => {
                 if (!itemHrid.startsWith('/items/')) return;
-                // 与 DisplayItem 保持一致：精炼碎片、加工产物、茶和咖啡特殊归类
-                let itemCategoryHrid = detail?.categoryHrid;
-                if (itemHrid.endsWith('_refinement_shard')) {
-                    itemCategoryHrid = '/item_categories/refinement';
-                }
-                else if ([...(MWI_Calculator_ActionDetailPlus.processableItemMap ?? new Map()).values()].includes(itemHrid)) {
-                    itemCategoryHrid = '/item_categories/materials';
-                }
-                else if (itemHrid.endsWith('_tea')) {
-                    itemCategoryHrid = '/item_categories/tea';
-                }
-                else if (itemHrid.endsWith('_coffee')) {
-                    itemCategoryHrid = '/item_categories/coffee';
-                }
-                if (itemCategoryHrid !== categoryHrid) return;
+                if (DisplayItem.getCategoryHrid(itemHrid) !== categoryHrid) return;
                 const item = MWI_Calculator_Calculator.targetItemsMap.get(itemHrid);
                 if (item) {
                     item.count += count;
@@ -3365,18 +3365,21 @@
             if (addedCount > 0) MWI_Calculator_Calculator.saveAndScheduleRender();
         }
         // 「开箱-X宝箱」虚拟物品检索候选（缓存，语言切换时重建）。
-        // 返回 [{hrid, chestHrid, name}]；原宝箱 hrid 反查失败的条目跳过。
+        // 返回 [{hrid, chestHrid, name}]；仅列出当前服务器已有的宝箱。
         static getChestOpenCandidates() {
             const lang = MWI_Calculator_I18n.getGameLanguage();
             if (this.chestOpenCandidates?.lang === lang) return this.chestOpenCandidates.list;
+            const items = MWI_Calculator.initClientData?.itemDetailMap;
+            if (!items) return [];
             const zh = MWI_Calculator_I18n.isChinese();
             const list = [];
             for (const def of this.getTokenChestDefs()) {
-                const chestHrid = MWI_Calculator_I18n.getHridByName(def.chest[0], 'itemNames')
-                    || MWI_Calculator_I18n.getHridByName(def.chest[1], 'itemNames');
-                if (!chestHrid) continue;
+                const chestHrid = items[def.chestHrid] ? def.chestHrid
+                    : MWI_Calculator_I18n.getHridByName(def.chest[0], 'itemNames')
+                        || MWI_Calculator_I18n.getHridByName(def.chest[1], 'itemNames');
+                if (!chestHrid || !items[chestHrid]) continue;
                 const chestName = MWI_Calculator_I18n.getItemName(chestHrid);
-                const baseName = chestName && chestName !== chestHrid ? chestName : def.chest[0];
+                const baseName = chestName && chestName !== chestHrid ? chestName : def.chest[zh ? 0 : 1];
                 list.push({
                     hrid: '/open_chests/' + chestHrid.split('/').pop(),
                     chestHrid,
@@ -4426,33 +4429,47 @@
             details.hidden = sorted.length === 0;
         }
         //#region 特殊物品跳转规则（代币/精炼碎片、降级/继承、糖→熊）
-        // 四种代币和四种精炼碎片的宝箱映射，同时用于跳转和数量折算。
+        // 代币和精炼碎片的宝箱映射，供开箱搜索、跳转和数量折算共用。
         static getTokenChestDefs() {
             this.tokenChestDefs ||= [
                 { token: ['奇幻代币', 'Chimerical Token'], chest: ['奇幻宝箱', 'Chimerical Chest'], perChest: 462, perChestMax: 726 },
                 { token: ['阴森代币', 'Sinister Token'], chest: ['阴森宝箱', 'Sinister Chest'], perChest: 487.5, perChestMax: 767  },
                 { token: ['秘法代币', 'Enchanted Token'], chest: ['秘法宝箱', 'Enchanted Chest'], perChest: 487.5, perChestMax: 847  },
                 { token: ['海盗代币', 'Pirate Token'], chest: ['海盗宝箱', 'Pirate Chest'], perChest: 487.5, perChestMax: 877  },
+                { token: ['星座代币', 'Constellation Token'], chest: ['星座宝箱', 'Constellation Chest'], perChest: 487.5, useDropTable: true },
                 { token: ['阴森精炼碎片', 'Sinister Refinement Shard'], chest: ['阴森精炼宝箱', 'Sinister Refinement Chest'], perChest: 1.875, perChestMax: 1.875  },
                 { token: ['奇幻精炼碎片', 'Chimerical Refinement Shard'], chest: ['奇幻精炼宝箱', 'Chimerical Refinement Chest'], perChest: 1.875, perChestMax: 1.875  },
                 { token: ['秘法精炼碎片', 'Enchanted Refinement Shard'], chest: ['秘法精炼宝箱', 'Enchanted Refinement Chest'], perChest: 1.875, perChestMax: 1.875  },
                 { token: ['海盗精炼碎片', 'Pirate Refinement Shard'], chest: ['海盗精炼宝箱', 'Pirate Refinement Chest'], perChest: 1.875, perChestMax: 1.875  },
+                { token: ['星座精炼碎片', 'Constellation Refinement Shard'], chest: ['星座精炼宝箱', 'Constellation Refinement Chest'], perChest: 1.875, useDropTable: true },
             ].map(def => ({ ...def,
                 tokenHrid: '/items/' + def.token[1].toLowerCase().replaceAll(' ', '_'),
                 chestHrid: '/items/' + def.chest[1].toLowerCase().replaceAll(' ', '_')
             }));
             return this.tokenChestDefs;
         }
+        // 同一物品可同时出现在必掉和额外掉落中，按各条概率累加期望产量。
+        static getChestAverageYield(def) {
+            const drops = MWI_Calculator.initClientData?.openableLootDropMap?.[def.chestHrid];
+            if (!Array.isArray(drops)) return def.perChest;
+            let average = 0;
+            for (const drop of drops) {
+                if (drop.itemHrid !== def.tokenHrid) continue;
+                average += drop.dropRate * (Number(drop.minCount) + Number(drop.maxCount)) / 2;
+            }
+            return Number.isFinite(average) && average > 0 ? average : def.perChest;
+        }
         // 代币/精炼碎片 → 宝箱映射（含每箱折合数量），非映射物品返回 null。
         static getTokenChestPair(itemHrid) {
             this.tokenChestCache ||= new Map();
             if (this.tokenChestCache.has(itemHrid)) return this.tokenChestCache.get(itemHrid);
-            // 优先匹配稳定 ID，覆盖全部四种代币和四种精炼碎片，不依赖当前语言。
+            // 优先匹配稳定 ID，不依赖当前语言。
             const defs = this.getTokenChestDefs();
             const def = defs.find(d => d.tokenHrid === itemHrid)
                 || defs.find(d => d.token.includes(MWI_Calculator_I18n.getItemName(itemHrid)));
             const pair = def ? { chestHrid: def.chestHrid,
-                perChest: def.perChest, perChestMax: def.perChestMax } : null;
+                perChest: def.useDropTable ? this.getChestAverageYield(def) : def.perChest,
+                perChestMax: def.perChestMax } : null;
             this.tokenChestCache.set(itemHrid, pair);
             return pair;
         }
@@ -5067,8 +5084,7 @@
     // ── 内置预设模板（按需增删）────────────────────────────────
     // 格式：{ name: 预设名, items: [{ itemHrid: '/items/xxx', count: 数量 }],
     //        alertRatio: 预警比例（0~1 小数，可选，缺省按 0 处理） }
-    // 仅当该角色「从未保存过预设」时自动写入；写入后与普通预设无异，
-    // 可改名/修改/删除，清空后也不会被刷新还原。
+    // 默认只给新角色写入。填写唯一且固定的 seedId 可给已有角色也补一次。
 
     MWI_Calculator_Calculator.BUILTIN_PRESETS = [
         {
@@ -5112,6 +5128,32 @@
                 { itemHrid: '/items/griffin_chaps', count: 1 },
             ],
         },
+        {
+            seedId: 'talisman-belt',
+            name: '新版本腰带预设',
+            alertRatio: 0,
+            items: [
+                { itemHrid: '/items/talisman_belt', count: 1 },
+                { itemHrid: '/items/basic_talisman_core', count: 6 },
+            ],
+        },
+        {
+            seedId: 'dragon-belt',
+            name: '腰带进阶',
+            alertRatio: 0,
+            items: [
+                { itemHrid: '/items/dragon_belt', count: 1 },
+                { itemHrid: '/items/advanced_talisman_core', count: 1 },
+            ],
+        },
+        {
+            seedId: 'two-mod-talisman',
+            name: '两词条符石x1',
+            alertRatio: 0,
+            items: [
+                { itemHrid: '/items/basic_talisman_core', count: 6 },
+            ],
+        },
     ];
     MWI_Calculator_Calculator.houseAcquisitionMode = 'craft';
     MWI_Calculator_Calculator.materialPlanningMode = 'redundant';
@@ -5134,6 +5176,7 @@
         '/item_categories/drink',
         '/item_categories/ability_book',
         '/item_categories/equipment',
+        '/item_categories/talisman',
         '/item_categories/materials',
         '/item_categories/resource'
     ];
@@ -6020,13 +6063,58 @@
         static getSortIndexByHouseRoomHrid(hrid) {
             return (MWI_Calculator.initClientData?.houseRoomDetailMap?.[hrid]?.sortIndex || 0) - 9999;
         }
+        // 每个页面单独识别游戏正在使用的图标库，不跨服缓存版本号。
+        static spriteUrls = {};
+        static registerSprite(href) {
+            if (typeof href !== 'string' || !href.includes('_sprite')) return;
+            let url;
+            try { url = new URL(href, document.baseURI); }
+            catch { return; }
+            const type = url.pathname.match(/\/(items|skills|misc)_sprite(?:\.[\w-]+)?\.svg$/)?.[1];
+            if (!type || url.origin !== location.origin || this.spriteUrls[type]) return;
+            url.hash = '';
+            this.spriteUrls[type] = url.href;
+            // 清单可能晚于首批图标返回，仅补齐计算器自己的占位图标。
+            for (const use of document.querySelectorAll(`use[data-mwi-sprite="${type}"]`)) {
+                use.setAttribute('href', url.href + use.getAttribute('data-mwi-fragment'));
+                use.removeAttribute('data-mwi-sprite');
+                use.removeAttribute('data-mwi-fragment');
+            }
+        }
+        static async initializeIconSprites() {
+            const complete = () => Object.keys(this.spriteUrls).length === 3;
+            for (const use of document.querySelectorAll('[class^="GamePage"] svg use')) {
+                this.registerSprite(use.getAttribute('href') || use.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || use.getAttribute('xlink:href'));
+                if (complete()) return;
+            }
+            // 手机端或尚未打开库存时，页面可能缺少某类图标。
+            try {
+                const response = await fetch('/asset-manifest.json', { cache: 'no-cache', mode: 'same-origin' });
+                if (response.ok) {
+                    const manifest = await response.json();
+                    for (const path of Object.values(manifest.files || {})) this.registerSprite(path);
+                }
+            } catch { /* 清单不可用时，继续从游戏加载的资源识别。 */ }
+            if (complete()) return;
+            for (const entry of performance.getEntriesByType('resource')) this.registerSprite(entry.name);
+            if (complete() || typeof PerformanceObserver === 'undefined') return;
+            const observer = new PerformanceObserver(list => {
+                for (const entry of list.getEntries()) this.registerSprite(entry.name);
+                if (complete()) observer.disconnect();
+            });
+            observer.observe({ entryTypes: ['resource'] });
+        }
+        // 未识别地址时保留类型和图标名，渲染时再解析，避免缓存错误版本。
+        static getIconHref(type, hrid) {
+            return (this.spriteUrls[type] || type) + '#' + (hrid.split('/').pop() || '');
+        }
         // 获取物品图标链接
         static getIconHrefByItemHrid(itemHrid) {
-            return '/static/media/items_sprite.9c39e2ec.svg#' + (itemHrid.split('/').pop() || '');
+            return this.getIconHref('items', itemHrid);
         }
         // 获取技能图标链接
         static getIconHrefBySkillHrid(skillHrid) {
-            return '/static/media/skills_sprite.3bb4d936.svg#' + (skillHrid.split('/').pop() || '');
+            return this.getIconHref('skills', skillHrid);
         }
         // 获取房屋图标链接
         static getIconHrefByHouseRoomHrid(houseRoomHrid) {
@@ -6034,7 +6122,7 @@
         }
         // 获取杂项图标链接
         static getIconHrefByMiscHrid(hrid) {
-            return '/static/media/misc_sprite.6fa5e97c.svg#' + (hrid.split('/').pop() || '');
+            return this.getIconHref('misc', hrid);
         }
         // 创建图标SVG元素
         static createIconSvg(iconHref) {
@@ -6043,7 +6131,13 @@
             svg.setAttribute('height', '18px');
             svg.style.display = 'block';
             const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-            use.setAttributeNS('http://www.w3.org/1999/xlink', 'href', iconHref);
+            const pending = /^(items|skills|misc)(#.*)$/.exec(iconHref);
+            if (pending && !this.spriteUrls[pending[1]]) {
+                use.setAttribute('data-mwi-sprite', pending[1]);
+                use.setAttribute('data-mwi-fragment', pending[2]);
+            } else {
+                use.setAttribute('href', pending ? this.spriteUrls[pending[1]] + pending[2] : iconHref);
+            }
             svg.appendChild(use);
             return svg;
         }
@@ -6094,6 +6188,8 @@
                         return MWI_Calculator_I18n.isChinese() ? '材料' : 'Materials';
                     case '/item_categories/refinement':
                         return MWI_Calculator_I18n.isChinese() ? '精炼' : 'Refinement';
+                    case '/item_categories/talisman':
+                        return MWI_Calculator_I18n.isChinese() ? '符石' : 'Talismans';
                 }
             }
             const resources = MWI_Calculator.gameObject?.props?.i18n?.options?.resources || {};
@@ -6460,6 +6556,7 @@
                 console.error("[MWI_Calculator] 初始化失败");
                 return;
             }
+            MWI_Calculator_Utils.initializeIconSprites();
             MWI_Calculator_Calculator.prepareCharacterSession(MWI_Calculator_Calculator.getSessionCharacterID());
             MWI_Calculator.initialized = true;
             MWI_Calculator_ActionDetailPlus.initialize();
