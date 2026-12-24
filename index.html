@@ -1417,10 +1417,10 @@ const I18N = {
     estFinalScore:'当前累积分数/当前共需分数', estFinalScoreTip:'当前累积分数：此人累加到当前级贡献的分数\n当前共需分数：累加到当前目标等级所需的分数',
     levelAboveTarget:'等级高于目标', levelBelowTarget:'等级低于目标',
     lvTip:'基础等级 {base}（成员技能等级）\n+ 公会建筑等级加成 {building} 级\n= 有效等级 {eff}\n（装备 {equip} / 成就 {achievement} / Buff 房屋{buffHouse}/全服{buffServer}/其他{buffOther} / 全局 {global} / 神龛 {shrine} 的等级加成已移出，不计入有效等级）',
-    srTip:'等级差 = 有效等级 {effLv} − 目标等级 {targetLv} = {delta}（{cmp}，每级 {adjPct}%）\n等级成功率加成 = {delta} × {adjPct}% = {levelAdj}%\n额外成功率加成 = {successBonus}%（装备 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n基础成功率 = {basePct}%\n最终成功率 = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → 限制后 {pct}%',
+    srTip:'等级差 = 有效等级 {effLv} − 目标等级 {targetLv} = {delta}（{cmp}，每级 {adjPct}%）\n等级成功率加成 = {delta} × {adjPct}% = {levelAdj}%\n挑战成功率及Buff加成 = {successBonus}%（装备挑战属性 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n基础成功率 = {basePct}%\n最终成功率 = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → 限制后 {pct}%',
     wpTip:'有效等级 {effLv} × (1 + 效率加成 {efficiencyBonus}%)\n= {effLv} × {effMult} = {raw}\n向下取整 = {workP}\n效率加成来源：装备 {equip}% / 成就 {achievement}% / 房屋 {buffHouse}% / 全局 {global}% / 建筑 {building}% / 神龛·力量 {shrine}%',
     speedTip:'单次速度 = 基础时间 {baseSec} 秒 ÷ (1 + 速度加成 {speedBonus}%)\n= {baseSec} ÷ {speedMult} = {actionSeconds} 秒\n速度加成来源：装备 {equip}% / 成就 {achievement}% / 房屋 {buffHouse}% / 全局 {global}% / 建筑 {building}% / 神龛·节奏 {shrine}%',
-    dpTip:'双倍概率 = {gatheringBonus}%（装备 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n限制在 0% ~ 100% 之间 = {pct}%',
+    dpTip:'双倍进度概率（采集加成＋装备挑战双倍）= {gatheringBonus}%（装备 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n限制在 0% ~ 100% 之间 = {pct}%',
     trial:'试炼', language:'中/EN', theme:'🌙',
     skillLabels:['挤奶','采摘','伐木','奶酪锻造','制作','缝纫','烹饪','冲泡','炼金','强化'],
     equipLabels:['主手','副手','头部','身体','手部','腿部','脚部','项链','耳环','戒指','袋子','背部','挤奶工具','采摘工具','伐木工具','奶酪锻造工具','制作工具','缝纫工具','烹饪工具','冲泡工具','炼金工具','强化工具'],
@@ -1582,10 +1582,10 @@ const I18N = {
     estFinalScore:'Cumulative/Total needed', estFinalScoreTip:'Cumulative score: this person\'s cumulative contribution up to the current level\nTotal needed: total points required up to the current target level',
     levelAboveTarget:'level above target', levelBelowTarget:'level below target',
     lvTip:'Base level {base} (member skill level)\n+ Guild building level bonus {building} lv\n= Effective level {eff}\n(Equipment {equip} / achievement {achievement} / buff house{buffHouse}/server{buffServer}/other{buffOther} / global {global} / shrine {shrine} level bonuses are excluded from effective level)',
-    srTip:'Level delta = effective level {effLv} − target level {targetLv} = {delta} ({cmp}, {adjPct}% per level)\nLevel success bonus = {delta} × {adjPct}% = {levelAdj}%\nExtra success bonus = {successBonus}% (equipment {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nBase success rate = {basePct}%\nFinal success rate = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → capped {pct}%',
+    srTip:'Level delta = effective level {effLv} − target level {targetLv} = {delta} ({cmp}, {adjPct}% per level)\nLevel success bonus = {delta} × {adjPct}% = {levelAdj}%\nChallenge success and buffs = {successBonus}% (equipment challenge {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nBase success rate = {basePct}%\nFinal success rate = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → capped {pct}%',
     wpTip:'Effective level {effLv} × (1 + efficiency bonus {efficiencyBonus}%)\n= {effLv} × {effMult} = {raw}\nfloor = {workP}\nEfficiency sources: equipment {equip}% / achievement {achievement}% / house {buffHouse}% / global {global}% / building {building}% / shrine·Power {shrine}%',
     speedTip:'Action time = base {baseSec}s ÷ (1 + speed bonus {speedBonus}%)\n= {baseSec} ÷ {speedMult} = {actionSeconds}s\nSpeed sources: equipment {equip}% / achievement {achievement}% / house {buffHouse}% / global {global}% / building {building}% / shrine·Tempo {shrine}%',
-    dpTip:'Double chance = {gatheringBonus}% (equipment {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nClamped to 0% ~ 100% = {pct}%',
+    dpTip:'Double progress chance (gathering + challenge equipment) = {gatheringBonus}% (equipment {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nClamped to 0% ~ 100% = {pct}%',
     trial:'Trial', language:'中/EN', theme:'☀️',
     skillLabels:['Milking','Foraging','Woodcutting','Cheesesmithing','Crafting','Tailoring','Cooking','Brewing','Alchemy','Enhancing'],
     equipLabels:['Main Hand','Off Hand','Head','Body','Hands','Legs','Feet','Necklace','Earring','Ring','Pouch','Back','Milking Tool','Foraging Tool','Woodcutting Tool','Cheesesmithing Tool','Crafting Tool','Tailoring Tool','Cooking Tool','Brewing Tool','Alchemy Tool','Enhancing Tool'],
@@ -1605,7 +1605,7 @@ const EQUIP_TYPES = ['主手','副手','头部','身体','手部','腿部','脚�
 const TOOL_SKILL_MAP = {'挤奶工具':'milking','采摘工具':'foraging','伐木工具':'woodcutting','奶酪锻造工具':'cheesesmithing','制作工具':'crafting','缝纫工具':'tailoring','烹饪工具':'cooking','冲泡工具':'brewing','炼金工具':'alchemy','强化工具':'enhancing'};
 const ITEM_LOCATION_TO_SLOT = {'/item_locations/main_hand':'主手','/item_locations/two_hand':'主手','/item_locations/off_hand':'副手','/item_locations/head':'头部','/item_locations/body':'身体','/item_locations/hands':'手部','/item_locations/legs':'腿部','/item_locations/feet':'脚部','/item_locations/neck':'项链','/item_locations/earrings':'耳环','/item_locations/ring':'戒指','/item_locations/pouch':'袋子','/item_locations/back':'背部','/item_locations/milking_tool':'挤奶工具','/item_locations/foraging_tool':'采摘工具','/item_locations/woodcutting_tool':'伐木工具','/item_locations/cheesesmithing_tool':'奶酪锻造工具','/item_locations/crafting_tool':'制作工具','/item_locations/tailoring_tool':'缝纫工具','/item_locations/cooking_tool':'烹饪工具','/item_locations/brewing_tool':'冲泡工具','/item_locations/alchemy_tool':'炼金工具','/item_locations/enhancing_tool':'强化工具'};
 const TRIAL_DURATION = 3600, START_LV = 100, LV_PER_PASS = 10, COUNT_INFLATION = 0.01;
-const BASE_ACTION_SEC = 10, SUCCESS_BASE = 0.80, SUCCESS_BELOW = 0.01, SUCCESS_ABOVE = 0.005, SUCCESS_MIN = 0.05;
+const BASE_ACTION_SEC = 10, SUCCESS_BASE = 0.70, SUCCESS_BELOW = 0.01, SUCCESS_ABOVE = 0.005, SUCCESS_MIN = 0.05;
 // 展示设置第二行：战斗试炼下拉的可选图标（对应 SVG symbol id：刺猬/虫群/变色龙/水母/獾）。
 const BATTLE_TRIAL_ICONS = ['hedgehog', 'swarm', 'chameleon', 'jellyfish', 'badger'];
 // 战斗技能图标（id = SVG symbol id；name 仅供 tooltip，与 symbol data-name 一致）。来源：试炼显示在游戏内脚本。
@@ -2613,7 +2613,7 @@ function computeMemberBonuses(equipment) {
     if (skill) {
       b[skill].speedBonus += L*0.025;
       b[skill].efficiencyBonus += L*0.015;
-      b[skill].successBonus += L*0.005;
+
       b[skill].gatheringBonus += L*0.01;
       b[skill].skillLevelBonus += L*0.5;
     } else {
@@ -2622,6 +2622,10 @@ function computeMemberBonuses(equipment) {
       }
     }
   }
+  const wearableItemMap={};
+  for(const [slot,eq] of Object.entries(equipment))if(eq?.iconId)wearableItemMap[slot]={itemHrid:String(eq.iconId).startsWith('/items/')?eq.iconId:'/items/'+eq.iconId,enhancementLevel:eq.enhance || 0};
+  const loadout={loadout:{wearableItemMap}};
+  for(const skill of SKILL_KEYS){const computed=extractEquipmentBonusesFromLoadout(loadout,skill);b[skill].successBonus=computed.successBonus;b[skill].gatheringBonus+=computed.challengeDoubleProgressBonus || 0;}
   return b;
 }
 
@@ -2683,7 +2687,7 @@ function findLoadoutForSkill(person, skillId) {
 // 若导出数据未包含 stats（只有 itemHrid + enhancementLevel）：
 // 1) 先在 EQUIPMENT_BASE_BONUSES 中按 itemHrid 查找固定配置；
 // 2) 未命中且是生活工具（前缀+后缀）时，按 TOOL_PREFIX_BONUS × TOOL_SUFFIX_SKILL 计算。
-// 最终值 = base × (1 + getEnhancementBonusPercent(level, slot))。
+// 已知物品最终值 = base + 官方累计强化系数 × 每属性强化增量；精炼和配件不重复倍乘。
 function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
   const zero = { speedBonus:0, efficiencyBonus:0, successBonus:0, gatheringBonus:0, skillLevelBonus:0 };
   const wmap = loadoutEntry && loadoutEntry.loadout && loadoutEntry.loadout.wearableItemMap;
@@ -2692,14 +2696,18 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
   for (const [loc, slotEntry] of Object.entries(wmap)) {
     if (!slotEntry) continue;
     const stats = slotEntry.stats;
+    const localStats = calculateLifeEquipmentStats(slotEntry);
     if (stats) {
       for (const k in stats) {
         const v = Number(stats[k]);
         if (!Number.isFinite(v) || v === 0) continue;
         totals[k] = (totals[k] || 0) + v;
       }
+      // 旧快照可能只有更新前的stats：仅补缺失的挑战字段；显式0和已有字段不重复叠加。
+      if(localStats)for(const [key,value] of Object.entries(localStats))if((key.endsWith('ChallengeSuccess') || key==='skillingChallengeDoubleProgress') && !Object.prototype.hasOwnProperty.call(stats,key))totals[key]=(totals[key] || 0)+value;
       continue;
     }
+    if(localStats){for(const [key,value] of Object.entries(localStats))totals[key]=(totals[key] || 0)+value;continue;}
     // 没有 stats 时：先查固定配置表，再按生活工具前缀+后缀规则兜底
     if (!slotEntry.itemHrid) continue;
     const L = Number(slotEntry.enhancementLevel) || 0;
@@ -2716,6 +2724,7 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
     const cfg = EQUIPMENT_BASE_BONUSES['/items/' + effectiveName];
     if (cfg && cfg.base) {
       for (const [k, baseVal] of Object.entries(cfg.base)) {
+        if(k.endsWith('ChallengeSuccess') || k==='skillingChallengeDoubleProgress')continue; // 未知精炼ID不推测新挑战属性。
         const v = Number(baseVal) * (1 + enhPct) * itemMult;
         if (!Number.isFinite(v) || v === 0) continue;
         totals[k] = (totals[k] || 0) + v;
@@ -2742,8 +2751,9 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
   return {
     speedBonus:      (totals[skillId + 'Speed']      || 0) + (totals.skillingSpeed      || 0),
     efficiencyBonus: (totals[skillId + 'Efficiency'] || 0) + (totals.skillingEfficiency || 0),
-    successBonus:     totals[skillId + 'Success']    || 0,
-    gatheringBonus:  GATHERING_SKILL_IDS.has(skillId) ? (totals.gatheringQuantity || 0) : 0,
+    successBonus:     (totals[skillId + 'ChallengeSuccess'] || 0) + (totals.skillingChallengeSuccess || 0),
+    gatheringBonus:  (GATHERING_SKILL_IDS.has(skillId) ? (totals.gatheringQuantity || 0) : 0) + (totals.skillingChallengeDoubleProgress || 0),
+    challengeDoubleProgressBonus: totals.skillingChallengeDoubleProgress || 0,
     skillLevelBonus:  totals[skillId + 'Level']      || 0,
   };
 }
@@ -2898,140 +2908,2141 @@ function getEnhancementBonusPercent(enhLevel, slot) {
 
 // 装备 0 级基础加成。当导出 JSON 没有 stats 时，装备加成 = base × (1 + getEnhancementBonusPercent(level, slot))。
 // 键名与 stats 字段一致：{skillId}Speed / {skillId}Efficiency / {skillId}Success / {skillId}Level / gatheringQuantity / skillingSpeed / skillingEfficiency
+// 新版属性快照：本地shykai-test数据；神圣/星空工具与游戏截图核对。
+// 强化计算顺序核对官方 main.b45419e4.chunk.js Ir.render/Yn.getTotalBonusMultiplier。
+// 使用完整HRID的独立基础值/增量，精炼与配件加成已在数据内，不再额外倍乘。
+// 探索家4件及精炼版基础值来自用户游戏截图；+5手环验证每点累计系数增加基础值的2%。
 const EQUIPMENT_BASE_BONUSES = {
-  // 掌上监工
-  '/items/eye_watch': {
-    base: { cheesesmithingEfficiency: 0.1, craftingEfficiency: 0.1, tailoringEfficiency: 0.1 },
+  "/items/advanced_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.035
+    },
+    "enhancement": {
+      "alchemyExperience": 0.0035000000000000005
+    }
   },
-  // 厨师帽
-  '/items/red_culinary_hat': {
-    base: { cookingEfficiency: 0.1, brewingEfficiency: 0.1},
+  "/items/advanced_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.035
+    },
+    "enhancement": {
+      "brewingExperience": 0.0035000000000000005
+    }
   },
-  // 收藏家鞋
-  '/items/collectors_boots': {
-    base: { milkingEfficiency: 0.1, woodcuttingEfficiency: 0.1, foragingEfficiency: 0.1},
+  "/items/advanced_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.035
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.0035000000000000005
+    }
   },
-  // 附魔手套
-  '/items/enchanted_gloves': {
-    base: { enhancingSpeed: 0.1, alchemyEfficiency: 0.1},
+  "/items/advanced_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.035
+    },
+    "enhancement": {
+      "cookingExperience": 0.0035000000000000005
+    }
   },
-  // 贤者项链
-  '/items/philosophers_necklace': {
-    base: { skillingSpeed: 0.04, skillingEfficiency: 0.02 },
+  "/items/advanced_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.035
+    },
+    "enhancement": {
+      "craftingExperience": 0.0035000000000000005
+    }
   },
-  // 速度项链
-  '/items/necklace_of_speed': {
-    base: { skillingSpeed: 0.04},
-  }, 
-  // 效率项链
-  '/items/necklace_of_efficiency': {
-    base: { skillingEfficiency: 0.02},
+  "/items/advanced_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.035
+    },
+    "enhancement": {
+      "enhancingExperience": 0.0035000000000000005
+    }
   },
-  //采集戒指
-  '/items/earrings_of_gathering': {
-    base: { gatheringQuantity: 0.02},
+  "/items/advanced_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.035
+    },
+    "enhancement": {
+      "foragingExperience": 0.0035000000000000005
+    }
   },
-  //采集耳环
-  '/items/ring_of_gathering': {
-    base: { gatheringQuantity: 0.02},
+  "/items/advanced_milking_charm": {
+    "base": {
+      "milkingExperience": 0.035
+    },
+    "enhancement": {
+      "milkingExperience": 0.0035000000000000005
+    }
   },
-  //采集披风
-  '/items/gatherer_cape': {
-    base: { milkingSpeed: 0.05, foragingSpeed: 0.05, woodcuttingSpeed: 0.05},
+  "/items/advanced_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.035
+    },
+    "enhancement": {
+      "tailoringExperience": 0.0035000000000000005
+    }
   },
-  //工匠披风
-  '/items/artificer_cape': {
-    base: { cheesesmithingSpeed: 0.05, craftingSpeed: 0.05, tailoringSpeed: 0.05},
-  }, 
-  //厨师披风
-  '/items/culinary_cape': {
-    base: { cookingSpeed: 0.05, brewingSpeed: 0.05},
+  "/items/advanced_task_badge": {
+    "base": {
+      "taskSpeed": 0.1
+    },
+    "enhancement": {
+      "taskSpeed": 0.010000000000000002
+    }
   },
-  //机缘披风
-  '/items/chance_cape': {
-    base: { alchemySpeed: 0.05, enhancingSpeed: 0.05},
+  "/items/advanced_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.035
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.0035000000000000005
+    }
   },
-  //奶农上衣
-  '/items/dairyhands_top': {
-    base: { milkingEfficiency: 0.1},
+  "/items/alchemists_bottoms": {
+    "base": {
+      "alchemyEfficiency": 0.1,
+      "alchemyExperience": 0.04,
+      "alchemyChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "alchemyEfficiency": 0.002,
+      "alchemyExperience": 0.0008,
+      "alchemyChallengeSuccess": 0.001
+    }
   },
-  //奶农下衣
-  '/items/dairyhands_bottoms': {
-    base: { milkingEfficiency: 0.1},
+  "/items/alchemists_top": {
+    "base": {
+      "alchemyEfficiency": 0.1,
+      "alchemyRareFind": 0.15,
+      "alchemyChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "alchemyEfficiency": 0.002,
+      "alchemyRareFind": 0.003,
+      "alchemyChallengeSuccess": 0.001
+    }
   },
-  //采摘者上衣 
-  '/items/foragers_top': {
-    base: { foragingEfficiency: 0.1},
+  "/items/artificer_cape": {
+    "base": {
+      "cheesesmithingSpeed": 0.05,
+      "craftingSpeed": 0.05,
+      "tailoringSpeed": 0.05,
+      "cheesesmithingExperience": 0.03,
+      "craftingExperience": 0.03,
+      "tailoringExperience": 0.03,
+      "cheesesmithingChallengeSuccess": 0.02,
+      "craftingChallengeSuccess": 0.02,
+      "tailoringChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.005000000000000001,
+      "craftingSpeed": 0.005000000000000001,
+      "tailoringSpeed": 0.005000000000000001,
+      "cheesesmithingExperience": 0.003,
+      "craftingExperience": 0.003,
+      "tailoringExperience": 0.003,
+      "cheesesmithingChallengeSuccess": 0.002,
+      "craftingChallengeSuccess": 0.002,
+      "tailoringChallengeSuccess": 0.002
+    }
   },
-  //采摘者下衣
-  '/items/foragers_bottoms': {
-    base: { foragingEfficiency: 0.1},
+  "/items/artificer_cape_refined": {
+    "base": {
+      "cheesesmithingSpeed": 0.058,
+      "craftingSpeed": 0.058,
+      "tailoringSpeed": 0.058,
+      "cheesesmithingExperience": 0.0348,
+      "craftingExperience": 0.0348,
+      "tailoringExperience": 0.0348,
+      "cheesesmithingChallengeSuccess": 0.0232,
+      "craftingChallengeSuccess": 0.0232,
+      "tailoringChallengeSuccess": 0.0232
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.0058000000000000005,
+      "craftingSpeed": 0.0058000000000000005,
+      "tailoringSpeed": 0.0058000000000000005,
+      "cheesesmithingExperience": 0.00348,
+      "craftingExperience": 0.00348,
+      "tailoringExperience": 0.00348,
+      "cheesesmithingChallengeSuccess": 0.00232,
+      "craftingChallengeSuccess": 0.00232,
+      "tailoringChallengeSuccess": 0.00232
+    }
   },
-  //伐木工上衣
-  '/items/lumberjacks_top': {
-    base: { woodcuttingEfficiency: 0.1},
+  "/items/azure_alembic": {
+    "base": {
+      "alchemySpeed": 0.3,
+      "alchemyChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "alchemySpeed": 0.006,
+      "alchemyChallengeSuccess": 0.0008
+    }
   },
-  //伐木工下衣
-  '/items/lumberjacks_bottoms': {
-    base: { woodcuttingEfficiency: 0.1},
+  "/items/azure_brush": {
+    "base": {
+      "milkingSpeed": 0.3,
+      "milkingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "milkingSpeed": 0.006,
+      "milkingChallengeSuccess": 0.0008
+    }
   },
-  //奶酪匠上衣
-  '/items/cheesemakers_top': {
-    base: { cheesesmithingEfficiency: 0.1},
+  "/items/azure_chisel": {
+    "base": {
+      "craftingSpeed": 0.3,
+      "craftingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "craftingSpeed": 0.006,
+      "craftingChallengeSuccess": 0.0008
+    }
   },
-  //奶酪匠下衣
-  '/items/cheesemakers_bottoms': {
-    base: { cheesesmithingEfficiency: 0.1},
+  "/items/azure_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.012,
+      "enhancingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00024,
+      "enhancingChallengeSuccess": 0.0008
+    }
   },
-  //工匠上衣
-  '/items/crafters_top': {
-    base: { craftingEfficiency: 0.1},
+  "/items/azure_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.3,
+      "cheesesmithingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.006,
+      "cheesesmithingChallengeSuccess": 0.0008
+    }
   },
-  //工匠下衣
-  '/items/crafters_bottoms': {
-    base: { craftingEfficiency: 0.1},
+  "/items/azure_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.3,
+      "woodcuttingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.006,
+      "woodcuttingChallengeSuccess": 0.0008
+    }
   },
-  //裁缝上衣
-  '/items/tailors_top': {
-    base: { tailoringEfficiency: 0.1},
+  "/items/azure_needle": {
+    "base": {
+      "tailoringSpeed": 0.3,
+      "tailoringChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.006,
+      "tailoringChallengeSuccess": 0.0008
+    }
   },
-  //裁缝下衣
-  '/items/tailors_bottoms': {
-    base: { tailoringEfficiency: 0.1},
+  "/items/azure_pot": {
+    "base": {
+      "brewingSpeed": 0.3,
+      "brewingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "brewingSpeed": 0.006,
+      "brewingChallengeSuccess": 0.0008
+    }
   },
-  //厨师上衣
-  '/items/chefs_top': {
-    base: { cookingEfficiency: 0.1},
+  "/items/azure_shears": {
+    "base": {
+      "foragingSpeed": 0.3,
+      "foragingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "foragingSpeed": 0.006,
+      "foragingChallengeSuccess": 0.0008
+    }
   },
-  //厨师下衣
-  '/items/chefs_bottoms': {
-    base: { cookingEfficiency: 0.1},
+  "/items/azure_spatula": {
+    "base": {
+      "cookingSpeed": 0.3,
+      "cookingChallengeSuccess": 0.04
+    },
+    "enhancement": {
+      "cookingSpeed": 0.006,
+      "cookingChallengeSuccess": 0.0008
+    }
   },
-  //饮品师上衣
-  '/items/brewers_top': {
-    base: { brewingEfficiency: 0.1},
+  "/items/basic_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.02
+    },
+    "enhancement": {
+      "alchemyExperience": 0.002
+    }
   },
-  //饮品师下衣
-  '/items/brewers_bottoms': {
-    base: { brewingEfficiency: 0.1},
+  "/items/basic_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.02
+    },
+    "enhancement": {
+      "brewingExperience": 0.002
+    }
   },
-  //炼金师上衣  
-  '/items/alchemists_top': {
-    base: { alchemyEfficiency: 0.1},
+  "/items/basic_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.02
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.002
+    }
   },
-  //炼金师下衣
-  '/items/alchemists_bottoms': {
-    base: { alchemyEfficiency: 0.1},
+  "/items/basic_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.02
+    },
+    "enhancement": {
+      "cookingExperience": 0.002
+    }
   },
-  //强化师上衣
-  '/items/enhancers_top': {
-    base: { enhancingSpeed: 0.1},
+  "/items/basic_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.02
+    },
+    "enhancement": {
+      "craftingExperience": 0.002
+    }
   },
-  //强化师下衣
-  '/items/enhancers_bottoms': {
-    base: { enhancingSpeed: 0.1},
+  "/items/basic_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.02
+    },
+    "enhancement": {
+      "enhancingExperience": 0.002
+    }
   },
+  "/items/basic_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.02
+    },
+    "enhancement": {
+      "foragingExperience": 0.002
+    }
+  },
+  "/items/basic_milking_charm": {
+    "base": {
+      "milkingExperience": 0.02
+    },
+    "enhancement": {
+      "milkingExperience": 0.002
+    }
+  },
+  "/items/basic_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.02
+    },
+    "enhancement": {
+      "tailoringExperience": 0.002
+    }
+  },
+  "/items/basic_task_badge": {
+    "base": {
+      "taskSpeed": 0.05
+    },
+    "enhancement": {
+      "taskSpeed": 0.005000000000000001
+    }
+  },
+  "/items/basic_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.02
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.002
+    }
+  },
+  "/items/brewers_bottoms": {
+    "base": {
+      "brewingEfficiency": 0.1,
+      "brewingExperience": 0.04,
+      "brewingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "brewingEfficiency": 0.002,
+      "brewingExperience": 0.0008,
+      "brewingChallengeSuccess": 0.001
+    }
+  },
+  "/items/brewers_top": {
+    "base": {
+      "brewingEfficiency": 0.1,
+      "brewingRareFind": 0.15,
+      "brewingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "brewingEfficiency": 0.002,
+      "brewingRareFind": 0.003,
+      "brewingChallengeSuccess": 0.001
+    }
+  },
+  "/items/burble_alembic": {
+    "base": {
+      "alchemySpeed": 0.45,
+      "alchemyChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "alchemySpeed": 0.009000000000000001,
+      "alchemyChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_brush": {
+    "base": {
+      "milkingSpeed": 0.45,
+      "milkingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "milkingSpeed": 0.009000000000000001,
+      "milkingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_chisel": {
+    "base": {
+      "craftingSpeed": 0.45,
+      "craftingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "craftingSpeed": 0.009000000000000001,
+      "craftingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.018,
+      "enhancingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00035999999999999997,
+      "enhancingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.45,
+      "cheesesmithingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.009000000000000001,
+      "cheesesmithingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.45,
+      "woodcuttingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.009000000000000001,
+      "woodcuttingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_needle": {
+    "base": {
+      "tailoringSpeed": 0.45,
+      "tailoringChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.009000000000000001,
+      "tailoringChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_pot": {
+    "base": {
+      "brewingSpeed": 0.45,
+      "brewingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "brewingSpeed": 0.009000000000000001,
+      "brewingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_shears": {
+    "base": {
+      "foragingSpeed": 0.45,
+      "foragingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "foragingSpeed": 0.009000000000000001,
+      "foragingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/burble_spatula": {
+    "base": {
+      "cookingSpeed": 0.45,
+      "cookingChallengeSuccess": 0.06
+    },
+    "enhancement": {
+      "cookingSpeed": 0.009000000000000001,
+      "cookingChallengeSuccess": 0.0012
+    }
+  },
+  "/items/celestial_alembic": {
+    "base": {
+      "alchemySpeed": 1.05,
+      "alchemyRareFind": 0.15,
+      "alchemyExperience": 0.04,
+      "alchemyChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "alchemySpeed": 0.021,
+      "alchemyRareFind": 0.003,
+      "alchemyExperience": 0.0008,
+      "alchemyChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_brush": {
+    "base": {
+      "milkingSpeed": 1.05,
+      "milkingRareFind": 0.15,
+      "milkingExperience": 0.04,
+      "milkingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "milkingSpeed": 0.021,
+      "milkingRareFind": 0.003,
+      "milkingExperience": 0.0008,
+      "milkingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_chisel": {
+    "base": {
+      "craftingSpeed": 1.05,
+      "craftingRareFind": 0.15,
+      "craftingExperience": 0.04,
+      "craftingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "craftingSpeed": 0.021,
+      "craftingRareFind": 0.003,
+      "craftingExperience": 0.0008,
+      "craftingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.042,
+      "enhancingRareFind": 0.15,
+      "enhancingExperience": 0.04,
+      "enhancingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00084,
+      "enhancingRareFind": 0.003,
+      "enhancingExperience": 0.0008,
+      "enhancingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 1.05,
+      "cheesesmithingRareFind": 0.15,
+      "cheesesmithingExperience": 0.04,
+      "cheesesmithingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.021,
+      "cheesesmithingRareFind": 0.003,
+      "cheesesmithingExperience": 0.0008,
+      "cheesesmithingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 1.05,
+      "woodcuttingRareFind": 0.15,
+      "woodcuttingExperience": 0.04,
+      "woodcuttingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.021,
+      "woodcuttingRareFind": 0.003,
+      "woodcuttingExperience": 0.0008,
+      "woodcuttingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_needle": {
+    "base": {
+      "tailoringSpeed": 1.05,
+      "tailoringRareFind": 0.15,
+      "tailoringExperience": 0.04,
+      "tailoringChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.021,
+      "tailoringRareFind": 0.003,
+      "tailoringExperience": 0.0008,
+      "tailoringChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_pot": {
+    "base": {
+      "brewingSpeed": 1.05,
+      "brewingRareFind": 0.15,
+      "brewingExperience": 0.04,
+      "brewingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "brewingSpeed": 0.021,
+      "brewingRareFind": 0.003,
+      "brewingExperience": 0.0008,
+      "brewingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_shears": {
+    "base": {
+      "foragingSpeed": 1.05,
+      "foragingRareFind": 0.15,
+      "foragingExperience": 0.04,
+      "foragingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "foragingSpeed": 0.021,
+      "foragingRareFind": 0.003,
+      "foragingExperience": 0.0008,
+      "foragingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/celestial_spatula": {
+    "base": {
+      "cookingSpeed": 1.05,
+      "cookingRareFind": 0.15,
+      "cookingExperience": 0.04,
+      "cookingChallengeSuccess": 0.14
+    },
+    "enhancement": {
+      "cookingSpeed": 0.021,
+      "cookingRareFind": 0.003,
+      "cookingExperience": 0.0008,
+      "cookingChallengeSuccess": 0.0028000000000000004
+    }
+  },
+  "/items/chance_cape": {
+    "base": {
+      "alchemySpeed": 0.05,
+      "enhancingSpeed": 0.05,
+      "alchemyExperience": 0.03,
+      "enhancingExperience": 0.03,
+      "alchemyChallengeSuccess": 0.02,
+      "enhancingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "alchemySpeed": 0.005000000000000001,
+      "enhancingSpeed": 0.005000000000000001,
+      "alchemyExperience": 0.003,
+      "enhancingExperience": 0.003,
+      "alchemyChallengeSuccess": 0.002,
+      "enhancingChallengeSuccess": 0.002
+    }
+  },
+  "/items/chance_cape_refined": {
+    "base": {
+      "alchemySpeed": 0.058,
+      "enhancingSpeed": 0.058,
+      "alchemyExperience": 0.0348,
+      "enhancingExperience": 0.0348,
+      "alchemyChallengeSuccess": 0.0232,
+      "enhancingChallengeSuccess": 0.0232
+    },
+    "enhancement": {
+      "alchemySpeed": 0.0058000000000000005,
+      "enhancingSpeed": 0.0058000000000000005,
+      "alchemyExperience": 0.00348,
+      "enhancingExperience": 0.00348,
+      "alchemyChallengeSuccess": 0.00232,
+      "enhancingChallengeSuccess": 0.00232
+    }
+  },
+  "/items/cheese_alembic": {
+    "base": {
+      "alchemySpeed": 0.15,
+      "alchemyChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "alchemySpeed": 0.003,
+      "alchemyChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_brush": {
+    "base": {
+      "milkingSpeed": 0.15,
+      "milkingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "milkingSpeed": 0.003,
+      "milkingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_chisel": {
+    "base": {
+      "craftingSpeed": 0.15,
+      "craftingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "craftingSpeed": 0.003,
+      "craftingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.006,
+      "enhancingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00012,
+      "enhancingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.15,
+      "cheesesmithingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.003,
+      "cheesesmithingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.15,
+      "woodcuttingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.003,
+      "woodcuttingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_needle": {
+    "base": {
+      "tailoringSpeed": 0.15,
+      "tailoringChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.003,
+      "tailoringChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_pot": {
+    "base": {
+      "brewingSpeed": 0.15,
+      "brewingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "brewingSpeed": 0.003,
+      "brewingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_shears": {
+    "base": {
+      "foragingSpeed": 0.15,
+      "foragingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "foragingSpeed": 0.003,
+      "foragingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheese_spatula": {
+    "base": {
+      "cookingSpeed": 0.15,
+      "cookingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "cookingSpeed": 0.003,
+      "cookingChallengeSuccess": 0.0004
+    }
+  },
+  "/items/cheesemakers_bottoms": {
+    "base": {
+      "cheesesmithingEfficiency": 0.1,
+      "cheesesmithingExperience": 0.04,
+      "cheesesmithingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "cheesesmithingEfficiency": 0.002,
+      "cheesesmithingExperience": 0.0008,
+      "cheesesmithingChallengeSuccess": 0.001
+    }
+  },
+  "/items/cheesemakers_top": {
+    "base": {
+      "cheesesmithingEfficiency": 0.1,
+      "cheesesmithingRareFind": 0.15,
+      "cheesesmithingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "cheesesmithingEfficiency": 0.002,
+      "cheesesmithingRareFind": 0.003,
+      "cheesesmithingChallengeSuccess": 0.001
+    }
+  },
+  "/items/chefs_bottoms": {
+    "base": {
+      "cookingEfficiency": 0.1,
+      "cookingExperience": 0.04,
+      "cookingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "cookingEfficiency": 0.002,
+      "cookingExperience": 0.0008,
+      "cookingChallengeSuccess": 0.001
+    }
+  },
+  "/items/chefs_top": {
+    "base": {
+      "cookingEfficiency": 0.1,
+      "cookingRareFind": 0.15,
+      "cookingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "cookingEfficiency": 0.002,
+      "cookingRareFind": 0.003,
+      "cookingChallengeSuccess": 0.001
+    }
+  },
+  "/items/collectors_boots": {
+    "base": {
+      "milkingEfficiency": 0.1,
+      "foragingEfficiency": 0.1,
+      "woodcuttingEfficiency": 0.1,
+      "milkingChallengeSuccess": 0.03,
+      "foragingChallengeSuccess": 0.03,
+      "woodcuttingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "milkingEfficiency": 0.002,
+      "foragingEfficiency": 0.002,
+      "woodcuttingEfficiency": 0.002,
+      "milkingChallengeSuccess": 0.0006,
+      "foragingChallengeSuccess": 0.0006,
+      "woodcuttingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/crafters_bottoms": {
+    "base": {
+      "craftingEfficiency": 0.1,
+      "craftingExperience": 0.04,
+      "craftingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "craftingEfficiency": 0.002,
+      "craftingExperience": 0.0008,
+      "craftingChallengeSuccess": 0.001
+    }
+  },
+  "/items/crafters_top": {
+    "base": {
+      "craftingEfficiency": 0.1,
+      "craftingRareFind": 0.15,
+      "craftingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "craftingEfficiency": 0.002,
+      "craftingRareFind": 0.003,
+      "craftingChallengeSuccess": 0.001
+    }
+  },
+  "/items/crimson_alembic": {
+    "base": {
+      "alchemySpeed": 0.6,
+      "alchemyChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "alchemySpeed": 0.012,
+      "alchemyChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_brush": {
+    "base": {
+      "milkingSpeed": 0.6,
+      "milkingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "milkingSpeed": 0.012,
+      "milkingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_chisel": {
+    "base": {
+      "craftingSpeed": 0.6,
+      "craftingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "craftingSpeed": 0.012,
+      "craftingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.024,
+      "enhancingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00048,
+      "enhancingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.6,
+      "cheesesmithingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.012,
+      "cheesesmithingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.6,
+      "woodcuttingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.012,
+      "woodcuttingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_needle": {
+    "base": {
+      "tailoringSpeed": 0.6,
+      "tailoringChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.012,
+      "tailoringChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_pot": {
+    "base": {
+      "brewingSpeed": 0.6,
+      "brewingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "brewingSpeed": 0.012,
+      "brewingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_shears": {
+    "base": {
+      "foragingSpeed": 0.6,
+      "foragingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "foragingSpeed": 0.012,
+      "foragingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/crimson_spatula": {
+    "base": {
+      "cookingSpeed": 0.6,
+      "cookingChallengeSuccess": 0.08
+    },
+    "enhancement": {
+      "cookingSpeed": 0.012,
+      "cookingChallengeSuccess": 0.0016
+    }
+  },
+  "/items/culinary_cape": {
+    "base": {
+      "cookingSpeed": 0.05,
+      "brewingSpeed": 0.05,
+      "cookingExperience": 0.03,
+      "brewingExperience": 0.03,
+      "cookingChallengeSuccess": 0.02,
+      "brewingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "cookingSpeed": 0.005000000000000001,
+      "brewingSpeed": 0.005000000000000001,
+      "cookingExperience": 0.003,
+      "brewingExperience": 0.003,
+      "cookingChallengeSuccess": 0.002,
+      "brewingChallengeSuccess": 0.002
+    }
+  },
+  "/items/culinary_cape_refined": {
+    "base": {
+      "cookingSpeed": 0.058,
+      "brewingSpeed": 0.058,
+      "cookingExperience": 0.0348,
+      "brewingExperience": 0.0348,
+      "cookingChallengeSuccess": 0.0232,
+      "brewingChallengeSuccess": 0.0232
+    },
+    "enhancement": {
+      "cookingSpeed": 0.0058000000000000005,
+      "brewingSpeed": 0.0058000000000000005,
+      "cookingExperience": 0.00348,
+      "brewingExperience": 0.00348,
+      "cookingChallengeSuccess": 0.00232,
+      "brewingChallengeSuccess": 0.00232
+    }
+  },
+  "/items/dairyhands_bottoms": {
+    "base": {
+      "milkingEfficiency": 0.1,
+      "milkingExperience": 0.04,
+      "milkingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "milkingEfficiency": 0.002,
+      "milkingExperience": 0.0008,
+      "milkingChallengeSuccess": 0.001
+    }
+  },
+  "/items/dairyhands_top": {
+    "base": {
+      "milkingEfficiency": 0.1,
+      "milkingRareFind": 0.15,
+      "milkingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "milkingEfficiency": 0.002,
+      "milkingRareFind": 0.003,
+      "milkingChallengeSuccess": 0.001
+    }
+  },
+  "/items/earrings_of_essence_find": {
+    "base": {
+      "skillingEssenceFind": 0.15
+    },
+    "enhancement": {
+      "skillingEssenceFind": 0.015
+    }
+  },
+  "/items/earrings_of_gathering": {
+    "base": {
+      "gatheringQuantity": 0.02
+    },
+    "enhancement": {
+      "gatheringQuantity": 0.002
+    }
+  },
+  "/items/earrings_of_rare_find": {
+    "base": {
+      "skillingRareFind": 0.08
+    },
+    "enhancement": {
+      "skillingRareFind": 0.008
+    }
+  },
+  "/items/enchanted_gloves": {
+    "base": {
+      "enhancingSpeed": 0.1,
+      "alchemyEfficiency": 0.1,
+      "alchemyChallengeSuccess": 0.03,
+      "enhancingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "enhancingSpeed": 0.002,
+      "alchemyEfficiency": 0.002,
+      "alchemyChallengeSuccess": 0.0006,
+      "enhancingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/enhancers_bottoms": {
+    "base": {
+      "enhancingSpeed": 0.1,
+      "enhancingExperience": 0.04,
+      "enhancingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "enhancingSpeed": 0.002,
+      "enhancingExperience": 0.0008,
+      "enhancingChallengeSuccess": 0.001
+    }
+  },
+  "/items/enhancers_top": {
+    "base": {
+      "enhancingSpeed": 0.1,
+      "enhancingRareFind": 0.15,
+      "enhancingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "enhancingSpeed": 0.002,
+      "enhancingRareFind": 0.003,
+      "enhancingChallengeSuccess": 0.001
+    }
+  },
+  "/items/expert_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.05
+    },
+    "enhancement": {
+      "alchemyExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.05
+    },
+    "enhancement": {
+      "brewingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.05
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.05
+    },
+    "enhancement": {
+      "cookingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.05
+    },
+    "enhancement": {
+      "craftingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.05
+    },
+    "enhancement": {
+      "enhancingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.05
+    },
+    "enhancement": {
+      "foragingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_milking_charm": {
+    "base": {
+      "milkingExperience": 0.05
+    },
+    "enhancement": {
+      "milkingExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.05
+    },
+    "enhancement": {
+      "tailoringExperience": 0.005000000000000001
+    }
+  },
+  "/items/expert_task_badge": {
+    "base": {
+      "taskSpeed": 0.15
+    },
+    "enhancement": {
+      "taskSpeed": 0.015
+    }
+  },
+  "/items/expert_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.05
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.005000000000000001
+    }
+  },
+  "/items/eye_watch": {
+    "base": {
+      "cheesesmithingEfficiency": 0.1,
+      "craftingEfficiency": 0.1,
+      "tailoringEfficiency": 0.1,
+      "cheesesmithingChallengeSuccess": 0.03,
+      "craftingChallengeSuccess": 0.03,
+      "tailoringChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "cheesesmithingEfficiency": 0.002,
+      "craftingEfficiency": 0.002,
+      "tailoringEfficiency": 0.002,
+      "cheesesmithingChallengeSuccess": 0.0006,
+      "craftingChallengeSuccess": 0.0006,
+      "tailoringChallengeSuccess": 0.0006
+    }
+  },
+  "/items/foragers_bottoms": {
+    "base": {
+      "foragingEfficiency": 0.1,
+      "foragingExperience": 0.04,
+      "foragingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "foragingEfficiency": 0.002,
+      "foragingExperience": 0.0008,
+      "foragingChallengeSuccess": 0.001
+    }
+  },
+  "/items/foragers_top": {
+    "base": {
+      "foragingEfficiency": 0.1,
+      "foragingRareFind": 0.15,
+      "foragingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "foragingEfficiency": 0.002,
+      "foragingRareFind": 0.003,
+      "foragingChallengeSuccess": 0.001
+    }
+  },
+  "/items/gatherer_cape": {
+    "base": {
+      "milkingSpeed": 0.05,
+      "foragingSpeed": 0.05,
+      "woodcuttingSpeed": 0.05,
+      "milkingExperience": 0.03,
+      "foragingExperience": 0.03,
+      "woodcuttingExperience": 0.03,
+      "milkingChallengeSuccess": 0.02,
+      "foragingChallengeSuccess": 0.02,
+      "woodcuttingChallengeSuccess": 0.02
+    },
+    "enhancement": {
+      "milkingSpeed": 0.005000000000000001,
+      "foragingSpeed": 0.005000000000000001,
+      "woodcuttingSpeed": 0.005000000000000001,
+      "milkingExperience": 0.003,
+      "foragingExperience": 0.003,
+      "woodcuttingExperience": 0.003,
+      "milkingChallengeSuccess": 0.002,
+      "foragingChallengeSuccess": 0.002,
+      "woodcuttingChallengeSuccess": 0.002
+    }
+  },
+  "/items/gatherer_cape_refined": {
+    "base": {
+      "milkingSpeed": 0.058,
+      "foragingSpeed": 0.058,
+      "woodcuttingSpeed": 0.058,
+      "milkingExperience": 0.0348,
+      "foragingExperience": 0.0348,
+      "woodcuttingExperience": 0.0348,
+      "milkingChallengeSuccess": 0.0232,
+      "foragingChallengeSuccess": 0.0232,
+      "woodcuttingChallengeSuccess": 0.0232
+    },
+    "enhancement": {
+      "milkingSpeed": 0.0058000000000000005,
+      "foragingSpeed": 0.0058000000000000005,
+      "woodcuttingSpeed": 0.0058000000000000005,
+      "milkingExperience": 0.00348,
+      "foragingExperience": 0.00348,
+      "woodcuttingExperience": 0.00348,
+      "milkingChallengeSuccess": 0.00232,
+      "foragingChallengeSuccess": 0.00232,
+      "woodcuttingChallengeSuccess": 0.00232
+    }
+  },
+  "/items/grandmaster_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.08
+    },
+    "enhancement": {
+      "alchemyExperience": 0.008
+    }
+  },
+  "/items/grandmaster_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.08
+    },
+    "enhancement": {
+      "brewingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.08
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.08
+    },
+    "enhancement": {
+      "cookingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.08
+    },
+    "enhancement": {
+      "craftingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.08
+    },
+    "enhancement": {
+      "enhancingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.08
+    },
+    "enhancement": {
+      "foragingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_milking_charm": {
+    "base": {
+      "milkingExperience": 0.08
+    },
+    "enhancement": {
+      "milkingExperience": 0.008
+    }
+  },
+  "/items/grandmaster_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.08
+    },
+    "enhancement": {
+      "tailoringExperience": 0.008
+    }
+  },
+  "/items/grandmaster_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.08
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.008
+    }
+  },
+  "/items/guzzling_pouch": {
+    "base": {
+      "drinkConcentration": 0.1
+    },
+    "enhancement": {
+      "drinkConcentration": 0.002
+    }
+  },
+  "/items/holy_alembic": {
+    "base": {
+      "alchemySpeed": 0.9,
+      "alchemyChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "alchemySpeed": 0.018000000000000002,
+      "alchemyChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_brush": {
+    "base": {
+      "milkingSpeed": 0.9,
+      "milkingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "milkingSpeed": 0.018000000000000002,
+      "milkingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_chisel": {
+    "base": {
+      "craftingSpeed": 0.9,
+      "craftingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "craftingSpeed": 0.018000000000000002,
+      "craftingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.036,
+      "enhancingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.0007199999999999999,
+      "enhancingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.9,
+      "cheesesmithingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.018000000000000002,
+      "cheesesmithingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.9,
+      "woodcuttingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.018000000000000002,
+      "woodcuttingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_needle": {
+    "base": {
+      "tailoringSpeed": 0.9,
+      "tailoringChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.018000000000000002,
+      "tailoringChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_pot": {
+    "base": {
+      "brewingSpeed": 0.9,
+      "brewingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "brewingSpeed": 0.018000000000000002,
+      "brewingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_shears": {
+    "base": {
+      "foragingSpeed": 0.9,
+      "foragingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "foragingSpeed": 0.018000000000000002,
+      "foragingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/holy_spatula": {
+    "base": {
+      "cookingSpeed": 0.9,
+      "cookingChallengeSuccess": 0.12
+    },
+    "enhancement": {
+      "cookingSpeed": 0.018000000000000002,
+      "cookingChallengeSuccess": 0.0024
+    }
+  },
+  "/items/lumberjacks_bottoms": {
+    "base": {
+      "woodcuttingEfficiency": 0.1,
+      "woodcuttingExperience": 0.04,
+      "woodcuttingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "woodcuttingEfficiency": 0.002,
+      "woodcuttingExperience": 0.0008,
+      "woodcuttingChallengeSuccess": 0.001
+    }
+  },
+  "/items/lumberjacks_top": {
+    "base": {
+      "woodcuttingEfficiency": 0.1,
+      "woodcuttingRareFind": 0.15,
+      "woodcuttingChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "woodcuttingEfficiency": 0.002,
+      "woodcuttingRareFind": 0.003,
+      "woodcuttingChallengeSuccess": 0.001
+    }
+  },
+  "/items/master_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.065
+    },
+    "enhancement": {
+      "alchemyExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.065
+    },
+    "enhancement": {
+      "brewingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.065
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.065
+    },
+    "enhancement": {
+      "cookingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.065
+    },
+    "enhancement": {
+      "craftingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.065
+    },
+    "enhancement": {
+      "enhancingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.065
+    },
+    "enhancement": {
+      "foragingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_milking_charm": {
+    "base": {
+      "milkingExperience": 0.065
+    },
+    "enhancement": {
+      "milkingExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.065
+    },
+    "enhancement": {
+      "tailoringExperience": 0.006500000000000001
+    }
+  },
+  "/items/master_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.065
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.006500000000000001
+    }
+  },
+  "/items/necklace_of_efficiency": {
+    "base": {
+      "skillingEfficiency": 0.02
+    },
+    "enhancement": {
+      "skillingEfficiency": 0.002
+    }
+  },
+  "/items/necklace_of_speed": {
+    "base": {
+      "skillingSpeed": 0.04
+    },
+    "enhancement": {
+      "skillingSpeed": 0.004
+    }
+  },
+  "/items/necklace_of_wisdom": {
+    "base": {
+      "skillingExperience": 0.03
+    },
+    "enhancement": {
+      "skillingExperience": 0.003
+    }
+  },
+  "/items/philosophers_earrings": {
+    "base": {
+      "gatheringQuantity": 0.02,
+      "skillingEssenceFind": 0.15,
+      "skillingRareFind": 0.08
+    },
+    "enhancement": {
+      "gatheringQuantity": 0.002,
+      "skillingEssenceFind": 0.015,
+      "skillingRareFind": 0.008
+    }
+  },
+  "/items/philosophers_necklace": {
+    "base": {
+      "skillingSpeed": 0.04,
+      "skillingEfficiency": 0.02,
+      "skillingExperience": 0.03
+    },
+    "enhancement": {
+      "skillingSpeed": 0.004,
+      "skillingEfficiency": 0.002,
+      "skillingExperience": 0.003
+    }
+  },
+  "/items/philosophers_ring": {
+    "base": {
+      "gatheringQuantity": 0.02,
+      "skillingEssenceFind": 0.15,
+      "skillingRareFind": 0.08
+    },
+    "enhancement": {
+      "gatheringQuantity": 0.002,
+      "skillingEssenceFind": 0.015,
+      "skillingRareFind": 0.008
+    }
+  },
+  "/items/rainbow_alembic": {
+    "base": {
+      "alchemySpeed": 0.75,
+      "alchemyChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "alchemySpeed": 0.015,
+      "alchemyChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_brush": {
+    "base": {
+      "milkingSpeed": 0.75,
+      "milkingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "milkingSpeed": 0.015,
+      "milkingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_chisel": {
+    "base": {
+      "craftingSpeed": 0.75,
+      "craftingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "craftingSpeed": 0.015,
+      "craftingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.03,
+      "enhancingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.0006,
+      "enhancingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.75,
+      "cheesesmithingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.015,
+      "cheesesmithingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.75,
+      "woodcuttingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.015,
+      "woodcuttingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_needle": {
+    "base": {
+      "tailoringSpeed": 0.75,
+      "tailoringChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.015,
+      "tailoringChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_pot": {
+    "base": {
+      "brewingSpeed": 0.75,
+      "brewingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "brewingSpeed": 0.015,
+      "brewingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_shears": {
+    "base": {
+      "foragingSpeed": 0.75,
+      "foragingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "foragingSpeed": 0.015,
+      "foragingChallengeSuccess": 0.002
+    }
+  },
+  "/items/rainbow_spatula": {
+    "base": {
+      "cookingSpeed": 0.75,
+      "cookingChallengeSuccess": 0.1
+    },
+    "enhancement": {
+      "cookingSpeed": 0.015,
+      "cookingChallengeSuccess": 0.002
+    }
+  },
+  "/items/red_culinary_hat": {
+    "base": {
+      "cookingEfficiency": 0.1,
+      "brewingEfficiency": 0.1,
+      "cookingChallengeSuccess": 0.03,
+      "brewingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "cookingEfficiency": 0.002,
+      "brewingEfficiency": 0.002,
+      "cookingChallengeSuccess": 0.0006,
+      "brewingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/ring_of_essence_find": {
+    "base": {
+      "skillingEssenceFind": 0.15
+    },
+    "enhancement": {
+      "skillingEssenceFind": 0.015
+    }
+  },
+  "/items/ring_of_gathering": {
+    "base": {
+      "gatheringQuantity": 0.02
+    },
+    "enhancement": {
+      "gatheringQuantity": 0.002
+    }
+  },
+  "/items/ring_of_rare_find": {
+    "base": {
+      "skillingRareFind": 0.08
+    },
+    "enhancement": {
+      "skillingRareFind": 0.008
+    }
+  },
+  "/items/tailors_bottoms": {
+    "base": {
+      "tailoringEfficiency": 0.1,
+      "tailoringExperience": 0.04,
+      "tailoringChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "tailoringEfficiency": 0.002,
+      "tailoringExperience": 0.0008,
+      "tailoringChallengeSuccess": 0.001
+    }
+  },
+  "/items/tailors_top": {
+    "base": {
+      "tailoringEfficiency": 0.1,
+      "tailoringRareFind": 0.15,
+      "tailoringChallengeSuccess": 0.05
+    },
+    "enhancement": {
+      "tailoringEfficiency": 0.002,
+      "tailoringRareFind": 0.003,
+      "tailoringChallengeSuccess": 0.001
+    }
+  },
+  "/items/trainee_alchemy_charm": {
+    "base": {
+      "alchemyExperience": 0.01
+    },
+    "enhancement": {
+      "alchemyExperience": 0.001
+    }
+  },
+  "/items/trainee_brewing_charm": {
+    "base": {
+      "brewingExperience": 0.01
+    },
+    "enhancement": {
+      "brewingExperience": 0.001
+    }
+  },
+  "/items/trainee_cheesesmithing_charm": {
+    "base": {
+      "cheesesmithingExperience": 0.01
+    },
+    "enhancement": {
+      "cheesesmithingExperience": 0.001
+    }
+  },
+  "/items/trainee_cooking_charm": {
+    "base": {
+      "cookingExperience": 0.01
+    },
+    "enhancement": {
+      "cookingExperience": 0.001
+    }
+  },
+  "/items/trainee_crafting_charm": {
+    "base": {
+      "craftingExperience": 0.01
+    },
+    "enhancement": {
+      "craftingExperience": 0.001
+    }
+  },
+  "/items/trainee_enhancing_charm": {
+    "base": {
+      "enhancingExperience": 0.01
+    },
+    "enhancement": {
+      "enhancingExperience": 0.001
+    }
+  },
+  "/items/trainee_foraging_charm": {
+    "base": {
+      "foragingExperience": 0.01
+    },
+    "enhancement": {
+      "foragingExperience": 0.001
+    }
+  },
+  "/items/trainee_milking_charm": {
+    "base": {
+      "milkingExperience": 0.01
+    },
+    "enhancement": {
+      "milkingExperience": 0.001
+    }
+  },
+  "/items/trainee_tailoring_charm": {
+    "base": {
+      "tailoringExperience": 0.01
+    },
+    "enhancement": {
+      "tailoringExperience": 0.001
+    }
+  },
+  "/items/trainee_woodcutting_charm": {
+    "base": {
+      "woodcuttingExperience": 0.01
+    },
+    "enhancement": {
+      "woodcuttingExperience": 0.001
+    }
+  },
+  "/items/verdant_alembic": {
+    "base": {
+      "alchemySpeed": 0.225,
+      "alchemyChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "alchemySpeed": 0.0045000000000000005,
+      "alchemyChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_brush": {
+    "base": {
+      "milkingSpeed": 0.225,
+      "milkingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "milkingSpeed": 0.0045000000000000005,
+      "milkingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_chisel": {
+    "base": {
+      "craftingSpeed": 0.225,
+      "craftingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "craftingSpeed": 0.0045000000000000005,
+      "craftingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_enhancer": {
+    "base": {
+      "enhancingSuccess": 0.009,
+      "enhancingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "enhancingSuccess": 0.00017999999999999998,
+      "enhancingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_hammer": {
+    "base": {
+      "cheesesmithingSpeed": 0.225,
+      "cheesesmithingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "cheesesmithingSpeed": 0.0045000000000000005,
+      "cheesesmithingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_hatchet": {
+    "base": {
+      "woodcuttingSpeed": 0.225,
+      "woodcuttingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "woodcuttingSpeed": 0.0045000000000000005,
+      "woodcuttingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_needle": {
+    "base": {
+      "tailoringSpeed": 0.225,
+      "tailoringChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "tailoringSpeed": 0.0045000000000000005,
+      "tailoringChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_pot": {
+    "base": {
+      "brewingSpeed": 0.225,
+      "brewingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "brewingSpeed": 0.0045000000000000005,
+      "brewingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_shears": {
+    "base": {
+      "foragingSpeed": 0.225,
+      "foragingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "foragingSpeed": 0.0045000000000000005,
+      "foragingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/verdant_spatula": {
+    "base": {
+      "cookingSpeed": 0.225,
+      "cookingChallengeSuccess": 0.03
+    },
+    "enhancement": {
+      "cookingSpeed": 0.0045000000000000005,
+      "cookingChallengeSuccess": 0.0006
+    }
+  },
+  "/items/explorers_boots": {
+    "base": {
+      "milkingEfficiency": 0.15,
+      "milkingExperience": 0.05,
+      "milkingChallengeSuccess": 0.06,
+      "foragingEfficiency": 0.15,
+      "foragingExperience": 0.05,
+      "foragingChallengeSuccess": 0.06,
+      "woodcuttingEfficiency": 0.15,
+      "woodcuttingExperience": 0.05,
+      "woodcuttingChallengeSuccess": 0.06,
+      "skillingChallengeDoubleProgress": 0.02
+    },
+    "enhancement": {
+      "milkingEfficiency": 0.003,
+      "milkingExperience": 0.001,
+      "milkingChallengeSuccess": 0.0012,
+      "foragingEfficiency": 0.003,
+      "foragingExperience": 0.001,
+      "foragingChallengeSuccess": 0.0012,
+      "woodcuttingEfficiency": 0.003,
+      "woodcuttingExperience": 0.001,
+      "woodcuttingChallengeSuccess": 0.0012,
+      "skillingChallengeDoubleProgress": 0.0004
+    }
+  },
+  "/items/explorers_boots_refined": {
+    "base": {
+      "milkingEfficiency": 0.162,
+      "milkingExperience": 0.054000000000000006,
+      "milkingChallengeSuccess": 0.0648,
+      "foragingEfficiency": 0.162,
+      "foragingExperience": 0.054000000000000006,
+      "foragingChallengeSuccess": 0.0648,
+      "woodcuttingEfficiency": 0.162,
+      "woodcuttingExperience": 0.054000000000000006,
+      "woodcuttingChallengeSuccess": 0.0648,
+      "skillingChallengeDoubleProgress": 0.0216
+    },
+    "enhancement": {
+      "milkingEfficiency": 0.0032400000000000003,
+      "milkingExperience": 0.0010800000000000002,
+      "milkingChallengeSuccess": 0.001296,
+      "foragingEfficiency": 0.0032400000000000003,
+      "foragingExperience": 0.0010800000000000002,
+      "foragingChallengeSuccess": 0.001296,
+      "woodcuttingEfficiency": 0.0032400000000000003,
+      "woodcuttingExperience": 0.0010800000000000002,
+      "woodcuttingChallengeSuccess": 0.001296,
+      "skillingChallengeDoubleProgress": 0.00043200000000000004
+    }
+  },
+  "/items/explorers_watch": {
+    "base": {
+      "cheesesmithingEfficiency": 0.15,
+      "cheesesmithingExperience": 0.05,
+      "cheesesmithingChallengeSuccess": 0.06,
+      "craftingEfficiency": 0.15,
+      "craftingExperience": 0.05,
+      "craftingChallengeSuccess": 0.06,
+      "tailoringEfficiency": 0.15,
+      "tailoringExperience": 0.05,
+      "tailoringChallengeSuccess": 0.06,
+      "skillingChallengeDoubleProgress": 0.02
+    },
+    "enhancement": {
+      "cheesesmithingEfficiency": 0.003,
+      "cheesesmithingExperience": 0.001,
+      "cheesesmithingChallengeSuccess": 0.0012,
+      "craftingEfficiency": 0.003,
+      "craftingExperience": 0.001,
+      "craftingChallengeSuccess": 0.0012,
+      "tailoringEfficiency": 0.003,
+      "tailoringExperience": 0.001,
+      "tailoringChallengeSuccess": 0.0012,
+      "skillingChallengeDoubleProgress": 0.0004
+    }
+  },
+  "/items/explorers_watch_refined": {
+    "base": {
+      "cheesesmithingEfficiency": 0.162,
+      "cheesesmithingExperience": 0.054000000000000006,
+      "cheesesmithingChallengeSuccess": 0.0648,
+      "craftingEfficiency": 0.162,
+      "craftingExperience": 0.054000000000000006,
+      "craftingChallengeSuccess": 0.0648,
+      "tailoringEfficiency": 0.162,
+      "tailoringExperience": 0.054000000000000006,
+      "tailoringChallengeSuccess": 0.0648,
+      "skillingChallengeDoubleProgress": 0.0216
+    },
+    "enhancement": {
+      "cheesesmithingEfficiency": 0.0032400000000000003,
+      "cheesesmithingExperience": 0.0010800000000000002,
+      "cheesesmithingChallengeSuccess": 0.001296,
+      "craftingEfficiency": 0.0032400000000000003,
+      "craftingExperience": 0.0010800000000000002,
+      "craftingChallengeSuccess": 0.001296,
+      "tailoringEfficiency": 0.0032400000000000003,
+      "tailoringExperience": 0.0010800000000000002,
+      "tailoringChallengeSuccess": 0.001296,
+      "skillingChallengeDoubleProgress": 0.00043200000000000004
+    }
+  },
+  "/items/explorers_hat": {
+    "base": {
+      "cookingEfficiency": 0.15,
+      "cookingExperience": 0.05,
+      "cookingChallengeSuccess": 0.06,
+      "brewingEfficiency": 0.15,
+      "brewingExperience": 0.05,
+      "brewingChallengeSuccess": 0.06,
+      "skillingChallengeDoubleProgress": 0.02
+    },
+    "enhancement": {
+      "cookingEfficiency": 0.003,
+      "cookingExperience": 0.001,
+      "cookingChallengeSuccess": 0.0012,
+      "brewingEfficiency": 0.003,
+      "brewingExperience": 0.001,
+      "brewingChallengeSuccess": 0.0012,
+      "skillingChallengeDoubleProgress": 0.0004
+    }
+  },
+  "/items/explorers_hat_refined": {
+    "base": {
+      "cookingEfficiency": 0.162,
+      "cookingExperience": 0.054000000000000006,
+      "cookingChallengeSuccess": 0.0648,
+      "brewingEfficiency": 0.162,
+      "brewingExperience": 0.054000000000000006,
+      "brewingChallengeSuccess": 0.0648,
+      "skillingChallengeDoubleProgress": 0.0216
+    },
+    "enhancement": {
+      "cookingEfficiency": 0.0032400000000000003,
+      "cookingExperience": 0.0010800000000000002,
+      "cookingChallengeSuccess": 0.001296,
+      "brewingEfficiency": 0.0032400000000000003,
+      "brewingExperience": 0.0010800000000000002,
+      "brewingChallengeSuccess": 0.001296,
+      "skillingChallengeDoubleProgress": 0.00043200000000000004
+    }
+  },
+  "/items/explorers_gloves": {
+    "base": {
+      "alchemyEfficiency": 0.15,
+      "alchemyExperience": 0.05,
+      "alchemyChallengeSuccess": 0.06,
+      "enhancingSpeed": 0.15,
+      "enhancingExperience": 0.05,
+      "enhancingChallengeSuccess": 0.06,
+      "skillingChallengeDoubleProgress": 0.02
+    },
+    "enhancement": {
+      "alchemyEfficiency": 0.003,
+      "alchemyExperience": 0.001,
+      "alchemyChallengeSuccess": 0.0012,
+      "enhancingSpeed": 0.003,
+      "enhancingExperience": 0.001,
+      "enhancingChallengeSuccess": 0.0012,
+      "skillingChallengeDoubleProgress": 0.0004
+    }
+  },
+  "/items/explorers_gloves_refined": {
+    "base": {
+      "alchemyEfficiency": 0.162,
+      "alchemyExperience": 0.054000000000000006,
+      "alchemyChallengeSuccess": 0.0648,
+      "enhancingSpeed": 0.162,
+      "enhancingExperience": 0.054000000000000006,
+      "enhancingChallengeSuccess": 0.0648,
+      "skillingChallengeDoubleProgress": 0.0216
+    },
+    "enhancement": {
+      "alchemyEfficiency": 0.0032400000000000003,
+      "alchemyExperience": 0.0010800000000000002,
+      "alchemyChallengeSuccess": 0.001296,
+      "enhancingSpeed": 0.0032400000000000003,
+      "enhancingExperience": 0.0010800000000000002,
+      "enhancingChallengeSuccess": 0.001296,
+      "skillingChallengeDoubleProgress": 0.00043200000000000004
+    }
+  }
 };
+const LIFE_ENHANCEMENT_MULTIPLIERS = Object.freeze([0,1,2.1,3.3,4.6,6,7.5,9.1,10.8,12.600000000000001,14.500000000000002,16.7,19.2,22,25.1,28.5,32.2,36.2,40.50000000000001,45.1,50]);
+function calculateLifeEquipmentStats(entry) {
+  const hrid=entry && entry.itemHrid;
+  const cfg=EQUIPMENT_BASE_BONUSES[hrid];
+  if(!cfg)return null;
+  const level=Math.max(0,Math.min(LIFE_ENHANCEMENT_MULTIPLIERS.length-1,Math.floor(Number(entry.enhancementLevel)||0)));
+  const multiplier=LIFE_ENHANCEMENT_MULTIPLIERS[level],out={};
+  for(const key of new Set([...Object.keys(cfg.base),...Object.keys(cfg.enhancement || {})])){
+    const value=(Number(cfg.base[key]) || 0)+multiplier*(Number(cfg.enhancement?.[key]) || 0);
+    if(Number.isFinite(value))out[key]=value;
+  }
+  return out;
+}
 
 // 生活工具前缀 → 0 级速度/成功率基础加成（效率等通过配置表或 stats 补充）。
 // 注意：强化（enhancer）后缀是例外，其前缀提供的是「0 级强化成功率」而非速度。
@@ -3433,6 +5444,7 @@ function applyGuildShrine(combined, person) {
 function successRate(personLv, targetLv, successBonus) {
   const delta = personLv - targetLv;
   const adj = delta >= 0 ? SUCCESS_ABOVE*delta : SUCCESS_BELOW*delta;
+  // 按用户指定，将迷宫70%基础值应用于本计算器生活试炼。
   const rate = SUCCESS_BASE * (1 + adj + (successBonus||0));
   return Math.max(SUCCESS_MIN, Math.min(1, rate));
 }
