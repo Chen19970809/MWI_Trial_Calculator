@@ -2436,30 +2436,19 @@
                 .filter(item => item && typeof item.itemHrid === 'string' && Number.isFinite(item.count) && item.count > 0)
                 .map(item => ({ itemHrid: item.itemHrid, count: item.count }));
             applied.alertRatio = this.normalizeAlertRatio(alertRatio);
-            const nextByHrid = new Map(normalizedItems.map(item => [item.itemHrid, item.count]));
-            // 移除编辑后消失的行：恢复其占用的目标清单勾选
-            for (const row of [...applied.rows]) {
-                if (nextByHrid.has(row.item.itemHrid)) continue;
-                const index = applied.checkedItems.indexOf(row.item.itemHrid);
-                if (index !== -1) {
-                    applied.checkedItems.splice(index, 1);
-                    const target = this.targetItemsMap.get(row.item.itemHrid);
-                    if (target && !target.needCalc) {
-                        target.needCalc = true;
-                        target.updateDisplayElement();
-                    }
-                }
-                row.container.remove();
-                applied.rows = applied.rows.filter(entry => entry !== row);
+            // 按编辑顺序复用已有行，保留勾选状态。导入的同名物品也逐行匹配。
+            const existingByHrid = new Map();
+            for (const row of applied.rows) {
+                const id = row.item.itemHrid;
+                if (!existingByHrid.has(id)) existingByHrid.set(id, []);
+                existingByHrid.get(id).push(row);
             }
-            // 新增缺失的行、更新已有行的数量
-            const existingByHrid = new Map(applied.rows.map(row => [row.item.itemHrid, row]));
-            for (const item of normalizedItems) {
-                const existing = existingByHrid.get(item.itemHrid);
+            applied.rows = normalizedItems.map(item => {
+                const existing = existingByHrid.get(item.itemHrid)?.shift();
                 if (existing) {
                     existing.item.count = item.count;
                     if (existing.countInput) existing.countInput.value = String(item.count);
-                    continue;
+                    return existing;
                 }
                 const target = this.targetItemsMap.get(item.itemHrid);
                 if (target && target.needCalc) {
@@ -2473,9 +2462,23 @@
                 entry.ownedSpan = row.ownedSpan;
                 entry.checkbox = row.checkbox;
                 entry.countInput = row.countInput;
-                applied.rows.push(entry);
-                applied.details.appendChild(row.container);
+                return entry;
+            });
+            // 只有该物品的最后一行被移除，才恢复原清单的勾选。
+            const retained = new Set(normalizedItems.map(item => item.itemHrid));
+            for (const [id, unused] of existingByHrid) {
+                for (const row of unused) row.container.remove();
+                if (retained.has(id)) continue;
+                const index = applied.checkedItems.indexOf(id);
+                if (index === -1) continue;
+                applied.checkedItems.splice(index, 1);
+                const target = this.targetItemsMap.get(id);
+                if (target && !target.needCalc) {
+                    target.needCalc = true;
+                    target.updateDisplayElement();
+                }
             }
+            for (const row of applied.rows) applied.details.appendChild(row.container);
             applied.dirty = false;
             if (applied.saveButton) applied.saveButton.style.display = 'none';
             this.updateAppliedPresetRows();
@@ -2765,6 +2768,107 @@
             this.saveAppliedPresets();
             if (changed) this.saveAndScheduleRender();
         }
+        // 指针由不移动的列表捕获。拖动时只预览行位置，松手才更新编辑副本。
+        static bindPresetItemSorting(list, items) {
+            let drag = null;
+            const indexOf = row => Array.prototype.indexOf.call(list.children, row);
+            const place = (row, from, to) => {
+                if (from === to) return;
+                const target = list.children[to];
+                list.insertBefore(row, from < to ? target.nextSibling : target);
+            };
+            const commit = (from, to) => {
+                if (from !== to) items.splice(to, 0, items.splice(from, 1)[0]);
+            };
+            const preview = () => {
+                if (!drag || !list.isConnected) return;
+                const { row, y, offset } = drag;
+                drag.frame = 0;
+                const bounds = list.getBoundingClientRect();
+                const edge = Math.min(36, bounds.height / 4);
+                const speed = Math.max(0, y - bounds.bottom + edge) - Math.max(0, bounds.top + edge - y);
+                const lastScroll = list.scrollTop;
+                if (speed) list.scrollTop += Math.max(-10, Math.min(10, speed / 4));
+                if (lastScroll !== list.scrollTop) drag.frame = requestAnimationFrame(preview);
+                const top = Math.max(0, Math.min(list.scrollHeight - row.offsetHeight,
+                    y - bounds.top + list.scrollTop - offset));
+                const center = top + row.offsetHeight / 2;
+                let to = drag.to;
+                while (to > 0 && center < list.children[to - 1].offsetTop + list.children[to - 1].offsetHeight) to--;
+                while (to + 1 < list.children.length && center >= list.children[to + 1].offsetTop) to++;
+                place(row, drag.to, to);
+                drag.to = to;
+                row.style.transform = `translateY(${top - row.offsetTop}px)`;
+            };
+            const finish = (save = false) => {
+                if (!drag) return;
+                const { row, from, to, pointerId, frame, style } = drag;
+                drag = null;
+                cancelAnimationFrame(frame);
+                if (save) commit(from, to);
+                else place(row, to, from);
+                row.style.cssText = style;
+                list.style.cursor = '';
+                if (list.hasPointerCapture(pointerId)) list.releasePointerCapture(pointerId);
+            };
+            list.addEventListener('pointerdown', event => {
+                const handle = event.target.closest('.mwi-preset-grip');
+                if (!handle || drag || event.button !== 0 || !event.isPrimary || items.length < 2) return;
+                event.preventDefault();
+                const from = indexOf(handle.parentElement);
+                // 先提交仍在编辑的数量，天数输入失焦也可能触发列表重绘。
+                list.focus({ preventScroll: true });
+                const row = list.children[from];
+                list.setPointerCapture(event.pointerId);
+                drag = { row, from, to: from, pointerId: event.pointerId, frame: 0,
+                    y: event.clientY, offset: event.clientY - row.getBoundingClientRect().top, style: row.style.cssText };
+                list.style.cursor = 'grabbing';
+                Object.assign(row.style, { position: 'relative', zIndex: '1', pointerEvents: 'none',
+                    background: '#2b4a7b', boxShadow: '0 2px 6px #050d2180, inset 3px 0 #88c3ff' });
+            });
+            list.addEventListener('pointermove', event => {
+                if (drag?.pointerId !== event.pointerId) return;
+                drag.y = event.clientY;
+                if (!drag.frame) drag.frame = requestAnimationFrame(preview);
+            });
+            list.addEventListener('pointerup', event => {
+                if (drag?.pointerId !== event.pointerId) return;
+                if (drag.frame || event.clientY !== drag.y) {
+                    cancelAnimationFrame(drag.frame);
+                    drag.y = event.clientY;
+                    preview();
+                }
+                finish(true);
+            });
+            for (const type of ['pointercancel', 'lostpointercapture']) {
+                list.addEventListener(type, event => {
+                    if (drag?.pointerId === event.pointerId) finish();
+                });
+            }
+            list.addEventListener('keydown', event => {
+                if (drag && event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finish();
+                    return;
+                }
+                const handle = event.target.closest('.mwi-preset-grip');
+                if (drag || !handle || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const row = handle.parentElement;
+                const from = indexOf(row);
+                const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+                if (to < 0 || to >= items.length) return;
+                place(row, from, to);
+                commit(from, to);
+                handle.focus({ preventScroll: true });
+                if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+                else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)
+                    list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+            });
+            return () => finish();
+        }
         // 预设编辑弹窗：第一条为预设名称输入，第二条为物品搜索框（搜索选中后
         // 连同数量加入该名称对应的预设，可反复添加）；保存后写入存储并刷新下拉。
         // initialItems：新建时预填的物品列表（配装页《创建消耗预设》使用）。
@@ -2892,8 +2996,12 @@
             guzzlingRow.append(guzzlingLabel, guzzlingValue, daysLabel, daysInput, ratioSpacer, ratioLabel, ratioInput);
             // 已加入预设的物品列表
             const itemsList = document.createElement('div');
-            itemsList.style.cssText = 'max-height:200px;overflow-y:auto;margin-bottom:12px;border-radius:4px;background:rgba(0,0,0,.25)';
+            itemsList.tabIndex = -1;
+            itemsList.style.cssText = 'position:relative;overflow-anchor:none;overscroll-behavior:contain;overflow-y:auto;'
+                + 'margin-bottom:12px;border-radius:4px;background:rgba(0,0,0,.25)';
+            const cancelSort = this.bindPresetItemSorting(itemsList, items);
             const renderPresetItems = () => {
+                cancelSort();
                 itemsList.innerHTML = '';
                 if (items.length === 0) {
                     const emptyTip = document.createElement('div');
@@ -2902,7 +3010,7 @@
                     itemsList.appendChild(emptyTip);
                     return;
                 }
-                items.forEach((entry, index) => {
+                items.forEach(entry => {
                     const row = document.createElement('div');
                     row.style.cssText = 'display:flex;align-items:center;padding:4px;border-bottom:1px solid #98a7e9';
                     const itemIcon = document.createElement('div');
@@ -2910,12 +3018,26 @@
                     itemIcon.appendChild(MWI_Calculator_Utils.createIconSvg(iconHref));
                     const itemName = document.createElement('span');
                     itemName.textContent = MWI_Calculator_I18n.getItemName(entry.itemHrid);
+                    itemName.title = itemName.textContent;
                     itemName.style.cssText = 'flex:1;min-width:0;margin-left:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+                    const grip = document.createElement('button');
+                    grip.type = 'button';
+                    grip.className = 'mwi-preset-grip';
+                    grip.title = zh ? '拖动排序，也可用上下方向键移动' : 'Drag to reorder or use the up and down arrows';
+                    grip.setAttribute('aria-label', (zh ? '移动 ' : 'Move ') + itemName.textContent);
+                    grip.disabled = items.length < 2;
+                    grip.style.cssText = 'display:grid;place-items:center;align-self:stretch;flex:0 0 24px;'
+                        + 'margin:-4px 2px -4px -4px;padding:0;border:0;background:transparent;color:#a8b6ce;'
+                        + 'cursor:grab;touch-action:none;user-select:none;-webkit-touch-callout:none';
+                    const dots = document.createElement('span');
+                    dots.style.cssText = 'width:12px;height:18px;pointer-events:none;'
+                        + 'background:radial-gradient(circle,currentColor 1.6px,transparent 2px) 0 0 / 6px 6px';
+                    grip.appendChild(dots);
                     const countEdit = document.createElement('input');
                     countEdit.type = 'text';
                     countEdit.value = String(entry.count);
                     countEdit.title = zh ? '数量（可直接修改）' : 'Count (editable)';
-                    countEdit.style.cssText = 'flex:0 0 48px;margin-right:6px;padding:2px 4px;border:none;border-radius:4px;background:#dde2f8;color:#000;text-align:right';
+                    countEdit.style.cssText = 'flex:0 0 auto;min-width:0;max-width:40%;margin-right:6px;padding:2px 4px;border:none;border-radius:4px;background:#dde2f8;color:#000;text-align:right';
                     countEdit.addEventListener('input', () => {
                         countEdit.value = countEdit.value.replace(/[^\d]/g, '');
                     });
@@ -2931,10 +3053,11 @@
                     removeButton.textContent = zh ? '删除' : 'Remove';
                     removeButton.style.cssText = 'flex:0 0 auto;color:#fff;border:none;border-radius:4px;padding:2px 6px;cursor:pointer;background:#c05621';
                     removeButton.addEventListener('click', () => {
-                        items.splice(index, 1);
+                        const index = items.indexOf(entry);
+                        if (index !== -1) items.splice(index, 1);
                         renderPresetItems();
                     });
-                    row.append(itemIcon, itemName, countEdit, removeButton);
+                    row.append(grip, itemIcon, itemName, countEdit, removeButton);
                     itemsList.appendChild(row);
                 });
             };
@@ -2963,6 +3086,7 @@
                 + 'z-index:1000;display:none;padding:4px;border-radius:4px;background:' + MWI_Calculator_UITheme.surface;
             this.registerCalculatorDropdown(searchRow, searchResults);
             const close = () => {
+                cancelSort();
                 this.calculatorDropdowns?.delete(searchResults);
                 overlay.remove();
             };
