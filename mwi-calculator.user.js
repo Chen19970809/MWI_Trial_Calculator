@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.0
+// @version      0.2.1
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -6288,10 +6288,40 @@
         static getSortIndexByHouseRoomHrid(hrid) {
             return (MWI_Calculator.initClientData?.houseRoomDetailMap?.[hrid]?.sortIndex || 0) - 9999;
         }
-        // 本服图标库始终可作为后备。正式服计算器优先使用对应测试服的物品图标。
+        // 普通图标直接复用游戏的同源 SVG。正式服只为本服没有的物品补图。
         static spriteUrls = {};
-        static testItems = null;
-        static async loadTestItemSprite() {
+        static itemIndexTask = null;
+        static testItemsTask = null;
+        static extraItemUrls = new Map();
+        static async indexLocalItems(url) {
+            try {
+                const response = await fetch(url, { mode: 'same-origin', cache: 'force-cache' });
+                if (!response.ok) throw new Error('本服物品图标库读取失败');
+                const svg = await response.text();
+                const ids = new Set();
+                for (const [, id] of svg.matchAll(/<symbol\b[^>]*?\sid\s*=\s*["']([^"']+)["']/g)) ids.add(id);
+                if (!ids.size) throw new Error('本服物品图标库缺少 symbol');
+                return ids;
+            } catch (error) {
+                console.warn('[MWI_Calculator] 无法检查缺失图标，继续使用本服图标', error);
+                return null;
+            }
+        }
+        // Chrome 对同一 Blob 的不同 #id 可能逐个解析整库。只取单个 symbol 及其引用的渐变、遮罩等。
+        static extractItemSvg(symbol, serializer) {
+            const nodes = [symbol];
+            const parts = [];
+            for (const node of nodes) {
+                const text = serializer.serializeToString(node);
+                parts.push(text);
+                for (const [, id] of text.matchAll(/(?:\bhref=["']#|url\(\s*['"]?#)([\w.:-]+)/g)) {
+                    const ref = symbol.ownerDocument.getElementById(id);
+                    if (ref && !nodes.some(n => n.contains(ref) || ref.contains(n))) nodes.push(ref);
+                }
+            }
+            return '<svg xmlns="http://www.w3.org/2000/svg"><defs>' + parts.join('') + '</defs></svg>';
+        }
+        static async loadTestItemSprite(localIds) {
             const host = location.hostname.match(/^www\.(milkywayidle(?:cn)?\.com)$/);
             if (!host) return;
             const origin = 'https://test.' + host[1];
@@ -6315,13 +6345,33 @@
                 if (!path) throw new Error('未找到测试服物品图标库');
                 if (this.spriteUrls.items === location.origin + path) return;
                 const svg = await read(path);
-                const ids = new Set(Array.from(svg.matchAll(/<symbol\b[^>]*?\bid=["']([^"']+)["']/g), match => match[1]));
-                if (!ids.size || !svg.trimEnd().endsWith('</svg>')) throw new Error('测试服物品图标库不完整');
-                this.testItems = { ids, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
-                this.refreshSprite('items');
+                // 只在独立 XML 文档中解析，远端节点不插入游戏页面，也不长期保留整库。
+                const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+                const symbols = doc.querySelectorAll('symbol[id]');
+                if (doc.documentElement.localName !== 'svg' || doc.querySelector('parsererror') || !symbols.length) {
+                    throw new Error('测试服物品图标库不完整');
+                }
+                const extra = new Map();
+                const serializer = new XMLSerializer();
+                for (const symbol of symbols) {
+                    if (!localIds.has(symbol.id)) extra.set(symbol.id, this.extractItemSvg(symbol, serializer));
+                }
+                return extra;
             } catch (error) {
                 console.warn('[MWI_Calculator] 测试服物品图标加载失败，继续使用本服图标', error);
             }
+        }
+        static async bindExtraItem(use, id) {
+            const localIds = await (this.itemIndexTask ??= this.indexLocalItems(this.spriteUrls.items));
+            if (!localIds || localIds.has(id)) return;
+            const extra = await (this.testItemsTask ??= this.loadTestItemSprite(localIds));
+            if (extra?.has(id)) {
+                const blob = new Blob([extra.get(id)], { type: 'image/svg+xml' });
+                this.extraItemUrls.set(id, URL.createObjectURL(blob));
+                extra.delete(id);
+            }
+            const url = this.extraItemUrls.get(id);
+            if (url) use.setAttribute('href', url + '#' + id);
         }
         static refreshSprite(type) {
             for (const use of document.querySelectorAll(`use[data-mwi-sprite="${type}"]`)) {
@@ -6329,8 +6379,13 @@
             }
         }
         static bindSprite(use, type, id) {
-            const url = type === 'items' && this.testItems?.ids.has(id) ? this.testItems.url : this.spriteUrls[type];
-            if (url) use.setAttribute('href', url + '#' + id);
+            const url = this.spriteUrls[type];
+            if (!url) return;
+            const extra = type === 'items' && this.extraItemUrls.get(id);
+            use.setAttribute('href', (extra || url) + '#' + id);
+            if (type === 'items' && id && !extra && location.hostname.startsWith('www.')) {
+                void this.bindExtraItem(use, id);
+            }
         }
         static registerSprite(href) {
             if (typeof href !== 'string' || !href.includes('_sprite')) return;
@@ -6344,7 +6399,11 @@
             this.refreshSprite(type);
         }
         static async initializeIconSprites() {
-            void this.loadTestItemSprite();
+            window.addEventListener('pagehide', event => {
+                if (event.persisted) return;
+                for (const url of this.extraItemUrls.values()) URL.revokeObjectURL(url);
+                this.extraItemUrls.clear();
+            });
             const complete = () => Object.keys(this.spriteUrls).length === 3;
             for (const use of document.querySelectorAll('[class^="GamePage"] svg use')) {
                 this.registerSprite(use.getAttribute('href') || use.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || use.getAttribute('xlink:href'));
