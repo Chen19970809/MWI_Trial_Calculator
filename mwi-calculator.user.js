@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.1.8
+// @version      0.1.9
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -5873,6 +5873,46 @@
             return { outputCount, outputStdDev: randomOutput ? 0.3 * outputCount : 0,
                 minimumOutputCount: Number.isFinite(baseOutput) && baseOutput > 0 ? baseOutput : 0 };
         }
+        // 与游戏动作面板一致，合并技能和具体动作的加成。缺少该项时才使用旧版估算。
+        static getActionBoosts(actionHrid, actionTypeHrid) {
+            const state = MWI_Calculator.gameObject?.state;
+            const boosts = new Map();
+            for (const buffs of [state?.skillingActionTypeBuffsDict?.[actionTypeHrid],
+                                 state?.skillingActionHridBuffsDict?.[actionHrid]]) {
+                if (!Array.isArray(buffs)) continue;
+                for (const buff of buffs) {
+                    if (!buff?.typeHrid || !Number.isFinite(buff.flatBoost)) continue;
+                    boosts.set(buff.typeHrid, (boosts.get(buff.typeHrid) || 0) + buff.flatBoost);
+                }
+            }
+            return boosts;
+        }
+        static getGatheringOutputs(action, boosts, drinkSlots, drinkConcentration) {
+            const gathering = boosts.get('/buff_types/gathering') ?? (
+                (drinkSlots.includes('/items/gathering_tea') ? 0.15 * drinkConcentration : 0)
+                + this.getEquipmentGatheringBuff() + this.getCommunityGatheringBuff());
+            const processingTea = MWI_Calculator.initClientData?.itemDetailMap?.['/items/processing_tea']
+                ?.consumableDetail?.buffs?.find(buff => buff.typeHrid === '/buff_types/processing');
+            const processing = boosts.get('/buff_types/processing') ??
+                (drinkSlots.includes('/items/processing_tea') ? (processingTea?.flatBoost ?? 0.15) * drinkConcentration : 0);
+            const rareFind = boosts.get('/buff_types/rare_find') ?? 0;
+            const totals = new Map();
+            const add = (id, count) => totals.set(id, (totals.get(id) || 0) + count);
+            const mean = drop => (drop.minCount + drop.maxCount) / 2;
+            for (const drop of action.dropTable || []) {
+                const amount = mean(drop) * drop.dropRate * (1 + gathering);
+                const processed = this.processableItemMap.get(drop.itemHrid);
+                add(drop.itemHrid, processed ? amount * (1 - processing) : amount);
+                if (processed) add(processed, amount * processing / 2);
+            }
+            // 稀有原料单独掷骰，只加成掉率。与普通产出合并，不给油、陨石箱等副产物额外建行。
+            for (const drop of action.rareDropTable || []) {
+                if (!totals.has(drop.itemHrid) && !this.processableItemMap.has(drop.itemHrid)) continue;
+                const rate = Math.min(1, drop.dropRate * (1 + rareFind));
+                if (rate > 0) add(drop.itemHrid, mean(drop) * rate);
+            }
+            return Array.from(totals, ([itemHrid, count]) => ({ itemHrid, count }));
+        }
         // 计算动作详情
         static calculateActionDetail(actionHrid) {
             const actionDetail = MWI_Calculator_ActionDetailPlus.getActionDetail(actionHrid);
@@ -5889,28 +5929,14 @@
             const drinkSlots = MWI_Calculator_ActionDetailPlus.getActionTypeDrinkSlots(actionType);
             const drinkConcentration = MWI_Calculator_ActionDetailPlus.getDrinkConcentration();
             // console.log('MWI_Calculator_ActionDetailPlus: 获取到茶列表', drinkSlots, drinkConcentration);
-            // 检查采集数量加成
-            const gatheringBuff = (drinkSlots?.some(itemHrid => itemHrid === '/items/gathering_tea') ? 0.15 * drinkConcentration : 0)
-                + MWI_Calculator_ActionDetailPlus.getEquipmentGatheringBuff() + MWI_Calculator_ActionDetailPlus.getCommunityGatheringBuff();
-            // 检查加工茶加成
-            const processingBuff = (drinkSlots?.some(itemHrid => itemHrid === '/items/processing_tea') ? 0.15 * drinkConcentration : 0);
+            const boosts = this.getActionBoosts(actionHrid, actionDetail.type);
             // 检查美食茶加成
             const gourmetBuff = (drinkSlots?.some(itemHrid => itemHrid === '/items/gourmet_tea') ? 0.12 * drinkConcentration : 0);
             // 检查工匠茶加成
-            const artisanBuff = (drinkSlots?.some(itemHrid => itemHrid === '/items/artisan_tea') ? 0.1 * drinkConcentration : 0);
-            if (['milking', 'foraging', 'woodcutting', /*'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing'*/].includes(actionType)) {
-                const dropTable = actionDetail.dropTable;
-                for (const dropItem of dropTable) {
-                    const averageCount = dropItem.dropRate * (dropItem.minCount + dropItem.maxCount) / 2 * (1 + gatheringBuff);
-                    const processedItemHrid = MWI_Calculator_ActionDetailPlus.processableItemMap.get(dropItem.itemHrid);
-                    if (processedItemHrid) {
-                        outputItems.push({ itemHrid: dropItem.itemHrid, count: averageCount * (1 - processingBuff), });
-                        outputItems.push({ itemHrid: processedItemHrid, count: averageCount * processingBuff / 2, });
-                    }
-                    else {
-                        outputItems.push({ itemHrid: dropItem.itemHrid, count: averageCount, });
-                    }
-                }
+            const artisanBuff = boosts.get('/buff_types/artisan') ??
+                (drinkSlots.includes('/items/artisan_tea') ? 0.1 * drinkConcentration : 0);
+            if (['milking', 'foraging', 'woodcutting'].includes(actionType)) {
+                outputItems.push(...this.getGatheringOutputs(actionDetail, boosts, drinkSlots, drinkConcentration));
             }
             if ([/*'milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring',*/ 'cooking', 'brewing'].includes(actionType)) {
                 for (const outputItem of outputItems) {
