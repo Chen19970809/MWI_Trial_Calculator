@@ -14,6 +14,8 @@
 // @grant        GM_setClipboard
 // @grant        GM_xmlhttpRequest
 // @connect      clipboard.im
+// @connect      test.milkywayidle.com
+// @connect      test.milkywayidlecn.com
 // @run-at       document-body
 // @license      MIT
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
@@ -4428,7 +4430,7 @@
             }
             details.hidden = sorted.length === 0;
         }
-        //#region 特殊物品跳转规则（代币/精炼碎片、降级/继承、糖→熊）
+        //#region 特殊物品跳转规则（代币/精炼碎片、降级/继承、龙皮→巨龙星球、糖→熊）
         // 代币和精炼碎片的宝箱映射，供开箱搜索、跳转和数量折算共用。
         static getTokenChestDefs() {
             this.tokenChestDefs ||= [
@@ -4487,11 +4489,15 @@
         }
         // 特殊规则命中后即结束；没有宝箱也不回退到市场或制作。
         static navigateShortageItem(item, onNavigate = null) {
+            clearTimeout(this.dragonZoneTimer);
             if (onNavigate) return onNavigate();
             if (item.navigationKind === 'inherit' || item.navigationKind === 'missing-chest') return false;
             if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid, item.sourceItemHrid);
             if (item.navigationKind === 'downgrade') return this.gotoDowngradeEnhancing(item.navigationItem);
             if (this.getTokenChestPair(item.itemHrid)) return this.gotoTokenChestInventory(item.itemHrid);
+            if (item.itemHrid === '/items/dragon_hide' && this.houseAcquisitionMode !== 'buy') {
+                return this.gotoDragonPlanet();
+            }
             return this.houseAcquisitionMode === 'buy'
                 ? this.TryGotoMarketplaceByRequiredItem(item)
                 : this.TryGotoActionDetailByRequiredItem(item);
@@ -4623,6 +4629,48 @@
                     if (fiber.sibling) pending.push(fiber.sibling);
                 }
             });
+            return true;
+        }
+        // 龙皮只定位战斗分区。选怪会打开战斗弹窗，因此不调用 handleGoToMonster。
+        static gotoDragonPlanet() {
+            const game = MWI_Calculator.gameObject;
+            const action = '/actions/combat/dragon_planet';
+            const category = MWI_Calculator.initClientData?.actionDetailMap?.[action]?.category;
+            if (!category || typeof game?.handleGoToAction !== 'function') return false;
+            const findComponent = (element, method) => {
+                if (!element) return null;
+                const key = Reflect.ownKeys(element).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
+                if (!key) return null;
+                for (let fiber = element[key]; fiber; fiber = fiber.return) {
+                    if (typeof fiber.stateNode?.[method] === 'function') return fiber.stateNode;
+                }
+                return null;
+            };
+            // 战斗中进入面板时默认停在交战页，先切到战斗区域，再等区域列表挂载。
+            const characterID = this.activeCharacterID;
+            const deadline = Date.now() + 2500;
+            let switchedTab = false;
+            const selectZone = () => {
+                if (characterID !== this.activeCharacterID || game !== MWI_Calculator.gameObject || Date.now() > deadline) return;
+                const root = document.querySelector('[class*="CombatPanel_combatPanel__"]');
+                const panel = findComponent(root, 'handleTabChanged');
+                if (panel && panel.state?.tabKey !== 'combat zones') {
+                    if (!switchedTab) {
+                        switchedTab = true;
+                        panel.handleTabChanged('combat zones');
+                    }
+                } else {
+                    const zones = findComponent(root?.querySelector('[class*="CombatZones_combatZones__"]'), 'actionTabChanged');
+                    if (zones) {
+                        if (zones.state?.selectedActionDetail) zones.closeActionModal?.();
+                        zones.actionTabChanged(category);
+                        return;
+                    }
+                }
+                this.dragonZoneTimer = setTimeout(selectZone, 50);
+            };
+            game.handleGoToAction(action);
+            this.dragonZoneTimer = setTimeout(selectZone, 0);
             return true;
         }
         // 熊按钮：跳转到 战斗-熊熊星球-软糖熊
@@ -4847,8 +4895,9 @@
         }
         // 尝试打开动作面板
         static TryGotoActionDetailByRequiredItem(requiredItem) {
-            const actionHrid = MWI_Calculator_ActionDetailPlus.getActionHrid(requiredItem.displayName)
-                ?? MWI_Calculator_ActionDetailPlus.processableActionMap.get(requiredItem.itemHrid);
+            // 采集点可同时产出普通和稀有原料，按物品 ID 定位，不依赖界面语言或缩写。
+            const actionHrid = MWI_Calculator_ActionDetailPlus.processableActionMap.get(requiredItem.itemHrid)
+                ?? MWI_Calculator_ActionDetailPlus.getActionHrid(requiredItem.displayName);
             if (!actionHrid) {
                 // 无制作渠道时沿用购买跳转，不切换全局制作/购买模式。
                 return this.TryGotoMarketplaceByRequiredItem(requiredItem);
@@ -4875,7 +4924,7 @@
                     const processedItemShortageCount = MWI_Calculator_Calculator.requiredItemsMap.get(processedItemHrid)?.shortageCount || 0;
                     if (processedItemOutputCount !== 0 && processedItemShortageCount !== 0) {
                         const processedItemInputCount = MWI_Calculator_ActionDetailPlus.tryGetRecipe(processedItemHrid)
-                            .inputs.find(ii => ii.itemHrid === requiredItem.itemHrid)?.count || 2;
+                            ?.inputs.find(ii => ii.itemHrid === requiredItem.itemHrid)?.count || 2;
                         if (requiredItem.shortageCount < (processedItemShortageCount / processedItemOutputCount * outputCount)) {
                             // 加工茶效果产物不能完全覆盖需求，按比例计算
                             const actionCount = MWI_Calculator_Calculator.getRequiredTrials999(outputCount, requiredItem.shortageCount / (outputCount + processedItemOutputCount * processedItemInputCount) * outputCount);
@@ -5279,9 +5328,8 @@
                         }
                     }
                 }
-                if (MWI_Calculator_ActionDetailPlus.processingTeaComponent) {
-                    MWI_Calculator_ActionDetailPlus.processingTeaComponent.CountSpan.textContent =
-                        (isNaN(skillActionTimes)) ? '∞' : Math.ceil(skillActionTimes * MWI_Calculator_ActionDetailPlus.processingTeaComponent.count).toString();
+                for (const component of MWI_Calculator_ActionDetailPlus.processingTeaComponents) {
+                    component.CountSpan.textContent = isNaN(skillActionTimes) ? '∞' : Math.ceil(skillActionTimes * component.count).toString();
                 }
                 linking = false;
             }
@@ -5621,15 +5669,19 @@
         // 创建所有输出物品组件
         static createOutputItemComponents(outputItems) {
             MWI_Calculator_ActionDetailPlus.outputItemComponents = Array();
-            MWI_Calculator_ActionDetailPlus.processingTeaComponent = null;
+            // 高级采集点会同时产出两种可加工原料，分别维护两行折算结果。
+            MWI_Calculator_ActionDetailPlus.processingTeaComponents = [];
             let lastOutputItemComponent = document.querySelector('[class^="SkillActionDetail_maxActionCountInput"]');
             for (const outputItem of outputItems) {
                 if (outputItem.count === 1 && outputItems.length === 1)
                     break; // 仅有一个产出且数量为1时不创建额外输入框
-                const processedItemHrid = [...MWI_Calculator_ActionDetailPlus.processableItemMap.values()].find(v => v === outputItem.itemHrid);
-                if (processedItemHrid) {
+                const rawItem = outputItems.find(item =>
+                    this.processableItemMap.get(item.itemHrid) === outputItem.itemHrid);
+                const inputCount = rawItem && this.tryGetRecipe(outputItem.itemHrid)
+                    ?.inputs.find(input => input.itemHrid === rawItem.itemHrid)?.count;
+                if (inputCount > 0) {
                     // 加工茶产物
-                    const processedItemComponent = MWI_Calculator_ActionDetailPlus.createProcessingTeaComponent(outputItem, outputItems);
+                    const processedItemComponent = this.createProcessingTeaComponent(outputItem, rawItem.count / inputCount);
                     lastOutputItemComponent.insertAdjacentElement('afterend', processedItemComponent);
                     lastOutputItemComponent = processedItemComponent;
                 }
@@ -5697,7 +5749,7 @@
             return component;
         }
         // 创建加工茶产出组件
-        static createProcessingTeaComponent(processedItem, outputItems) {
+        static createProcessingTeaComponent(processedItem, convertedCount) {
             const origComponent = document.querySelector('[class^="SkillActionDetail_maxActionCountInput"]');
             if (!origComponent)
                 return null;
@@ -5737,10 +5789,6 @@
             outputItemComponent.count = processedItem.count;
             outputItemComponent.outputItemInput = input;
             MWI_Calculator_ActionDetailPlus.outputItemComponents.push(outputItemComponent);
-            const processableItemHrid = [...MWI_Calculator_ActionDetailPlus.processableItemMap.entries()]
-                .find(([, v]) => v === processedItem.itemHrid)?.[0];
-            const processableItem = outputItems.find(oi => oi.itemHrid === processableItemHrid);
-            const recipeInputItem = MWI_Calculator_ActionDetailPlus.tryGetRecipe(processedItem.itemHrid).inputs[0];
             const slash1 = document.createElement('span');
             slash1.textContent = '+';
             slash1.style.margin = '0px 2px';
@@ -5752,9 +5800,9 @@
             component.appendChild(processingTeaSpan);
             component.appendChild(slash2);
             const processingTeaComponent = new ProcessingTeaComponent();
-            processingTeaComponent.count = processableItem.count / recipeInputItem.count;
+            processingTeaComponent.count = convertedCount;
             processingTeaComponent.CountSpan = processingTeaSpan;
-            MWI_Calculator_ActionDetailPlus.processingTeaComponent = processingTeaComponent;
+            this.processingTeaComponents.push(processingTeaComponent);
             const totalInputWrap = origInputWrap.cloneNode(true);
             const totalInput = totalInputWrap.querySelector('input');
             totalInput.addEventListener('focus', () => { totalInput.select(); });
@@ -5765,7 +5813,7 @@
             });
             component.appendChild(totalInputWrap);
             const totalItemComponent = new OutputItemComponent();
-            totalItemComponent.count = processedItem.count + processableItem.count / recipeInputItem.count;
+            totalItemComponent.count = processedItem.count + convertedCount;
             totalItemComponent.outputItemInput = totalInput;
             MWI_Calculator_ActionDetailPlus.outputItemComponents.push(totalItemComponent);
             return component;
@@ -5900,7 +5948,7 @@
                 return [];
             }
             const drinkSlots = [];
-            MWI_Calculator.gameObject?.state?.actionTypeDrinkSlotsDict?.[`/action_types/${actionType}`].forEach(drink => {
+            MWI_Calculator.gameObject?.state?.actionTypeDrinkSlotsDict?.[`/action_types/${actionType}`]?.forEach(drink => {
                 if (drink && drink.itemHrid) {
                     drinkSlots.push(drink.itemHrid);
                 }
@@ -5909,7 +5957,7 @@
             const processActionType = { milking: 'cheesesmithing', foraging: 'tailoring', woodcutting: 'crafting' }[actionType] || null;
             if (processActionType) {
                 const processDrinkSlots = MWI_Calculator.gameObject?.state?.actionTypeDrinkSlotsDict?.[`/action_types/${processActionType}`];
-                processDrinkSlots.forEach(drink => {
+                processDrinkSlots?.forEach(drink => {
                     if (drink && drink.itemHrid == '/items/artisan_tea') {
                         drinkSlots.push(drink.itemHrid);
                     }
@@ -5980,6 +6028,7 @@
         ["/items/crimson_milk", "/actions/milking/crimson_cow"],
         ["/items/rainbow_milk", "/actions/milking/unicow"],
         ["/items/holy_milk", "/actions/milking/holy_cow"],
+        ["/items/eternal_milk", "/actions/milking/eternal_holy_cow"],
         ["/items/log", "/actions/woodcutting/tree"],
         ["/items/birch_log", "/actions/woodcutting/birch_tree"],
         ["/items/cedar_log", "/actions/woodcutting/cedar_tree"],
@@ -5987,11 +6036,17 @@
         ["/items/ginkgo_log", "/actions/woodcutting/ginkgo_tree"],
         ["/items/redwood_log", "/actions/woodcutting/redwood_tree"],
         ["/items/arcane_log", "/actions/woodcutting/arcane_tree"],
+        ["/items/ancient_log", "/actions/woodcutting/ancient_arcane_tree"],
         ["/items/cotton", "/actions/foraging/cotton"],
         ["/items/flax", "/actions/foraging/flax"],
         ["/items/bamboo_branch", "/actions/foraging/bamboo_branch"],
         ["/items/cocoon", "/actions/foraging/cocoon"],
-        ["/items/radiant_fiber", "/actions/foraging/radiant_fiber"]
+        ["/items/radiant_fiber", "/actions/foraging/radiant_fiber"],
+        ["/items/ethereal_fiber", "/actions/foraging/ethereal_radiant_fiber"],
+        ["/items/eternal_cheese", "/actions/cheesesmithing/eternal_cheese"],
+        ["/items/ancient_lumber", "/actions/crafting/ancient_lumber"],
+        ["/items/dragon_leather", "/actions/tailoring/dragon_leather"],
+        ["/items/ethereal_fabric", "/actions/tailoring/ethereal_fabric"]
     ]);
     MWI_Calculator_ActionDetailPlus.processableItemMap = new Map([
         ["/items/milk", "/items/cheese"],
@@ -6001,6 +6056,7 @@
         ["/items/crimson_milk", "/items/crimson_cheese"],
         ["/items/rainbow_milk", "/items/rainbow_cheese"],
         ["/items/holy_milk", "/items/holy_cheese"],
+        ["/items/eternal_milk", "/items/eternal_cheese"],
         ["/items/log", "/items/lumber"],
         ["/items/birch_log", "/items/birch_lumber"],
         ["/items/cedar_log", "/items/cedar_lumber"],
@@ -6008,16 +6064,19 @@
         ["/items/ginkgo_log", "/items/ginkgo_lumber"],
         ["/items/redwood_log", "/items/redwood_lumber"],
         ["/items/arcane_log", "/items/arcane_lumber"],
+        ["/items/ancient_log", "/items/ancient_lumber"],
         ["/items/cotton", "/items/cotton_fabric"],
         ["/items/flax", "/items/linen_fabric"],
         ["/items/bamboo_branch", "/items/bamboo_fabric"],
         ["/items/cocoon", "/items/silk_fabric"],
         ["/items/radiant_fiber", "/items/radiant_fabric"],
+        ["/items/ethereal_fiber", "/items/ethereal_fabric"],
         ["/items/rough_hide", "/items/rough_leather"],
         ["/items/reptile_hide", "/items/reptile_leather"],
         ["/items/gobo_hide", "/items/gobo_leather"],
         ["/items/beast_hide", "/items/beast_leather"],
-        ["/items/umbral_hide", "/items/umbral_leather"]
+        ["/items/umbral_hide", "/items/umbral_leather"],
+        ["/items/dragon_hide", "/items/dragon_leather"]
     ]);
     //#endregion
     //#region Utils
@@ -6063,8 +6122,50 @@
         static getSortIndexByHouseRoomHrid(hrid) {
             return (MWI_Calculator.initClientData?.houseRoomDetailMap?.[hrid]?.sortIndex || 0) - 9999;
         }
-        // 每个页面单独识别游戏正在使用的图标库，不跨服缓存版本号。
+        // 本服图标库始终可作为后备。正式服计算器优先使用对应测试服的物品图标。
         static spriteUrls = {};
+        static testItems = null;
+        static async loadTestItemSprite() {
+            const host = location.hostname.match(/^www\.(milkywayidle(?:cn)?\.com)$/);
+            if (!host) return;
+            const origin = 'https://test.' + host[1];
+            // SVG use 不能直接引用跨域文件。仅匿名读取测试服公开资源，转为页面内的 Blob URL。
+            const read = path => new Promise((resolve, reject) => {
+                const fail = () => reject(new Error('测试服图标资源请求失败'));
+                GM_xmlhttpRequest({
+                    method: 'GET', url: origin + path, anonymous: true, redirect: 'error',
+                    timeout: 20000, nocache: path === '/asset-manifest.json',
+                    onload: response => {
+                        if (response.status !== 200 || (response.finalUrl && !response.finalUrl.startsWith(origin + '/'))) return fail();
+                        resolve(response.responseText);
+                    },
+                    onerror: fail, ontimeout: fail, onabort: fail,
+                });
+            });
+            try {
+                const manifest = JSON.parse(await read('/asset-manifest.json'));
+                const path = Object.values(manifest.files || {}).find(value =>
+                    typeof value === 'string' && /^\/static\/media\/items_sprite(?:\.[\w-]+)?\.svg$/.test(value));
+                if (!path) throw new Error('未找到测试服物品图标库');
+                if (this.spriteUrls.items === location.origin + path) return;
+                const svg = await read(path);
+                const ids = new Set(Array.from(svg.matchAll(/<symbol\b[^>]*?\bid=["']([^"']+)["']/g), match => match[1]));
+                if (!ids.size || !svg.trimEnd().endsWith('</svg>')) throw new Error('测试服物品图标库不完整');
+                this.testItems = { ids, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
+                this.refreshSprite('items');
+            } catch (error) {
+                console.warn('[MWI_Calculator] 测试服物品图标加载失败，继续使用本服图标', error);
+            }
+        }
+        static refreshSprite(type) {
+            for (const use of document.querySelectorAll(`use[data-mwi-sprite="${type}"]`)) {
+                this.bindSprite(use, type, use.getAttribute('data-mwi-icon'));
+            }
+        }
+        static bindSprite(use, type, id) {
+            const url = type === 'items' && this.testItems?.ids.has(id) ? this.testItems.url : this.spriteUrls[type];
+            if (url) use.setAttribute('href', url + '#' + id);
+        }
         static registerSprite(href) {
             if (typeof href !== 'string' || !href.includes('_sprite')) return;
             let url;
@@ -6074,14 +6175,10 @@
             if (!type || url.origin !== location.origin || this.spriteUrls[type]) return;
             url.hash = '';
             this.spriteUrls[type] = url.href;
-            // 清单可能晚于首批图标返回，仅补齐计算器自己的占位图标。
-            for (const use of document.querySelectorAll(`use[data-mwi-sprite="${type}"]`)) {
-                use.setAttribute('href', url.href + use.getAttribute('data-mwi-fragment'));
-                use.removeAttribute('data-mwi-sprite');
-                use.removeAttribute('data-mwi-fragment');
-            }
+            this.refreshSprite(type);
         }
         static async initializeIconSprites() {
+            void this.loadTestItemSprite();
             const complete = () => Object.keys(this.spriteUrls).length === 3;
             for (const use of document.querySelectorAll('[class^="GamePage"] svg use')) {
                 this.registerSprite(use.getAttribute('href') || use.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || use.getAttribute('xlink:href'));
@@ -6104,9 +6201,9 @@
             });
             observer.observe({ entryTypes: ['resource'] });
         }
-        // 未识别地址时保留类型和图标名，渲染时再解析，避免缓存错误版本。
+        // 只缓存图标类别和名称，防止预设或搜索结果长期持有旧地址。
         static getIconHref(type, hrid) {
-            return (this.spriteUrls[type] || type) + '#' + (hrid.split('/').pop() || '');
+            return type + '#' + (hrid.split('/').pop() || '');
         }
         // 获取物品图标链接
         static getIconHrefByItemHrid(itemHrid) {
@@ -6131,12 +6228,13 @@
             svg.setAttribute('height', '18px');
             svg.style.display = 'block';
             const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-            const pending = /^(items|skills|misc)(#.*)$/.exec(iconHref);
-            if (pending && !this.spriteUrls[pending[1]]) {
-                use.setAttribute('data-mwi-sprite', pending[1]);
-                use.setAttribute('data-mwi-fragment', pending[2]);
+            const ref = /^(items|skills|misc)#(.*)$/.exec(iconHref);
+            if (ref) {
+                use.setAttribute('data-mwi-sprite', ref[1]);
+                use.setAttribute('data-mwi-icon', ref[2]);
+                this.bindSprite(use, ref[1], ref[2]);
             } else {
-                use.setAttribute('href', pending ? this.spriteUrls[pending[1]] + pending[2] : iconHref);
+                use.setAttribute('href', iconHref);
             }
             svg.appendChild(use);
             return svg;
