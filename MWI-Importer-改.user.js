@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.5.9
-// @description  脚本基于Mooneycalc-Importer v5.3，支持组队模拟；队伍页点击“自动获取数据”可获取全员资料和配装并复制队伍数据。https://amvoidguy.github.io/MWICombatSimulatorTest/dist/index.html.
+// @version      2.6.0
+// @description  脚本基于Mooneycalc-Importer v5.3，支持 shykai Test 版腰带、符石、组队导出及单人配装对比；队伍页可自动获取全员资料和配装。
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
 // @match        https://shykai.github.io/MWICombatSimulatorTest/*
@@ -358,6 +358,7 @@
                 mergeLoadoutIntoProfile(lo.sharableCharacter.name, lo);
             }
         }
+        cacheCurrentTalismanData(obj);
         cacheCurrentPartyRoster(obj);
         cacheCurrentCombatTarget(obj);
         for (const listener of autoPartyReplyListeners) listener(obj);
@@ -529,8 +530,51 @@
         return { warnings, targetLabel };
     }
 
-    // 把 loadout_shared 的战斗相关字段（装备/技能书/食物咖啡/trigger）覆盖进队友存档
-    // 存档底子是 profile_shared（含技能等级/房屋/成就等）；还没收到 profile_shared 时补默认骨架
+    function cacheCurrentTalismanData(message) {
+        if (!currentTabCharacter || !['talismans_updated','loadouts_updated'].includes(message?.type)) return;
+        const snapshot=getCharacterSnapshot(currentTabCharacter);
+        if (!snapshot) return;
+        if (message.type==='talismans_updated') {
+            const owned=new Map(getCollectionValues(snapshot.characterTalismans).map(t=>[String(t.id),t]));
+            for(const id of message.deletedTalismanIds || [])owned.delete(String(id));
+            for(const t of message.endCharacterTalismans || [])owned.set(String(t.id),t);
+            snapshot.characterTalismans=[...owned.values()];
+        } else if (message.characterLoadoutMap) snapshot.characterLoadoutMap=message.characterLoadoutMap;
+        const serialized=JSON.stringify(snapshot);
+        GM_setValue('profile_'+currentTabCharacter,serialized);
+        if (parseCachedObject('init_character_data')?.character?.name===currentTabCharacter) GM_setValue('init_character_data',serialized);
+        invalidateImportedComparisonCache(currentTabCharacter,null);
+    }
+    // shykai Test 的符石 DTO；剥离游戏物品 ID、预览词缀等非模拟字段。
+    function normalizeSimulatorTalismans(values) {
+        return getCollectionValues(values).filter(t => t && t.talismanTypeHrid !== '/talisman_types/skilling')
+            .map(t => ({talismanTypeHrid:t.talismanTypeHrid || '/talisman_types/combat',
+                modifiers:(t.modifiers || []).map(m => ({hrid:m.hrid, grade:Number(m.grade ?? 1)})),
+                slotIndex:Number(t.slotIndex ?? 1)})).sort((a,b) => a.slotIndex-b.slotIndex);
+    }
+    function readGameSlottedTalismans(source, loadout) {
+        source = source || {};
+        if (loadout) {
+            if (Array.isArray(loadout.slottedTalismans)) return normalizeSimulatorTalismans(loadout.slottedTalismans);
+            const owned = getCollectionValues(source.characterTalismanMap || source.characterTalismans);
+            return normalizeSimulatorTalismans(Object.entries(loadout.talismanIdMap || {}).filter(([,id]) => id)
+                .map(([slot,id]) => {
+                    const found = owned.find(t => String(t.id) === String(id));
+                    if (!found) throw new Error('无法读取配装符石槽 ' + slot + ' 的数据，请等待角色符石加载完成后重试');
+                    return {...found,slotIndex:Number(slot)};
+                }));
+        }
+        if (Array.isArray(source.slottedTalismans)) return normalizeSimulatorTalismans(source.slottedTalismans);
+        return normalizeSimulatorTalismans(getCollectionValues(source.characterTalismanMap || source.characterTalismans)
+            .filter(t => Number(t.slotIndex) > 0));
+    }
+    function simulatorTalismanSignature(talisman) {
+        if (!talisman) return '';
+        const value = normalizeSimulatorTalismans([{...talisman,slotIndex:1}])[0];
+        // 不同词缀的行序无影响；同名词缀只生效首行，保留其先后顺序。
+        return value ? JSON.stringify([value.talismanTypeHrid,value.modifiers.map(m => [m.hrid,m.grade]).sort((a,b) => a[0].localeCompare(b[0]))]) : '';
+    }
+    // 把 loadout_shared 的战斗字段合并进 profile_shared；缺少资料时补默认骨架。
     function mergeLoadoutIntoProfile(name, lo) {
         let baseProfile = null;
         let existing = GM_getValue(name);
@@ -565,6 +609,7 @@
             equippedAbilities: loAbilities.length > 0 ? loAbilities : (baseProfile.equippedAbilities ?? []),
             abilityCombatTriggersMap: (lo.abilityCombatTriggersMap && Object.keys(lo.abilityCombatTriggersMap).length > 0) ? lo.abilityCombatTriggersMap : (baseProfile.abilityCombatTriggersMap ?? {}),
             consumableCombatTriggersMap: (lo.consumableCombatTriggersMap && Object.keys(lo.consumableCombatTriggersMap).length > 0) ? lo.consumableCombatTriggersMap : (baseProfile.consumableCombatTriggersMap ?? {}),
+            slottedTalismans: readGameSlottedTalismans({}, lo),
             // loadout_shared 不含这些字段，缺失时补空，避免 constructPlayerExportObjFromProfile 抛错
             characterSkills: baseProfile.characterSkills ?? [],
             characterHouseRoomMap: baseProfile.characterHouseRoomMap ?? {},
@@ -585,7 +630,8 @@
             }
 
             const playerObj = {};
-            playerObj.player = {};
+            playerObj.player = {name:playerInfo.character?.name};
+            playerObj.slottedTalismans = readGameSlottedTalismans(playerInfo, loadout);
 
             // Levels
             for (const skill of playerInfo.characterSkills) {
@@ -669,12 +715,13 @@
                     }
                 }
 
-                if (initData_abilityDetailMap[abilityHrid].isSpecialAbility) {
+                if (!abilityHrid) continue;
+                if (initData_abilityDetailMap?.[abilityHrid]?.isSpecialAbility) {
                     playerObj.abilities[0] = {
                         abilityHrid: abilityHrid,
                         level: abilityLevel,
                     };
-                } else {
+                } else if (normalAbillityIndex <= 4) {
                     playerObj.abilities[normalAbillityIndex++] = {
                         abilityHrid: abilityHrid,
                         level: abilityLevel,
@@ -751,13 +798,16 @@
             };
         }
 
-        equipmentSet.food = loadoutData.food['/action_types/combat'];
-        equipmentSet.drinks = loadoutData.drinks['/action_types/combat'];
+        // equipmentSets 使用 hrid 字符串；单人导入/导出使用 {itemHrid}。
+        for (const field of ['food','drinks']) equipmentSet[field] = Object.fromEntries(Array.from({length:3}, (_,i) => {
+            const item = loadoutData[field]?.['/action_types/combat']?.[i];
+            return [i, typeof item === 'string' ? item : item?.itemHrid || ''];
+        }));
 
         for (let i = 0; i < 5; i++) {
             equipmentSet.abilities[i] = {
-                ability: loadoutData.abilities[i].abilityHrid,
-                level: Number(loadoutData.abilities[i].level),
+                ability: loadoutData.abilities?.[i]?.abilityHrid || '',
+                level: Number(loadoutData.abilities?.[i]?.level ?? 1),
             };
         }
 
@@ -767,6 +817,7 @@
         equipmentSet.achievements = loadoutData.achievements;
         equipmentSet.labyrinth = loadoutData.labyrinth;
         equipmentSet.guildBuffs = loadoutData.guildBuffs;
+        equipmentSet.slottedTalismans = normalizeSimulatorTalismans(loadoutData.slottedTalismans || []);
 
         return equipmentSet;
     }
@@ -788,6 +839,7 @@
 
         const playerObj = {};
         playerObj.player = {name:obj.character?.name};
+        playerObj.slottedTalismans = readGameSlottedTalismans(obj);
 
         // Levels
         for (const skill of obj.characterSkills) {
@@ -875,12 +927,12 @@
         ];
         let normalAbillityIndex = 1;
         for (const ability of obj.combatUnit.combatAbilities) {
-            if (ability && initData_abilityDetailMap[ability.abilityHrid].isSpecialAbility) {
+            if (ability?.abilityHrid && initData_abilityDetailMap?.[ability.abilityHrid]?.isSpecialAbility) {
                 playerObj.abilities[0] = {
                     abilityHrid: ability.abilityHrid,
                     level: ability.level,
                 };
-            } else if (ability) {
+            } else if (ability?.abilityHrid && normalAbillityIndex <= 4) {
                 playerObj.abilities[normalAbillityIndex++] = {
                     abilityHrid: ability.abilityHrid,
                     level: ability.level,
@@ -1023,6 +1075,7 @@
 
         const playerObj = {};
         playerObj.player = {name:profile.profile.sharableCharacter?.name};
+        playerObj.slottedTalismans = readGameSlottedTalismans(profile.profile);
 
         // Levels
         for (const skill of profile.profile.characterSkills) {
@@ -1109,12 +1162,12 @@
         if (profile.profile.equippedAbilities) {
             let normalAbillityIndex = 1;
             for (const ability of profile.profile.equippedAbilities) {
-                if (ability && initData_abilityDetailMap[ability.abilityHrid].isSpecialAbility) {
+                if (ability?.abilityHrid && initData_abilityDetailMap?.[ability.abilityHrid]?.isSpecialAbility) {
                     playerObj.abilities[0] = {
                         abilityHrid: ability.abilityHrid,
                         level: ability.level,
                     };
-                } else if (ability) {
+                } else if (ability?.abilityHrid && normalAbillityIndex <= 4) {
                     playerObj.abilities[normalAbillityIndex++] = {
                         abilityHrid: ability.abilityHrid,
                         level: ability.level,
@@ -2473,6 +2526,7 @@
             if (item?.itemHrid) wearableItemMap[slot] = {...item, itemLocationHrid: slot};
         }
         return {...profile, wearableItemMap,
+            slottedTalismans: readGameSlottedTalismans(combat),
             combatConsumables: combat.combatConsumables || [],
             equippedAbilities: (combat.equippedAbilities ?? combat.equipmentAbilities ?? []).filter(a => a?.abilityHrid),
             abilityCombatTriggersMap: combat.abilityCombatTriggersMap || {},
@@ -2583,7 +2637,7 @@
     }
 
     /*
-     * 中文名称参考：https://shykai.github.io/MWICombatSimulatorTest/js/i18n.js
+     * 中文名称参考：https://shykai.github.io/MWICombatSimulatorTest/Test/js/i18n.js
      * 项目：https://github.com/shykai/MWICombatSimulatorTest
      * MIT License
      * 
@@ -3817,7 +3871,176 @@
         "/guild_buffs/rarity_combat": "稀有神龛（战斗）",
         "/guild_buffs/rarity_skilling": "稀有神龛（生活）",
         "/guild_buffs/scholar_combat": "学者神龛（战斗）",
-        "/guild_buffs/scholar_skilling": "学者神龛（生活）"
+        "/guild_buffs/scholar_skilling": "学者神龛（生活）",
+        "/items/constellation_token": "星座代币",
+        "/items/constellation_chest": "星座宝箱",
+        "/items/constellation_refinement_chest": "星座精炼宝箱",
+        "/items/dragon_key_fragment": "巨龙钥匙碎片",
+        "/items/constellation_entry_key": "星座钥匙",
+        "/items/constellation_chest_key": "星座宝箱钥匙",
+        "/items/dragon_scale_coffee": "龙鳞咖啡",
+        "/items/taurus_slasher": "金牛关刀",
+        "/items/taurus_slasher_refined": "金牛关刀 ★",
+        "/items/orions_shield": "猎户盾",
+        "/items/orions_shield_refined": "猎户盾 ★",
+        "/items/gemini_gloves": "双子手套",
+        "/items/gemini_gloves_refined": "双子手套 ★",
+        "/items/talisman_belt": "符石腰带",
+        "/items/dragon_belt": "巨龙腰带",
+        "/items/orions_belt": "猎户腰带",
+        "/items/orions_belt_refined": "猎户腰带 ★",
+        "/items/eternal_milk": "永恒牛奶",
+        "/items/eternal_cheese": "永恒奶酪",
+        "/items/ancient_log": "远古原木",
+        "/items/ancient_lumber": "远古木板",
+        "/items/dragon_hide": "龙皮",
+        "/items/dragon_leather": "龙皮革",
+        "/items/dragon_scale": "龙鳞",
+        "/items/dragon_claw": "龙爪",
+        "/items/elder_eye": "巨龙之眼",
+        "/items/taurus_horn": "金牛之角",
+        "/items/orions_light": "猎户之光",
+        "/items/gemini_sigil": "双子印记",
+        "/items/dracos_eye": "天龙之眼",
+        "/items/orions_star": "猎户之星",
+        "/items/constellation_refinement_shard": "星座精炼碎片",
+        "/items/constellation_essence": "星座精华",
+        "/items/basic_talisman_core": "基础符石核心",
+        "/items/advanced_talisman_core": "高级符石核心",
+        "/items/expert_talisman_core": "专家符石核心",
+        "/items/reshaping_orb": "重塑宝珠",
+        "/items/reforging_orb": "重铸宝珠",
+        "/items/focus_orb": "专注宝珠",
+        "/items/exchange_orb": "置换宝珠",
+        "/items/mutation_orb": "突变宝珠",
+        "/items/attunement_orb": "调谐宝珠",
+        "/items/binding_orb": "锁定宝珠",
+        "/abilities/dragonbreath": "龙息",
+        "/abilities/meteor_shower": "流星雨",
+        "/combat_trigger_conditions/boss_status": "BOSS状态",
+        "/combat_trigger_conditions/charging_status": "蓄力状态",
+        "/combat_trigger_conditions/dragon_scale_coffee": "龙鳞咖啡",
+        "/item_locations/belt": "腰带",
+        "/talisman_modifiers/ability_damage": "技能伤害",
+        "/talisman_modifiers/ability_haste": "技能急速",
+        "/talisman_modifiers/abundance": "丰饶",
+        "/talisman_modifiers/alchemy_challenge_success": "炼金挑战成功率",
+        "/talisman_modifiers/alchemy_efficiency": "炼金效率",
+        "/talisman_modifiers/alchemy_essence_find": "炼金精华发现",
+        "/talisman_modifiers/alchemy_experience": "炼金经验",
+        "/talisman_modifiers/alchemy_rare_find": "炼金稀有发现",
+        "/talisman_modifiers/alchemy_speed": "炼金速度",
+        "/talisman_modifiers/armor": "护甲",
+        "/talisman_modifiers/armor_penetration": "护甲穿透",
+        "/talisman_modifiers/attack_experience": "攻击经验",
+        "/talisman_modifiers/attack_speed": "攻击速度",
+        "/talisman_modifiers/auto_attack_damage": "自动攻击伤害",
+        "/talisman_modifiers/brewing_challenge_success": "冲泡挑战成功率",
+        "/talisman_modifiers/brewing_efficiency": "冲泡效率",
+        "/talisman_modifiers/brewing_essence_find": "冲泡精华发现",
+        "/talisman_modifiers/brewing_experience": "冲泡经验",
+        "/talisman_modifiers/brewing_rare_find": "冲泡稀有发现",
+        "/talisman_modifiers/brewing_speed": "冲泡速度",
+        "/talisman_modifiers/cast_speed": "施法速度",
+        "/talisman_modifiers/cheesesmithing_challenge_success": "奶酪锻造挑战成功率",
+        "/talisman_modifiers/cheesesmithing_efficiency": "奶酪锻造效率",
+        "/talisman_modifiers/cheesesmithing_essence_find": "奶酪锻造精华发现",
+        "/talisman_modifiers/cheesesmithing_experience": "奶酪锻造经验",
+        "/talisman_modifiers/cheesesmithing_rare_find": "奶酪锻造稀有发现",
+        "/talisman_modifiers/cheesesmithing_speed": "奶酪锻造速度",
+        "/talisman_modifiers/combat_drop_rate": "战斗掉落率",
+        "/talisman_modifiers/combat_experience": "战斗经验",
+        "/talisman_modifiers/combat_rare_find": "战斗稀有发现",
+        "/talisman_modifiers/conservation": "节用",
+        "/talisman_modifiers/consistency": "稳定",
+        "/talisman_modifiers/cooking_challenge_success": "烹饪挑战成功率",
+        "/talisman_modifiers/cooking_efficiency": "烹饪效率",
+        "/talisman_modifiers/cooking_essence_find": "烹饪精华发现",
+        "/talisman_modifiers/cooking_experience": "烹饪经验",
+        "/talisman_modifiers/cooking_rare_find": "烹饪稀有发现",
+        "/talisman_modifiers/cooking_speed": "烹饪速度",
+        "/talisman_modifiers/crafting_challenge_success": "制作挑战成功率",
+        "/talisman_modifiers/crafting_efficiency": "制作效率",
+        "/talisman_modifiers/crafting_essence_find": "制作精华发现",
+        "/talisman_modifiers/crafting_experience": "制作经验",
+        "/talisman_modifiers/crafting_rare_find": "制作稀有发现",
+        "/talisman_modifiers/crafting_speed": "制作速度",
+        "/talisman_modifiers/critical_damage": "暴击伤害",
+        "/talisman_modifiers/critical_rate": "暴击率",
+        "/talisman_modifiers/damage_taken": "承受伤害",
+        "/talisman_modifiers/defense_experience": "防御经验",
+        "/talisman_modifiers/defensive_damage": "防御伤害",
+        "/talisman_modifiers/echo": "回响",
+        "/talisman_modifiers/elemental_amplify": "元素增幅",
+        "/talisman_modifiers/elemental_penetration": "元素穿透",
+        "/talisman_modifiers/elemental_resistance": "元素抗性",
+        "/talisman_modifiers/enhancing_challenge_success": "强化挑战成功率",
+        "/talisman_modifiers/enhancing_essence_find": "强化精华发现",
+        "/talisman_modifiers/enhancing_experience": "强化经验",
+        "/talisman_modifiers/enhancing_rare_find": "强化稀有发现",
+        "/talisman_modifiers/enhancing_speed": "强化速度",
+        "/talisman_modifiers/epiphany": "顿悟",
+        "/talisman_modifiers/essence_find": "专业精华发现",
+        "/talisman_modifiers/foraging_challenge_success": "采摘挑战成功率",
+        "/talisman_modifiers/foraging_efficiency": "采摘效率",
+        "/talisman_modifiers/foraging_essence_find": "采摘精华发现",
+        "/talisman_modifiers/foraging_experience": "采摘经验",
+        "/talisman_modifiers/foraging_rare_find": "采摘稀有发现",
+        "/talisman_modifiers/foraging_speed": "采摘速度",
+        "/talisman_modifiers/fortify": "坚守",
+        "/talisman_modifiers/healing_amplify": "治疗增幅",
+        "/talisman_modifiers/hp_regen": "生命恢复",
+        "/talisman_modifiers/intelligence_experience": "智力经验",
+        "/talisman_modifiers/invigoration": "振奋",
+        "/talisman_modifiers/magic_accuracy": "魔法精准度",
+        "/talisman_modifiers/magic_damage": "魔法伤害",
+        "/talisman_modifiers/magic_evasion": "魔法闪避",
+        "/talisman_modifiers/magic_experience": "魔法经验",
+        "/talisman_modifiers/max_hitpoints": "最大HP",
+        "/talisman_modifiers/max_manapoints": "最大MP",
+        "/talisman_modifiers/melee_accuracy": "近战精准度",
+        "/talisman_modifiers/melee_damage": "近战伤害",
+        "/talisman_modifiers/melee_evasion": "近战闪避",
+        "/talisman_modifiers/melee_experience": "近战经验",
+        "/talisman_modifiers/milking_challenge_success": "挤奶挑战成功率",
+        "/talisman_modifiers/milking_efficiency": "挤奶效率",
+        "/talisman_modifiers/milking_essence_find": "挤奶精华发现",
+        "/talisman_modifiers/milking_experience": "挤奶经验",
+        "/talisman_modifiers/milking_rare_find": "挤奶稀有发现",
+        "/talisman_modifiers/milking_speed": "挤奶速度",
+        "/talisman_modifiers/mp_regen": "法力恢复",
+        "/talisman_modifiers/overkill": "过量伤害",
+        "/talisman_modifiers/physical_amplify": "物理增幅",
+        "/talisman_modifiers/prosperity": "招财",
+        "/talisman_modifiers/ranged_accuracy": "远程精准度",
+        "/talisman_modifiers/ranged_damage": "远程伤害",
+        "/talisman_modifiers/ranged_evasion": "远程闪避",
+        "/talisman_modifiers/ranged_experience": "远程经验",
+        "/talisman_modifiers/shatter": "破甲",
+        "/talisman_modifiers/skilling_challenge_success": "专业挑战成功率",
+        "/talisman_modifiers/skilling_efficiency": "专业效率",
+        "/talisman_modifiers/skilling_experience": "专业经验",
+        "/talisman_modifiers/skilling_rare_find": "专业稀有发现",
+        "/talisman_modifiers/skilling_speed": "专业速度",
+        "/talisman_modifiers/smite": "制裁",
+        "/talisman_modifiers/stamina_experience": "耐力经验",
+        "/talisman_modifiers/tailoring_challenge_success": "缝纫挑战成功率",
+        "/talisman_modifiers/tailoring_efficiency": "缝纫效率",
+        "/talisman_modifiers/tailoring_essence_find": "缝纫精华发现",
+        "/talisman_modifiers/tailoring_experience": "缝纫经验",
+        "/talisman_modifiers/tailoring_rare_find": "缝纫稀有发现",
+        "/talisman_modifiers/tailoring_speed": "缝纫速度",
+        "/talisman_modifiers/tenacity": "韧性",
+        "/talisman_modifiers/thorns": "荆棘",
+        "/talisman_modifiers/threat": "增加威胁",
+        "/talisman_modifiers/woodcutting_challenge_success": "伐木挑战成功率",
+        "/talisman_modifiers/woodcutting_efficiency": "伐木效率",
+        "/talisman_modifiers/woodcutting_essence_find": "伐木精华发现",
+        "/talisman_modifiers/woodcutting_experience": "伐木经验",
+        "/talisman_modifiers/woodcutting_rare_find": "伐木稀有发现",
+        "/talisman_modifiers/woodcutting_speed": "伐木速度",
+        "/talisman_types/combat": "战斗符石",
+        "/talisman_types/skilling": "技能符石"
     };
 
     function translateSelfComparisonName(value) {
@@ -3826,6 +4049,7 @@
     }
     function formatSelfComparisonValue(value) {
         const fields = {itemHrid:'物品', abilityHrid:'技能', itemLocationHrid:'装备位置', enhancementLevel:'强化等级', level:'等级',
+            slottedTalismans:'符石',talismanTypeHrid:'符石类型',slotIndex:'槽位',modifiers:'词缀',hrid:'词缀',grade:'品级',
             dependencyHrid:'目标', conditionHrid:'条件', comparatorHrid:'比较方式', value:'数值', combatTriggers:'触发条件'};
         if (value === undefined) return '未提供 / 无此项';
         if (value === null) return '未设置';
@@ -3922,6 +4146,8 @@
         }
         normalized.guildBuffs = Object.fromEntries(Object.entries(normalized.guildBuffs).filter(([key]) => !key.endsWith('skilling')));
         normalized.achievements = Object.fromEntries(Object.entries(data.achievements || {}).filter(([,v]) => v === true));
+        normalized.slottedTalismans = Object.fromEntries(normalizeSimulatorTalismans(data.slottedTalismans || []).map(t =>
+            [t.slotIndex,{talismanTypeHrid:t.talismanTypeHrid,modifiers:t.modifiers.slice().sort((a,b) => a.hrid.localeCompare(b.hrid))}]));
         normalized.triggerMap = Object.fromEntries(Object.entries(data.triggerMap || {}).map(([key,value]) => {
             const conditions = Array.isArray(value) ? value : value?.combatTriggers || [];
             return [key, conditions.map(t => canonical({...t, value: Number(t.value) || 0})).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))];
@@ -3961,10 +4187,14 @@
         for (const slot of new Set([...Object.keys(aEquipment), ...Object.keys(bEquipment)])) {
             add('player / equipment / ' + slot, aEquipment[slot], bEquipment[slot], 2);
         }
+        for (const slot of new Set([...Object.keys(left.slottedTalismans),...Object.keys(right.slottedTalismans)])) {
+            add('slottedTalismans / ' + slot,left.slottedTalismans[slot],right.slottedTalismans[slot],2,100+Number(slot));
+        }
         // 仅比较当前技能、食物和饮料槽对应的条件，不展示未使用项目的历史设置。
         for (const value of [left,right]) {
             delete value.abilities; delete value.food; delete value.drinks;
             delete value.player.equipment; delete value.triggerMap;
+            delete value.slottedTalismans;
         }
         function visit(a,b,path) {
             if (JSON.stringify(a) === JSON.stringify(b)) return;
@@ -4074,7 +4304,7 @@
         const equipmentHeader=element('div',undefined,'mwi-line mwi-equipment-line mwi-column-head');
         for(const text of ['槽位','物品','强化等级'])equipmentHeader.appendChild(element('span',text));
         equipment.appendChild(equipmentHeader);
-        const slots=['head','neck','earrings','body','legs','feet','hands','ring','main_hand','two_hand','off_hand','pouch','back','charm'];
+        const slots=['head','neck','earrings','body','legs','feet','hands','ring','main_hand','two_hand','off_hand','pouch','back','belt','charm'];
         const equipmentKeys=[...new Set([...slots.map(slot=>'/item_locations/'+slot),...Object.keys(a.player.equipment),...Object.keys(b.player.equipment)])];
         for(const key of equipmentKeys) {
             // 原模拟器的主手选择框同时容纳单手与双手武器。
@@ -4084,6 +4314,41 @@
             if(!x&&!y) continue;
             const line=element('div',undefined,'mwi-line mwi-equipment-line'); line.appendChild(element('span',translateSelfComparisonName(key)));
             line.appendChild(valueCell(x?.itemHrid,y?.itemHrid)); line.appendChild(valueCell(x?.enhancementLevel,y?.enhancementLevel)); equipment.appendChild(line);
+        }
+        const talismanSlots=[...new Set([...Object.keys(a.slottedTalismans),...Object.keys(b.slottedTalismans)])].sort((x,y)=>Number(x)-Number(y));
+        if(talismanSlots.length) {
+            const talismans=section('符石',equipment);
+            for(const slot of talismanSlots) {
+                const x=a.slottedTalismans[slot],y=b.slottedTalismans[slot];
+                const details=element('details',undefined,'mwi-extra');
+                details.appendChild(element('summary','符石槽 '+slot+(changed(x,y)?' · 有改动':''),forceAllRed||changed(x,y)?'mwi-changed':''));
+                // 同词缀优先匹配，单独标红更换的词缀或品级。
+                const used=new Set(),wanted=x?.modifiers || [],previousModifiers=y?.modifiers || [];
+                const matches=wanted.map(modifier=>{
+                    const index=previousModifiers.findIndex((other,i)=>!used.has(i)&&other.hrid===modifier.hrid);
+                    if(index>=0)used.add(index);
+                    return index;
+                });
+                wanted.forEach((_,i)=>{if(matches[i]<0){matches[i]=previousModifiers.findIndex((_,j)=>!used.has(j));if(matches[i]>=0)used.add(matches[i]);}});
+                for(const [i,modifier] of wanted.entries()) {
+                    const index=matches[i];
+                    const previous=index>=0?y.modifiers[index]:undefined;
+                    if(!forceAllRed&&!changed(modifier,previous))continue;
+                    const line=element('div',undefined,'mwi-line mwi-equipment-line');
+                    line.appendChild(element('span','词缀'));
+                    line.appendChild(valueCell(modifier.hrid,previous?.hrid));
+                    line.appendChild(valueCell('G'+modifier.grade,previous?'G'+previous.grade:undefined));
+                    details.appendChild(line);
+                }
+                for(let i=0;i<(y?.modifiers || []).length;i++)if(!used.has(i)) {
+                    const line=element('div',undefined,'mwi-line');line.appendChild(element('span','移除词缀'));
+                    line.appendChild(valueCell(undefined,translateSelfComparisonName(y.modifiers[i].hrid)+' G'+y.modifiers[i].grade));details.appendChild(line);
+                }
+                if(changed(x?.talismanTypeHrid,y?.talismanTypeHrid)) {
+                    const line=element('div',undefined,'mwi-line');line.appendChild(element('span','类型'));line.appendChild(valueCell(x?.talismanTypeHrid,y?.talismanTypeHrid));details.appendChild(line);
+                }
+                talismans.appendChild(details);
+            }
         }
         const bottom=element('div',undefined,'mwi-bottom');root.appendChild(bottom);
         const consumables=element('section');bottom.appendChild(consumables);
@@ -4108,7 +4373,7 @@
         }
         const remaining=groupSelfDataDifferences(simulator,current).filter(row=>
             row.path.startsWith('triggerMap / ') ? !usedTriggers.has(row.path.slice('triggerMap / '.length)) :
-            !/^(abilities|food|drinks|houseRooms|guildBuffs|achievements) \//.test(row.path)&&!row.path.startsWith('player / equipment /')&&!Object.keys(statNames).some(key=>row.path==='player / '+key));
+            !/^(abilities|food|drinks|houseRooms|guildBuffs|achievements|slottedTalismans) \//.test(row.path)&&!row.path.startsWith('player / equipment /')&&!Object.keys(statNames).some(key=>row.path==='player / '+key));
         if(remaining.length) {
             const extra=section('其他差异',root);
             for(const row of remaining) {const line=element('div',undefined,'mwi-line');line.appendChild(element('span',row.path.split(' / ').map(translateSelfComparisonName).join(' / ')));line.appendChild(valueCell(row.simulator,row.current));extra.appendChild(line);}
@@ -4226,6 +4491,7 @@
             let current, source;
             if (cached?.profile?.sharableCharacter?.name === member.name
                 && cached._mwiSource === 'MWI-Importer' && cached._mwiOwnerName === currentTabCharacter
+                && Array.isArray(cached.profile.slottedTalismans)
                 && cached._mwiOwnerId === String(props.character.id) && cached._mwiTargetId === String(member.id)
                 && cached._mwiPartyLoadoutId === member.loadoutId && cached._mwiCapturedAt) {
                 try {
@@ -4418,6 +4684,7 @@
         }
         return {
             player,
+            slottedTalismans: readGameSlottedTalismans({characterTalismanMap:state.characterTalismanMap || state.characterTalismans || snap.characterTalismans},loadout),
             food,
             drinks,
             abilities,
@@ -4636,6 +4903,60 @@
         }
         return observed.size === 1 ? [...observed][0] : '';
     }
+    function buildTalismanImportPlan(target, payload, snapshot, metadata, equipmentUpdates) {
+        const before=[],after=[],warnings=[];
+        // 旧格式没有符石字段，保留历史设置；显式 [] 才表示清空。
+        if (!Object.prototype.hasOwnProperty.call(payload,'slottedTalismans')) {
+            if (Object.values(target.talismanIdMap || {}).some(Boolean)) warnings.push('旧数据未包含符石字段，已保留当前配装符石');
+            return {before,after,warnings};
+        }
+        const raw=payload.slottedTalismans;
+        const invalid=()=>new Error('符石数据格式错误：需要 1–3 号槽位及 G1–G6 词缀，本次导入未执行');
+        if(!Array.isArray(raw)||raw.length>3)throw invalid();
+        const slots=new Set();
+        for(const t of raw) {
+            const slot=Number(t?.slotIndex ?? 1);
+            if(!t||typeof t!=='object'||!Number.isInteger(slot)||slot<1||slot>3||slots.has(slot)
+                ||(t.talismanTypeHrid&&t.talismanTypeHrid!=='/talisman_types/combat')
+                ||!Array.isArray(t.modifiers)||t.modifiers.length>4
+                ||t.modifiers.some(m=>!m||typeof m.hrid!=='string'||!m.hrid.startsWith('/talisman_modifiers/')
+                    ||!Number.isInteger(Number(m.grade ?? 1))||Number(m.grade ?? 1)<1||Number(m.grade ?? 1)>6))throw invalid();
+            slots.add(slot);
+        }
+        const desired=normalizeSimulatorTalismans(raw);
+        const owned=getCollectionValues(snapshot.characterTalismanMap || snapshot.characterTalismans).filter(t=>t?.id);
+        const used=new Set(),identifiers={};
+        // 已在正确槽位的同属性符石优先，避免无意义的替换。
+        for(const t of desired) {
+            const id=target.talismanIdMap?.[t.slotIndex];
+            const current=owned.find(item=>String(item.id)===String(id));
+            if(current&&simulatorTalismanSignature(current)===simulatorTalismanSignature(t)&&!used.has(String(id))) {
+                identifiers[t.slotIndex]=String(id);used.add(String(id));
+            }
+        }
+        for(const t of desired) {
+            if(identifiers[t.slotIndex])continue;
+            const found=owned.find(item=>!used.has(String(item.id))&&simulatorTalismanSignature(item)===simulatorTalismanSignature(t));
+            if(!found)throw new Error('符石槽 '+t.slotIndex+' 未找到类型及完整词缀匹配的本人符石（'
+                +t.modifiers.map(m=>translateSelfComparisonName(m.hrid)+' G'+m.grade).join('，')+'），本次导入未执行');
+            identifiers[t.slotIndex]=String(found.id);used.add(String(found.id));
+        }
+        // 先释放被移动或移除的符石，再换腰带和放入目标槽位，支持两个槽位互换。
+        for(const [slot,id] of Object.entries(target.talismanIdMap || {}))if(id&&String(id)!==identifiers[slot]) {
+            before.push({slotType:'talisman',slotKey:String(slot),itemIdentifier:''});
+        }
+        for(const [slot,id] of Object.entries(identifiers))if(String(target.talismanIdMap?.[slot] || '')!==id) {
+            after.push({slotType:'talisman',slotKey:String(slot),itemIdentifier:id,talisman:desired.find(t=>String(t.slotIndex)===slot)});
+        }
+        const beltUpdate=equipmentUpdates.find(u=>u.slotType==='equipment'&&u.slotKey==='/item_locations/belt');
+        const belt=getItemByHash(beltUpdate?beltUpdate.itemIdentifier:target.wearableMap?.['/item_locations/belt']);
+        const beltDetail=metadata.items[belt?.itemHrid]?.equipmentDetail;
+        if(after.length&&belt&&!beltDetail)throw new Error('无法读取本次配装腰带的符石容量，请刷新游戏后重试；本次导入未执行');
+        const capacity=Number(beltDetail?.combatStats?.talismanSlots)||0;
+        const locked=after.find(t=>Number(t.slotKey)>capacity);
+        if(locked)throw new Error('符石槽 '+locked.slotKey+' 超过本次配装腰带开放的 '+capacity+' 个槽位，请选择可用的腰带或调整符石槽位；本次导入未执行');
+        return {before,after,warnings};
+    }
     function buildLoadoutImportPlan(target, payload, allLoadouts, snapshot) {
         const updates = [];
         const warnings = [];
@@ -4752,6 +5073,10 @@
                 usingGameDefault: useGameDefault,
             });
         }
+        const talismans=buildTalismanImportPlan(target,payload,snapshot,metadata,updates);
+        updates.unshift(...talismans.before);
+        updates.push(...talismans.after);
+        warnings.push(...talismans.warnings);
         return {updates, warnings};
     }
     function readNativeLoadoutPanelAccess(panel) {
@@ -4802,6 +5127,7 @@
         throw new Error('等待游戏确认保存超时，该项未确认生效，已停止后续导入');
     }
     function importUpdateStillNeeded(target, update) {
+        if (update.slotType === 'talisman') return String(target.talismanIdMap?.[update.slotKey] || '') !== String(update.itemIdentifier || '');
         if (update.slotType === 'equipment') {
             const current = getItemByHash(target.wearableMap?.[update.slotKey] || '');
             const desired = getItemByHash(update.itemIdentifier);
@@ -4816,6 +5142,8 @@
         return signature(triggers[update.slotKey]) !== signature(update.combatTriggers);
     }
     function describeLoadoutImportUpdate(target, update) {
+        if (update.slotType === 'talisman') return '符石槽 ' + update.slotKey + '：'
+            + (update.itemIdentifier ? (update.talisman?.modifiers || []).map(m=>translateSelfComparisonName(m.hrid)+' G'+m.grade).join('，') || '放入匹配符石' : '移除符石');
         const item = value => {
             const parsed = getItemByHash(value);
             return parsed ? translateSelfComparisonName(parsed.itemHrid) + ' +' + Number(parsed.enhancementLevel || 0) : '空';
@@ -4836,7 +5164,7 @@
             if (!String(key).startsWith('mwi_importer_owned_comparison_v1:')) continue;
             const cached = parseCachedObject(key);
             if (cached?._mwiOwnerName !== owner || cached?.profile?.sharableCharacter?.name !== owner
-                || String(cached._mwiPartyLoadoutId) !== String(loadoutId)) continue;
+                || (loadoutId != null && String(cached._mwiPartyLoadoutId) !== String(loadoutId))) continue;
             if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
             else GM_setValue(key, null);
         }
@@ -4888,21 +5216,12 @@
             + (warnings.length ? '\n提醒：' + warnings.join('；') : ''), 'success', changes.length || warnings.length ? 15000 : 2500);
     }
     async function copyCombatSimulatorData() {
-        const panel = document.querySelector(LOADOUT_COPY_SELECTORS.selectedLoadout);
-        const detailsEl = panel ? panel.querySelector(LOADOUT_COPY_SELECTORS.loadoutDetails) : null;
-        const reactData = getLoadoutReactData(detailsEl);
-        const name = getLoadoutName(detailsEl);
-        const reactLoadouts = getCollectionValues(reactData?.characterLoadoutDict);
-        const loadouts = reactLoadouts.length ? reactLoadouts : getCollectionValues(getGameHost()?.state?.characterLoadoutMap);
-        const loadout = loadouts.find(item => item?.name === name);
-        if (!loadout) { showLoadoutToast('未找到当前配装', 'error'); return; }
-        // 等级/房屋/成就/公会神龛/迷宫：当前页面实时 state（当前角色）优先；
-        // init_character_data 快照仅在名字与当前角色一致时采用，否则用该角色自己的登录存档（见 convertCombatSimulatorData）
-        let snapshot = {};
-        try { snapshot = JSON.parse(GM_getValue("init_character_data", "null")) || {}; }
-        catch (_) { snapshot = {}; }
-        const payload = JSON.stringify(convertCombatSimulatorData(loadout, snapshot, getGameHost()?.state || {}));
         try {
+            const {target:loadout,host} = readSelectedImportLoadout();
+            // 优先按原生所选配装 ID 读取，避免重名配装导出错对象。
+            const snapshot = getCharacterSnapshot(currentTabCharacter) || {};
+            const data = convertCombatSimulatorData(loadout, snapshot, host?.state || {});
+            const payload = JSON.stringify(withSimulatorCharacterIdentity(data,resolveSimulatorCharacterIdentity(data.player.name,snapshot),0));
             await writeClipboard(payload);
             showLoadoutToast('已复制战斗模拟器数据');
         }

@@ -568,7 +568,7 @@
                 TargetItemCategories: [...c.targetItemCategoryMap.values()].map(({ categoryHrid, needCalc }) => ({ categoryHrid, needCalc })),
                 DetailsOpenState: details,
                 Presets: [...c.presetMap].map(([name, preset]) => ({ name, items: preset.items.map(item => ({ itemHrid: item.itemHrid, count: item.count })), alertRatio: c.normalizeAlertRatio(preset.alertRatio) })),
-                AppliedPresets: [...c.presetAppliedMap].map(([name, applied]) => ({ name, manualFull: applied.manualFull === true, checkedItems: [...(applied.checkedItems || [])], open: applied.details.open, items: applied.rows.map(row => ({ itemHrid: row.item.itemHrid, count: row.item.count, checked: row.checked !== false })) })),
+                AppliedPresets: c.serializeAppliedPresets(),
             };
         }
         static validate(data) {
@@ -598,7 +598,12 @@
             const presetNames = new Set(presets.map(preset => preset.name));
             const applied = array(data.AppliedPresets, 'name', preset => {
                 if (!presetNames.has(preset.name) || preset.checkedItems !== undefined && (!Array.isArray(preset.checkedItems) || preset.checkedItems.some(item => typeof item !== 'string'))) invalid();
-                return { name: preset.name, manualFull: bool(preset.manualFull, false), open: bool(preset.open), checkedItems: [...new Set(preset.checkedItems || [])].map(hrid), items: array(preset.items, 'itemHrid', item => ({ itemHrid: hrid(item.itemHrid), count: count(item.count), checked: bool(item.checked) })) };
+                const manualFull = bool(preset.manualFull, false);
+                const minimumOnly = bool(preset.minimumOnly, false);
+                if (manualFull && minimumOnly) invalid();
+                return { name: preset.name, manualFull, minimumOnly, open: bool(preset.open),
+                    checkedItems: [...new Set(preset.checkedItems || [])].map(hrid),
+                    items: array(preset.items, 'itemHrid', item => ({ itemHrid: hrid(item.itemHrid), count: count(item.count), checked: bool(item.checked) })) };
             });
             return { TargetItems: targetItems, TargetItemCategories: categories, DetailsOpenState: details, Presets: presets, AppliedPresets: applied };
         }
@@ -1516,8 +1521,10 @@
                     for (const row of applied.rows || []) {
                         const item = row.item;
                         if (row.checked === false) continue;
-                        if (!item?.itemHrid || !(item.count > 0)) continue;
-                        if (item.count > (presetMax.get(item.itemHrid) || 0)) presetMax.set(item.itemHrid, item.count);
+                        if (!item?.itemHrid) continue;
+                        // 总需求和扣库存后的缺口共用同一临时目标，原预设数量不变。
+                        const count = applied.minimumOnly ? row.minimumCount : item.count;
+                        if (count > (presetMax.get(item.itemHrid) || 0)) presetMax.set(item.itemHrid, count);
                     }
                 });
                 presetMax.forEach((count, itemHrid) => {
@@ -2160,6 +2167,14 @@
             if (!Number.isFinite(num) || num <= 0) return 0;
             return Math.min(num, 1);
         }
+        // 仅编辑框接受百分数和小数两种写法。预设、存储和剪切板始终使用 0~1 的比例。
+        static parseAlertRatioInput(text) {
+            const value = Number(text.replace(/%$/, ''));
+            return this.normalizeAlertRatio(value >= 1 || text.endsWith('%') ? value / 100 : value);
+        }
+        static percentValue(ratio) {
+            return Number((ratio * 100).toPrecision(12));
+        }
         // 从 GM 存储读取预设；无角色 ID 时清空内存预设
         static loadPresets() {
             this.presetMap ||= new Map();
@@ -2312,7 +2327,7 @@
             this.applyPresetItems(name, source.items.map(entry => ({ ...entry })));
         }
         // 以给定物品列表建立应用视图（正常应用与刷新后恢复共用）
-        static applyPresetItems(name, items, manualFull = false) {
+        static applyPresetItems(name, items, manualFull = false, minimumOnly = false) {
             if (this.presetAppliedMap.has(name)) return;
             if (!items || items.length === 0) return;
             const host = this.presetDetailsHost;
@@ -2340,14 +2355,12 @@
             // + 最右侧补满按钮（与分类「清空」按钮同款角标布局）
             const alertRatio = this.normalizeAlertRatio(this.presetMap.get(name)?.alertRatio);
             Object.assign(summary.style, MWI_Calculator_UIStyles.summaryWithAction);
+            summary.style.paddingRight = zh ? '67px' : '94px';
             const statusSpan = document.createElement('span');
-            statusSpan.title = zh ? '当前最低 现有/需求 与预警比例的比较' : 'Min owned/required vs alert ratio';
-            statusSpan.style.cssText = 'margin-left:6px;font-weight:bold;white-space:nowrap';
+            statusSpan.style.cssText = 'margin-left:4px;font-weight:bold;white-space:nowrap';
             summary.appendChild(statusSpan);
             const fillButton = document.createElement('button');
             fillButton.type = 'button';
-            fillButton.textContent = zh ? '补满' : 'Fill';
-            fillButton.title = zh ? '补满：全部勾选并计入缺口计算（按钮变为「监测」）；点击「监测」恢复自动预警评估' : 'Fill: check all into shortage; click Monitor to resume auto alerting';
             fillButton.style.cssText = 'color:#fff;border:none;border-radius:4px;cursor:pointer;background:#1976D2';
             Object.assign(fillButton.style, MWI_Calculator_UIStyles.cornerAction);
             summary.appendChild(fillButton);
@@ -2358,7 +2371,7 @@
             unapplyButton.title = zh ? '取消启用该预设：移除预设类并恢复被自动取消勾选的物品' : 'Unapply preset';
             unapplyButton.style.cssText = 'color:#fff;border:none;border-radius:4px;cursor:pointer;background:#6B7280';
             Object.assign(unapplyButton.style, MWI_Calculator_UIStyles.cornerAction);
-            unapplyButton.style.right = '44px';
+            unapplyButton.style.right = zh ? '44px' : '68px';
             unapplyButton.addEventListener('click', event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -2366,7 +2379,8 @@
             });
             summary.appendChild(unapplyButton);
             // 物品行与原大类目标行同布局，需求数量自动填入预设值，可修改
-            const applied = { name, details, checkedItems, rows: [], saveButton, dirty: false, alertRatio, manualFull: manualFull === true, statusSpan, fillButton };
+            const applied = { name, details, checkedItems, rows: [], saveButton, dirty: false, alertRatio,
+                manualFull: manualFull === true, minimumOnly: !manualFull && minimumOnly === true, statusSpan, fillButton };
             for (const item of items) {
                 const entry = { item, container: null, ownedSpan: null, checkbox: null, checked: item.checked !== false };
                 const row = this.createPresetItemDisplayElement(item, applied, entry);
@@ -2428,7 +2442,7 @@
         // 预设编辑保存后同步到启用中的视图：增删行、更新数量与预警比例。
         // 与目标清单的 needCalc 转移同 applyPresetItems/removeAppliedPreset 规则：
         // 新增物品占位取消目标勾选（记录于 checkedItems），移除物品恢复目标勾选。
-        // manualFull 与各行勾选状态保留；同步后视图与预设本体一致，清除行内待保存标记。
+        // 保留预设模式与手动勾选状态，同步后按新数量和比例重算预警。
         static syncAppliedPreset(presetName, items, alertRatio) {
             const applied = this.presetAppliedMap.get(presetName);
             if (!applied) return;
@@ -2490,23 +2504,21 @@
             const key = this.getStorageKey();
             return key ? key.replace('TargetItems', 'AppliedPresets') : null;
         }
-        // 持久化已应用的预设（名称 + 行内当前数量，含未保存回预设的修改）
+        // 本地和剪切板只保存原始行内数量，最低模式的临时目标随当前库存重算。
+        static serializeAppliedPresets() {
+            return [...this.presetAppliedMap].map(([name, applied]) => ({
+                name, manualFull: applied.manualFull === true, minimumOnly: applied.minimumOnly === true,
+                checkedItems: [...(applied.checkedItems || [])], open: applied.details.open,
+                items: applied.rows.map(row => ({
+                    itemHrid: row.item.itemHrid, count: row.item.count, checked: row.checked !== false,
+                })),
+            }));
+        }
         static saveAppliedPresets() {
             const key = this.getAppliedPresetsStorageKey();
             if (!key) return false;
             try {
-                const data = [...this.presetAppliedMap.entries()].map(([appliedName, applied]) => ({
-                    name: appliedName,
-                    manualFull: applied.manualFull === true,
-                    checkedItems: [...(applied.checkedItems || [])],
-                    open: applied.details.open,
-                    items: (applied.rows || []).map(row => ({
-                        itemHrid: row.item.itemHrid,
-                        count: row.item.count,
-                        checked: row.checked !== false,
-                    })),
-                }));
-                GM_setValue(key, JSON.stringify(data));
+                GM_setValue(key, JSON.stringify(this.serializeAppliedPresets()));
                 return true;
             }
             catch (error) {
@@ -2533,7 +2545,7 @@
                         items.push({ itemHrid: item.itemHrid, count: item.count, checked: item.checked !== false });
                     }
                     if (items.length > 0) {
-                        this.applyPresetItems(entry.name, items, entry.manualFull === true);
+                        this.applyPresetItems(entry.name, items, entry.manualFull === true, entry.minimumOnly === true);
                         const applied = this.presetAppliedMap.get(entry.name);
                         if (applied && Array.isArray(entry.checkedItems)) applied.checkedItems = [...new Set(entry.checkedItems.filter(hrid => this.targetItemsMap.has(hrid)))];
                         if (applied && typeof entry.open === 'boolean') applied.details.open = entry.open;
@@ -2549,8 +2561,7 @@
             }
         }
         // 预设行拥有数文本：与目标行同口径（含强化库存及 +N*数量 明细）。
-        static formatPresetOwnedText(itemHrid) {
-            const owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(itemHrid);
+        static formatPresetOwnedText(itemHrid, owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(itemHrid)) {
             const detail = MWI_Calculator_ItemsMap.getEnhancedOwnedDetail(itemHrid);
             return detail ? `${owned}(${detail})` : String(owned);
         }
@@ -2590,6 +2601,7 @@
             targetInput.value = String(presetItem.count);
             targetInput.placeholder = '需求';
             targetInput.title = MWI_Calculator_I18n.isChinese() ? '数量由预设填入，可修改，保存后覆盖预设' : 'Preset count, editable; save to overwrite preset';
+            targetInput.dataset.editTitle = targetInput.title;
             targetInput.style.background = '#dde2f8';
             targetInput.style.color = '#000000';
             targetInput.style.border = 'none';
@@ -2607,6 +2619,10 @@
             });
             // 修改后更新行状态，显示保存按钮，并重算缺口
             targetInput.addEventListener('change', () => {
+                if (applied.minimumOnly) {
+                    targetInput.value = String(rowEntry?.minimumCount ?? presetItem.count);
+                    return;
+                }
                 const value = Math.max(1, parseInt(targetInput.value, 10) || 1);
                 targetInput.value = String(value);
                 presetItem.count = value;
@@ -2659,114 +2675,103 @@
             MWI_Calculator_UI.renderTargetState(container, state);
             return { container, ownedSpan, checkbox: needCalcCheckbox, countInput: targetInput };
         }
-        // 库存变化触发重渲染时，同步已应用预设行的拥有数量与达标状态，
-        // 并按预警比例评估各行勾选状态（是否计入缺口计算）：
-        //   0 < 预警比例 < 1 时：任一 item 现有/需求 < 预警比例 → 全部勾选（进入预警）；
-        //     否则「现有 < 需求 且 现有/需求 > 预警比例」的 item 取消勾选（暂不计入缺口）。
-        //   预警比例不在 (0,1) 区间时全部勾选（不做预警筛选）。
-        //   「补满」后进入手动状态：监测逻辑整体挂起——不因预警触发而退出、
-        //     不显示预警比例、不自动折叠/展开、现有数量标红暂停；
-        //     勾选框可手动取消勾选（不计入缺口计算），仅点击「监测」恢复自动评估。
-        //   非补满状态下，预警触发期间低于预警线的 item「现有数量」标红提示。
+        // 严格超过预警线的最小整数，避免 100 × 0.29 得到 28.999999999999996。
+        static minimumPresetCount(count, alertRatio) {
+            const threshold = count * alertRatio;
+            return Math.floor(threshold + Number.EPSILON * threshold) + 1;
+        }
+        // 库存、预设数量或模式变化时，始终按原始需求判定预警，避免临时需求反过来改变预警线。
         static updateAppliedPresetRows() {
             this.presetAppliedMap?.forEach(applied => {
+                const { manualFull, minimumOnly, alertRatio, statusSpan, fillButton } = applied;
+                const zh = MWI_Calculator_I18n.isChinese();
                 const rows = applied.rows || [];
-                const alertActive = applied.alertRatio > 0;
-                let hasCritical = false;
+                const alertActive = alertRatio > 0;
                 let minRatio = Number.POSITIVE_INFINITY;
                 for (const row of rows) {
-                    const owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(row.item.itemHrid);
-                    row.ownedSpan.textContent = this.formatPresetOwnedText(row.item.itemHrid);
-                    if (row.item.count > 0) {
-                        const ratio = owned / row.item.count;
-                        if (ratio < minRatio) minRatio = ratio;
-                        if (alertActive && ratio < applied.alertRatio) hasCritical = true;
+                    const { itemHrid, count } = row.item;
+                    const owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(itemHrid);
+                    row.ownedSpan.textContent = this.formatPresetOwnedText(itemHrid, owned);
+                    const ratio = count > 0 ? owned / count : Number.POSITIVE_INFINITY;
+                    minRatio = Math.min(minRatio, ratio);
+                    const belowAlert = alertActive && ratio < alertRatio;
+                    row.minimumCount = minimumOnly && belowAlert ? this.minimumPresetCount(count, alertRatio) : null;
+                    const target = row.minimumCount ?? count;
+                    // 只读显示临时数量，退出时还原原值；普通编辑中不覆盖正在输入的内容。
+                    const input = row.countInput;
+                    if (input && (minimumOnly || input.readOnly)) {
+                        input.readOnly = !!minimumOnly;
+                        if (input.value !== String(target)) input.value = String(target);
+                        const line = Number((count * alertRatio).toPrecision(14));
+                        input.title = minimumOnly
+                            ? (zh ? `最低模式，原需求 ${count}，预警线 ${line}` : `Minimum mode. Original target ${count}, threshold ${line}`)
+                            : input.dataset.editTitle;
                     }
+                    if (!manualFull) row.checked = minimumOnly ? belowAlert : !alertActive || ratio >= 1 || ratio <= alertRatio;
+                    MWI_Calculator_UI.renderTargetState(row.container, owned >= target ? 'completed' : 'pending');
+                    row.ownedSpan.style.color = !manualFull && belowAlert ? '#e0533d' : '';
                 }
-                // 手动补满状态完全接管：不因预警触发而退出，勾选与折叠均由用户控制，
-                // 仅点击「监测」才恢复自动评估
-                const manualFull = applied.manualFull === true;
+                const critical = alertActive && minRatio < alertRatio;
+                // 监测沿用整组预警逻辑，补满保留手动勾选，最低只计入低于预警线的物品。
                 for (const row of rows) {
-                    const owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(row.item.itemHrid);
-                    // 补满（手动）状态：尊重用户手动勾选/取消勾选，不做自动覆盖；
-                    // 非补满状态：按预警规则自动评估
-                    if (!manualFull) {
-                        let checked = true;
-                        if (alertActive && !hasCritical) {
-                            checked = !(row.item.count > 0 && owned < row.item.count && owned / row.item.count > applied.alertRatio);
-                        }
-                        row.checked = checked;
-                    }
+                    if (critical && !manualFull && !minimumOnly) row.checked = true;
                     if (row.checkbox) {
                         row.checkbox.disabled = !manualFull;
                         if (row.checkbox.checked !== row.checked) row.checkbox.checked = row.checked;
                     }
-                    const state = owned >= row.item.count ? 'completed' : 'pending';
-                    MWI_Calculator_UI.renderTargetState(row.container, state);
-                    // 预警触发期间（非补满）：现有/需求 低于预警比例的 item，现有数量标红
-                    const belowAlert = alertActive && row.item.count > 0 && owned / row.item.count < applied.alertRatio;
-                    if (row.ownedSpan) row.ownedSpan.style.color = (!manualFull && hasCritical && belowAlert) ? '#e0533d' : '';
                 }
-                // 标题状态：最低 现有/需求 与预警比例比较；绿色自动折叠，红色自动展开
-                // （手动补满状态下监测逻辑整体挂起：隐藏预警比例显示、不干预展开/折叠）
-                if (applied.statusSpan) {
-                    if (!alertActive || manualFull) {
-                        applied.statusSpan.style.display = 'none';
-                    }
-                    else {
-                        applied.statusSpan.style.display = '';
-                        const fmtRatio = value => String(Math.round(value * 100) / 100);
-                        if (!Number.isFinite(minRatio)) {
-                            applied.statusSpan.textContent = `--${fmtRatio(applied.alertRatio)}`;
-                            applied.statusSpan.style.color = '#4CAF50';
-                            if (!manualFull && applied.details) applied.details.open = false;
+                if (statusSpan) {
+                    statusSpan.style.display = manualFull || (!minimumOnly && !alertActive) ? 'none' : '';
+                    statusSpan.style.color = critical ? '#e0533d' : '#4CAF50';
+                    const threshold = this.percentValue(alertRatio);
+                    if (minimumOnly) {
+                        statusSpan.textContent = (zh ? '最低' : 'Min ') + threshold + '%';
+                        statusSpan.title = zh ? '仅将低于预警线的物品补至预警线以上' : 'Only restock items below their threshold';
+                    } else if (!manualFull && alertActive) {
+                        const op = critical ? '<' : (minRatio > alertRatio ? '>' : '=');
+                        statusSpan.title = zh ? '当前最低现有比例与预警比例的比较' : 'Lowest stock ratio compared with the alert ratio';
+                        // 通常显示整数百分比，临近预警线时保留小数，避免出现 15%<15%。
+                        const current = this.percentValue(minRatio);
+                        let shown = Math.round(current);
+                        if (Math.sign(shown - threshold) !== Math.sign(current - threshold)) {
+                            shown = Number(current.toFixed(3));
+                            if (shown === threshold) shown = current;
                         }
-                        else {
-                            const critical = minRatio < applied.alertRatio;
-                            const op = critical ? '<' : (minRatio > applied.alertRatio ? '>' : '=');
-                            applied.statusSpan.textContent = `${fmtRatio(minRatio)}${op}${fmtRatio(applied.alertRatio)}`;
-                            applied.statusSpan.style.color = critical ? '#e0533d' : '#4CAF50';
-                            if (!manualFull && applied.details) applied.details.open = critical;
-                        }
+                        statusSpan.textContent = Number.isFinite(minRatio)
+                            ? `${shown}%${op}${threshold}%` : `--%/${threshold}%`;
+                        if (applied.details) applied.details.open = critical;
                     }
+                    const compact = statusSpan.textContent.length >= 8;
+                    statusSpan.style.fontSize = compact ? '12px' : '';
+                    statusSpan.style.letterSpacing = compact ? '-0.6px' : '';
                 }
-                // 补满/监测 按钮文案跟随状态
-                if (applied.fillButton) {
-                    applied.fillButton.textContent = manualFull
-                        ? (MWI_Calculator_I18n.isChinese() ? '监测' : 'Monitor')
-                        : (MWI_Calculator_I18n.isChinese() ? '补满' : 'Fill');
+                // 按钮始终显示下一步操作。
+                if (fillButton) {
+                    if (minimumOnly) {
+                        fillButton.textContent = zh ? '监测' : 'Monitor';
+                        fillButton.title = zh ? '恢复原需求数量和自动预警' : 'Restore original targets and monitoring';
+                    } else if (manualFull) {
+                        fillButton.textContent = zh ? '最低' : 'Min';
+                        fillButton.title = zh ? '只补低于预警线的物品，目标为预警数量向下取整后加 1' : 'Restock only below-threshold items to the first integer above the threshold';
+                    } else {
+                        fillButton.textContent = zh ? '补满' : 'Fill';
+                        fillButton.title = zh ? '按原需求补满全部物品，可手动取消勾选' : 'Fill all original targets, with manual checkboxes';
+                    }
                 }
             });
         }
-        // 补满/监测 切换：
-        //   补满 → 手动全部勾选（manualFull），不自动折叠，按钮变为「监测」；
-        //   监测 → 取消补满设定，立即按预警比例重新评估勾选与展开/折叠。
+        // 监测 → 补满 → 最低 → 监测。即使勾选未变，切换模式也可能改变需求数量。
         static toggleAppliedPresetFill(applied) {
+            const nextMinimum = applied.manualFull === true;
+            applied.manualFull = !applied.manualFull && !applied.minimumOnly;
+            applied.minimumOnly = nextMinimum;
             if (applied.manualFull) {
-                applied.manualFull = false;
-                this.updateAppliedPresetRows();
-                this.saveAppliedPresets();
-                this.saveAndScheduleRender();
-                return;
+                for (const row of applied.rows) row.checked = true;
             }
-            this.fillAppliedPreset(applied);
-        }
-        // 补满：勾选全部物品（全部计入缺口计算）并重算；
-        // 保持展开（即使比例是绿色也不折叠），直到点击「监测」恢复自动评估
-        static fillAppliedPreset(applied) {
-            applied.manualFull = true;
-            let changed = false;
-            for (const row of applied.rows || []) {
-                if (row.checked !== true) changed = true;
-                row.checked = true;
-                if (row.checkbox) { row.checkbox.checked = true; row.checkbox.disabled = false; }
-            }
-            if (applied.details) applied.details.open = true;
-            // 补满状态挂起监测：立即隐藏预警比例状态显示
-            if (applied.statusSpan) applied.statusSpan.style.display = 'none';
-            if (applied.fillButton) applied.fillButton.textContent = MWI_Calculator_I18n.isChinese() ? '监测' : 'Monitor';
+            if (applied.manualFull || applied.minimumOnly) applied.details.open = true;
+            this.updateAppliedPresetRows();
             this.saveAppliedPresets();
-            if (changed) this.saveAndScheduleRender();
+            this.saveAndScheduleRender();
         }
         // 指针由不移动的列表捕获。拖动时只预览行位置，松手才更新编辑副本。
         static bindPresetItemSorting(list, items) {
@@ -2972,28 +2977,39 @@
             daysInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') daysInput.blur();
             });
-            // 预警比例（0~1）：随预设保存，显示在该行右侧
+            // 输入时允许逐字键入小数，失焦或按回车后统一显示为百分数。
             const ratioSpacer = document.createElement('div');
             ratioSpacer.style.cssText = 'flex:1';
             const ratioLabel = document.createElement('span');
             ratioLabel.textContent = zh ? '预警比例' : 'Alert ratio';
             ratioLabel.style.cssText = 'flex:0 0 auto;margin-left:12px;margin-right:8px;white-space:nowrap';
-            ratioLabel.title = zh ? '0~1 的小数，随预设一起保存' : 'A decimal between 0 and 1, saved with the preset';
+            ratioLabel.title = zh ? '输入 10 表示 10%，输入 0.15 表示 15%' : 'Enter 10 for 10% or 0.15 for 15%';
             const ratioInput = document.createElement('input');
             ratioInput.type = 'text';
-            ratioInput.value = String(alertRatio);
+            ratioInput.inputMode = 'decimal';
+            ratioInput.title = ratioLabel.title;
+            ratioInput.setAttribute('aria-label', zh ? '预警比例（%）' : 'Alert ratio (%)');
             ratioInput.style.cssText = 'flex:0 0 56px;min-width:0;width:56px;padding:4px;border:none;border-radius:4px;background:#dde2f8;color:#000;text-align:right';
-            ratioInput.addEventListener('input', function () {
-                this.value = this.value.replace(/[^\d.]/g, '').replace(/(\..*?)\./g, '$1');
+            const ratioUnit = document.createElement('span');
+            ratioUnit.textContent = '%';
+            ratioUnit.style.cssText = 'flex:none;margin-left:4px';
+            const showAlertPercent = () => {
+                ratioInput.value = String(this.percentValue(alertRatio));
+                ratioUnit.style.visibility = '';
+            };
+            showAlertPercent();
+            ratioInput.addEventListener('input', () => {
+                const text = ratioInput.value.replace(/％/g, '%').replace(/[^\d.%]/g, '')
+                    .replace(/(\..*?)\./g, '$1').replace(/%(?!$)/g, '');
+                if (text !== ratioInput.value) ratioInput.value = text;
+                ratioUnit.style.visibility = text.endsWith('%') ? 'hidden' : '';
+                alertRatio = this.parseAlertRatioInput(text);
             });
-            ratioInput.addEventListener('change', () => {
-                alertRatio = MWI_Calculator_Calculator.normalizeAlertRatio(parseFloat(ratioInput.value));
-                ratioInput.value = String(alertRatio);
-            });
+            ratioInput.addEventListener('blur', showAlertPercent);
             ratioInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') ratioInput.blur();
             });
-            guzzlingRow.append(guzzlingLabel, guzzlingValue, daysLabel, daysInput, ratioSpacer, ratioLabel, ratioInput);
+            guzzlingRow.append(guzzlingLabel, guzzlingValue, daysLabel, daysInput, ratioSpacer, ratioLabel, ratioInput, ratioUnit);
             // 已加入预设的物品列表
             const itemsList = document.createElement('div');
             itemsList.tabIndex = -1;
@@ -3030,7 +3046,7 @@
                         + 'margin:-4px 2px -4px -4px;padding:0;border:0;background:transparent;color:#a8b6ce;'
                         + 'cursor:grab;touch-action:none;user-select:none;-webkit-touch-callout:none';
                     const dots = document.createElement('span');
-                    dots.style.cssText = 'width:12px;height:18px;pointer-events:none;'
+                    dots.style.cssText = 'width:12px;height:12px;pointer-events:none;'
                         + 'background:radial-gradient(circle,currentColor 1.6px,transparent 2px) 0 0 / 6px 6px';
                     grip.appendChild(dots);
                     const countEdit = document.createElement('input');
@@ -3192,7 +3208,7 @@
                 items.push(...validItems);
                 nameInput.value = entry.name.trim();
                 alertRatio = MWI_Calculator_Calculator.normalizeAlertRatio(entry.alertRatio);
-                ratioInput.value = String(alertRatio);
+                showAlertPercent();
                 renderPresetItems();
             };
             const importButton = document.createElement('button');
