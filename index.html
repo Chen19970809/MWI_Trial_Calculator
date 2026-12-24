@@ -1417,7 +1417,7 @@ const I18N = {
     estFinalScore:'当前累积分数/当前共需分数', estFinalScoreTip:'当前累积分数：此人累加到当前级贡献的分数\n当前共需分数：累加到当前目标等级所需的分数',
     levelAboveTarget:'等级高于目标', levelBelowTarget:'等级低于目标',
     lvTip:'基础等级 {base}（成员技能等级）\n+ 公会建筑等级加成 {building} 级\n= 有效等级 {eff}\n（装备 {equip} / 成就 {achievement} / Buff 房屋{buffHouse}/全服{buffServer}/其他{buffOther} / 全局 {global} / 神龛 {shrine} 的等级加成已移出，不计入有效等级）',
-    srTip:'等级差 = 有效等级 {effLv} − 目标等级 {targetLv} = {delta}（{cmp}，每级 {adjPct}%）\n等级成功率加成 = {delta} × {adjPct}% = {levelAdj}%\n挑战成功率及Buff加成 = {successBonus}%（装备挑战属性 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n基础成功率 = {basePct}%\n最终成功率 = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → 限制后 {pct}%',
+    srTip:'等级差 = 有效等级 {effLv} − 目标等级 {targetLv} = {delta}（{cmp}，每级 {adjPct}%）\n等级成功率加成 = {delta} × {adjPct}% = {levelAdj}%\n成功率及Buff加成 = {successBonus}%（装备 {equip}%（强化为普通＋挑战） / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n基础成功率 = {basePct}%\n最终成功率 = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → 限制后 {pct}%',
     wpTip:'有效等级 {effLv} × (1 + 效率加成 {efficiencyBonus}%)\n= {effLv} × {effMult} = {raw}\n向下取整 = {workP}\n效率加成来源：装备 {equip}% / 成就 {achievement}% / 房屋 {buffHouse}% / 全局 {global}% / 建筑 {building}% / 神龛·力量 {shrine}%',
     speedTip:'单次速度 = 基础时间 {baseSec} 秒 ÷ (1 + 速度加成 {speedBonus}%)\n= {baseSec} ÷ {speedMult} = {actionSeconds} 秒\n速度加成来源：装备 {equip}% / 成就 {achievement}% / 房屋 {buffHouse}% / 全局 {global}% / 建筑 {building}% / 神龛·节奏 {shrine}%',
     dpTip:'双倍进度概率（采集加成＋装备挑战双倍）= {gatheringBonus}%（装备 {equip}% / 成就 {achievement}% / Buff 房屋{buffHouse}%/全服{buffServer}%/其他{buffOther}% / 全局 {global}% / 建筑 {building}% / 神龛 {shrine}%）\n限制在 0% ~ 100% 之间 = {pct}%',
@@ -1582,7 +1582,7 @@ const I18N = {
     estFinalScore:'Cumulative/Total needed', estFinalScoreTip:'Cumulative score: this person\'s cumulative contribution up to the current level\nTotal needed: total points required up to the current target level',
     levelAboveTarget:'level above target', levelBelowTarget:'level below target',
     lvTip:'Base level {base} (member skill level)\n+ Guild building level bonus {building} lv\n= Effective level {eff}\n(Equipment {equip} / achievement {achievement} / buff house{buffHouse}/server{buffServer}/other{buffOther} / global {global} / shrine {shrine} level bonuses are excluded from effective level)',
-    srTip:'Level delta = effective level {effLv} − target level {targetLv} = {delta} ({cmp}, {adjPct}% per level)\nLevel success bonus = {delta} × {adjPct}% = {levelAdj}%\nChallenge success and buffs = {successBonus}% (equipment challenge {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nBase success rate = {basePct}%\nFinal success rate = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → capped {pct}%',
+    srTip:'Level delta = effective level {effLv} − target level {targetLv} = {delta} ({cmp}, {adjPct}% per level)\nLevel success bonus = {delta} × {adjPct}% = {levelAdj}%\nSuccess bonuses and buffs = {successBonus}% (equipment {equip}% (enhancing: normal + challenge) / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nBase success rate = {basePct}%\nFinal success rate = {basePct}% × (1 + {levelAdj}% + {successBonus}%) = {rawPct}% → capped {pct}%',
     wpTip:'Effective level {effLv} × (1 + efficiency bonus {efficiencyBonus}%)\n= {effLv} × {effMult} = {raw}\nfloor = {workP}\nEfficiency sources: equipment {equip}% / achievement {achievement}% / house {buffHouse}% / global {global}% / building {building}% / shrine·Power {shrine}%',
     speedTip:'Action time = base {baseSec}s ÷ (1 + speed bonus {speedBonus}%)\n= {baseSec} ÷ {speedMult} = {actionSeconds}s\nSpeed sources: equipment {equip}% / achievement {achievement}% / house {buffHouse}% / global {global}% / building {building}% / shrine·Tempo {shrine}%',
     dpTip:'Double progress chance (gathering + challenge equipment) = {gatheringBonus}% (equipment {equip}% / achievement {achievement}% / buff house{buffHouse}%/server{buffServer}%/other{buffOther}% / global {global}% / building {building}% / shrine {shrine}%)\nClamped to 0% ~ 100% = {pct}%',
@@ -2703,8 +2703,8 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
         if (!Number.isFinite(v) || v === 0) continue;
         totals[k] = (totals[k] || 0) + v;
       }
-      // 旧快照可能只有更新前的stats：仅补缺失的挑战字段；显式0和已有字段不重复叠加。
-      if(localStats)for(const [key,value] of Object.entries(localStats))if((key.endsWith('ChallengeSuccess') || key==='skillingChallengeDoubleProgress') && !Object.prototype.hasOwnProperty.call(stats,key))totals[key]=(totals[key] || 0)+value;
+      // 旧快照可能缺少新版字段：按项补齐；显式0和已有字段不重复叠加。
+      if(localStats)for(const [key,value] of Object.entries(localStats))if((key.endsWith('ChallengeSuccess') || key==='skillingChallengeDoubleProgress' || key==='enhancingSuccess') && !Object.prototype.hasOwnProperty.call(stats,key))totals[key]=(totals[key] || 0)+value;
       continue;
     }
     if(localStats){for(const [key,value] of Object.entries(localStats))totals[key]=(totals[key] || 0)+value;continue;}
@@ -2751,7 +2751,8 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
   return {
     speedBonus:      (totals[skillId + 'Speed']      || 0) + (totals.skillingSpeed      || 0),
     efficiencyBonus: (totals[skillId + 'Efficiency'] || 0) + (totals.skillingEfficiency || 0),
-    successBonus:     (totals[skillId + 'ChallengeSuccess'] || 0) + (totals.skillingChallengeSuccess || 0),
+    // 按用户指定：强化试炼累加普通强化成功率与挑战成功率；其他专业不计普通强化成功率。
+    successBonus:     (totals[skillId + 'ChallengeSuccess'] || 0) + (totals.skillingChallengeSuccess || 0) + (skillId==='enhancing' ? (totals.enhancingSuccess || 0) : 0),
     gatheringBonus:  (GATHERING_SKILL_IDS.has(skillId) ? (totals.gatheringQuantity || 0) : 0) + (totals.skillingChallengeDoubleProgress || 0),
     challengeDoubleProgressBonus: totals.skillingChallengeDoubleProgress || 0,
     skillLevelBonus:  totals[skillId + 'Level']      || 0,
