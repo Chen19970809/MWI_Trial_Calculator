@@ -219,8 +219,13 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .battle-prof-text { flex:1 1 auto; min-width:0; font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .battle-prof-average { color:#b88600; }
 [data-theme="dark"] .battle-prof-average { color:#f2c94c; }
-/* 两个试炼共用列宽：职业摘要完整换行，右侧人数统计始终在同一列。 */
-.battle-trial-summary-grid { display:grid; grid-template-columns:max-content max-content minmax(0,1fr) max-content; align-items:center; gap:5px 6px; width:100%; min-width:0; }
+/* 当前试炼内的角色标记优先于平均分配的黄色。 */
+.battle-prof-text .has-debuff { color:#c62828; }
+.battle-prof-text .has-buff { color:#267443; }
+[data-theme="dark"] .battle-prof-text .has-debuff { color:#ff7070; }
+[data-theme="dark"] .battle-prof-text .has-buff { color:#86cfa0; }
+/* 两行职业框以较长的摘要为宽度上限，空间不足时换行，人数统计紧随其后。 */
+.battle-trial-summary-grid { display:grid; grid-template-columns:max-content max-content minmax(0,max-content) max-content; justify-content:start; align-items:center; gap:5px 6px; width:100%; min-width:0; }
 .battle-trial-summary-grid > .display-settings-bar,
 .battle-trial-summary-grid .battle-trial-options,
 .battle-trial-summary-grid .battle-trial-item { display:contents; }
@@ -230,8 +235,9 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .battle-trial-summary-grid .battle-prof-text { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; line-height:1.5; }
 .battle-trial-summary-grid .battle-trial-stats { grid-column:4; }
 @media (max-width:1100px) {
-  .battle-trial-summary-grid { grid-template-columns:max-content max-content minmax(0,1fr); }
-  .battle-trial-summary-grid .battle-trial-stats { grid-column:3; }
+  /* 统计移到下一行并跨至末列，避免统计栏反过来撑宽职业框。 */
+  .battle-trial-summary-grid { grid-template-columns:max-content max-content minmax(0,max-content) minmax(0,1fr); }
+  .battle-trial-summary-grid .battle-trial-stats { grid-column:3 / -1; }
 }
 .battle-prof-dropdown { flex-direction:column; gap:2px; min-width:150px; max-height:280px; overflow-y:auto; overscroll-behavior:contain; }
 .battle-prof-option { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:4px; font-size:12px; color:var(--text); white-space:nowrap; cursor:pointer; }
@@ -2618,16 +2624,28 @@ let state = {
 let pickerState = { memberId:null, slot:null, iconId:null, enhance:0 };
 
 // === Algorithm ===
-// ── 旧算法（向后兼容）：从 person.equipment（手动/旧 JSON 里的"当前穿戴"）出发，
-//    按"每强化 1 级给固定百分比"的极简近似给全 10 门技能算加成。仅在成员没有
-//    labyrinthLoadouts + actionTypeBuffs 时兜底使用。
+// 手动/旧 JSON 装备：生活上下装使用对应专业的实际属性，其余装备保留原近似算法。
 function computeMemberBonuses(equipment) {
   const b = {};
   for (const k of SKILL_KEYS) b[k] = {speedBonus:0,efficiencyBonus:0,successBonus:0,gatheringBonus:0,skillLevelBonus:0};
   if (!equipment) return b;
+  const wearableItemMap = {};
   for (const [slot, eq] of Object.entries(equipment)) {
     if (!eq || (!eq.iconId && !(eq.enhance > 0))) continue;
     const L = eq.enhance || 0;
+    if (eq.iconId) {
+      const entry = equipmentEntryFromIcon(eq);
+      wearableItemMap[slot] = entry;
+      if (isLifeClothing(entry.itemHrid)) {
+        const stats = resolveLifeEquipmentStats(entry);
+        for (const k of SKILL_KEYS) {
+          b[k].speedBonus += Number(stats[k + 'Speed']) || 0;
+          b[k].efficiencyBonus += Number(stats[k + 'Efficiency']) || 0;
+        }
+        // 挑战成功率由下方配装汇总统一计入，跳过通用的全技能强化加成。
+        continue;
+      }
+    }
     const skill = TOOL_SKILL_MAP[slot];
     if (skill) {
       b[skill].speedBonus += L*0.025;
@@ -2641,8 +2659,6 @@ function computeMemberBonuses(equipment) {
       }
     }
   }
-  const wearableItemMap={};
-  for(const [slot,eq] of Object.entries(equipment))if(eq?.iconId)wearableItemMap[slot]={itemHrid:String(eq.iconId).startsWith('/items/')?eq.iconId:'/items/'+eq.iconId,enhancementLevel:eq.enhance || 0};
   const loadout={loadout:{wearableItemMap}};
   for(const skill of SKILL_KEYS){const computed=extractEquipmentBonusesFromLoadout(loadout,skill);b[skill].successBonus=computed.successBonus;b[skill].gatheringBonus+=computed.challengeDoubleProgressBonus || 0;}
   return b;
@@ -2714,19 +2730,15 @@ function extractEquipmentBonusesFromLoadout(loadoutEntry, skillId) {
   const totals = {};
   for (const [loc, slotEntry] of Object.entries(wmap)) {
     if (!slotEntry) continue;
-    const stats = slotEntry.stats;
-    const localStats = calculateLifeEquipmentStats(slotEntry);
+    const stats = resolveLifeEquipmentStats(slotEntry);
     if (stats) {
       for (const k in stats) {
         const v = Number(stats[k]);
         if (!Number.isFinite(v) || v === 0) continue;
         totals[k] = (totals[k] || 0) + v;
       }
-      // 旧快照可能缺少新版字段：按项补齐；显式0和已有字段不重复叠加。
-      if(localStats)for(const [key,value] of Object.entries(localStats))if((key.endsWith('ChallengeSuccess') || key==='skillingChallengeDoubleProgress' || key==='enhancingSuccess') && !Object.prototype.hasOwnProperty.call(stats,key))totals[key]=(totals[key] || 0)+value;
       continue;
     }
-    if(localStats){for(const [key,value] of Object.entries(localStats))totals[key]=(totals[key] || 0)+value;continue;}
     // 没有 stats 时：先查固定配置表，再按生活工具前缀+后缀规则兜底
     if (!slotEntry.itemHrid) continue;
     const L = Number(slotEntry.enhancementLevel) || 0;
@@ -5064,6 +5076,48 @@ function calculateLifeEquipmentStats(entry) {
   return out;
 }
 
+function isLifeClothing(hrid) {
+  return /_(?:top|bottoms)$/.test(hrid) && !!EQUIPMENT_BASE_BONUSES[hrid];
+}
+function equipmentEntryFromIcon(eq) {
+  const itemHrid = '/items/' + String(eq.iconId).replace(/^\/items\//, '');
+  const entry = {itemHrid, enhancementLevel: eq.enhance || 0};
+  if (isLifeClothing(itemHrid) && eq.stats) entry.stats = eq.stats;
+  return entry;
+}
+// 旧快照只补缺项，保留显式 0。生活上下装补齐全部属性，其他装备沿用原补齐范围。
+function resolveLifeEquipmentStats(entry) {
+  const local = calculateLifeEquipmentStats(entry);
+  if (!entry.stats || !local) return entry.stats || local;
+  const stats = {...entry.stats};
+  const clothing = isLifeClothing(entry.itemHrid);
+  for (const [key, value] of Object.entries(local)) {
+    if (Object.prototype.hasOwnProperty.call(stats, key)) continue;
+    if (clothing || key.endsWith('ChallengeSuccess') || key === 'skillingChallengeDoubleProgress' || key === 'enhancingSuccess') {
+      stats[key] = value;
+    }
+  }
+  return stats;
+}
+function lifeClothingDescription(eq) {
+  const entry = equipmentEntryFromIcon(eq);
+  if (!isLifeClothing(entry.itemHrid)) return '';
+  const stats = resolveLifeEquipmentStats(entry);
+  const labels = state.lang === 'en'
+    ? {Efficiency:' Efficiency', Speed:' Speed', RareFind:' Rare Find', Experience:' Experience', ChallengeSuccess:' Challenge Success'}
+    : {Efficiency:'效率', Speed:'速度', RareFind:'稀有发现', Experience:'经验', ChallengeSuccess:'挑战成功率'};
+  const lines = [];
+  for (const key of Object.keys(EQUIPMENT_BASE_BONUSES[entry.itemHrid].base)) {
+    const idx = SKILL_KEYS.findIndex(skill => key.startsWith(skill));
+    if (idx < 0) continue;
+    const label = labels[key.slice(SKILL_KEYS[idx].length)];
+    const value = Number(stats[key]);
+    if (!label || !Number.isFinite(value)) continue;
+    lines.push(skillLabel(idx) + label + ' ' + (value >= 0 ? '+' : '') + Number((value * 100).toFixed(3)) + '%');
+  }
+  return lines.join('\n');
+}
+
 // 生活工具前缀 → 0 级速度/成功率基础加成（效率等通过配置表或 stats 补充）。
 // 注意：强化（enhancer）后缀是例外，其前缀提供的是「0 级强化成功率」而非速度。
 const TOOL_PREFIX_BONUS = {
@@ -6117,6 +6171,7 @@ function memberLoadoutEquipment(choice) {
     if(!slot || !item.itemHrid)continue;
     if(slot==='主手' && out[slot] && location==='/item_locations/two_hand')continue;
     out[slot]={iconId:String(item.itemHrid).replace('/items/',''),enhance:Number(item.enhancementLevel || 0)};
+    if(item.stats)out[slot].stats=item.stats;
   }
   return out;
 }
@@ -7868,9 +7923,15 @@ function battleTrialIconNames() {
 }
 function battleProfessionSummary(i, asHtml) {
   const counts=new Map(),icon=state.displayBattleTrialIcons[i] || 0;
+  const marks=asHtml ? displayDebuffMarks() : null, markedProfessions=new Map();
   for(const member of state.members || []){
     if(displayMemberBattleIcons(member).indexOf(icon)<0)continue;
-    const prof=displayMemberProfession(member);if(prof)counts.set(prof,(counts.get(prof) || 0)+1);
+    const prof=displayMemberProfession(member);
+    if(!prof)continue;
+    counts.set(prof,(counts.get(prof) || 0)+1);
+    if(marks && marks.has(String(member.name || '').trim())){
+      markedProfessions.set(prof,displayNameMarkClass(member));
+    }
   }
   const average=[...new Set(state.displayEvenSplitProfessions || [])],averageSet=new Set(average);
   // 平均分配置前；已选但暂无人出战的职业显示0人；单独调入的职业也纳入实际统计。
@@ -7879,7 +7940,10 @@ function battleProfessionSummary(i, asHtml) {
   return (asHtml?escHtml(heading):heading)+(list.length?'：'+list.map(prof=>{
     const label=prof+'('+(counts.get(prof) || 0)+'人)';
     if(!asHtml)return label;
-    return averageSet.has(prof)?'<span class="battle-prof-average" title="平均分配">'+escHtml(label)+'</span>':escHtml(label);
+    const mark=markedProfessions.get(prof), classes=[], tips=[];
+    if(averageSet.has(prof)){ classes.push('battle-prof-average'); tips.push('平均分配'); }
+    if(mark){ classes.push(mark); tips.push(mark==='has-buff'?'BUFF':'DEBUFF'); }
+    return classes.length?'<span class="'+classes.join(' ')+'" title="'+tips.join(' · ')+'">'+escHtml(label)+'</span>':escHtml(label);
   }).join('、'):'');
 }
 // 三个入口共享职业归属；历史重复勾选保留并展示，允许取消，禁止再增加重复。
@@ -8210,7 +8274,7 @@ function setDisplayDebuffMark(p, marked) {
   const name = String(p.name).trim(), marks = displayDebuffMarks();
   if (marked) marks.add(name); else marks.delete(name);
   persistDisplayDebuffMarks();
-  // 只更新背景，保留名称节点，确保浏览器的 click / dblclick 序列不被重绘打断。
+  // 保留名称节点，确保浏览器的 click / dblclick 序列不被重绘打断。
   document.querySelectorAll('#display-area td[data-debuff-name]').forEach(function(cell) {
     if (cell.dataset.debuffName === name) {
       const markClass = displayNameMarkClass(p);
@@ -8218,6 +8282,11 @@ function setDisplayDebuffMark(p, marked) {
       cell.classList.toggle('has-buff', marked && markClass === 'has-buff');
     }
   });
+  // 只刷新两行摘要，保留已打开的职业下拉框和滚动位置。
+  for(let i=0;i<2;i++){
+    const text=document.querySelector('#battle-picker-prof'+i+' .battle-prof-text');
+    if(text)text.innerHTML=battleProfessionSummary(i,true);
+  }
 }
 function onDisplayDebuffClick(rowIdx, ev) {
   if (!ev || ev.detail > 1) return;
@@ -9229,10 +9298,13 @@ function renderMemberDataRow(p,rowIdx) {
       const slot = EQUIP_TYPES[i];
       const eq = (loadoutEquip && loadoutEquip[slot]) || (!hasLoadouts && p.equipment && p.equipment[slot]);
       if (eq && eq.iconId) {
+        const details = (slot === '身体' || slot === '腿部') ? lifeClothingDescription(eq) : '';
+        const title = [loadoutName, details].filter(Boolean).join('\n');
         // 有 loadouts 的成员：装备来自配装、只读展示（点击无编辑意义，也不再触发 picker）
-        const cellHtml = hasLoadouts
-          ? '<div class="equip-cell readonly" title="'+escHtml(loadoutName || '')+'">'+svgIcon(eq.iconId,30,30)+'<span class="enhance-badge">+'+(eq.enhance||0)+'</span></div>'
-          : '<div class="equip-cell" onclick="openEquipPicker('+p.id+',\''+slot+'\')">'+svgIcon(eq.iconId,30,30)+'<span class="enhance-badge">+'+(eq.enhance||0)+'</span></div>';
+        const cellHtml = '<div class="equip-cell'+(hasLoadouts?' readonly':'')+'"'+
+          (title?' title="'+escHtml(title)+'"':'')+
+          (hasLoadouts?'':' onclick="openEquipPicker('+p.id+',\''+slot+'\')"')+'>'+
+          svgIcon(eq.iconId,30,30)+'<span class="enhance-badge">+'+(eq.enhance||0)+'</span></div>';
         equipCells += '<td>'+cellHtml+'</td>';
       } else {
         const cellHtml = hasLoadouts
@@ -9472,7 +9544,9 @@ function updateEquipPreview() {
   const pv = document.getElementById('equip-preview');
   if (!pv) return;
   if (pickerState.iconId) {
-    pv.innerHTML = '<div class="equip-cell">'+svgIcon(pickerState.iconId,30,30)+'<span class="enhance-badge">+'+pickerState.enhance+'</span></div><span>'+pickerState.iconId.replace(/_/g,' ')+'</span>';
+    const details = lifeClothingDescription(pickerState);
+    pv.innerHTML = '<div class="equip-cell">'+svgIcon(pickerState.iconId,30,30)+'<span class="enhance-badge">+'+pickerState.enhance+'</span></div>'+
+      '<span>'+escHtml(pickerState.iconId.replace(/_/g,' '))+(details?'<br><span class="equip-preview-label">'+escHtml(details).replace(/\n/g,'<br>')+'</span>':'')+'</span>';
   } else {
     pv.innerHTML = '<span style="color:var(--text-faint);font-size:12px">'+t('noEquip')+'</span>';
   }
