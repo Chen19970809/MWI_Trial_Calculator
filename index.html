@@ -217,6 +217,8 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .battle-prof-picker { position:relative; display:flex; align-items:center; gap:2px; flex:1 1 auto; min-width:140px; max-width:100%; padding:2px 6px; border:1px solid var(--border); border-radius:4px; background:var(--input-bg); cursor:pointer; }
 .battle-prof-picker:hover { border-color:var(--accent); }
 .battle-prof-text { flex:1 1 auto; min-width:0; font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.battle-prof-average { color:#b88600; }
+[data-theme="dark"] .battle-prof-average { color:#f2c94c; }
 .battle-prof-dropdown { flex-direction:column; gap:2px; min-width:150px; max-height:280px; overflow-y:auto; overscroll-behavior:contain; }
 .battle-prof-option { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:4px; font-size:12px; color:var(--text); white-space:nowrap; cursor:pointer; }
 .battle-prof-option:hover { background:var(--input-bg); }
@@ -7848,9 +7850,21 @@ function battleTrialIconNames() {
   const names = I18N[state.lang] && I18N[state.lang].battleTrialIconNames;
   return (names && names.length === BATTLE_TRIAL_ICONS.length) ? names : BATTLE_TRIAL_ICONS;
 }
-function battleProfessionSummary(i) {
-  const sel = state.displayBattleTrialProfessions[i] || [];
-  return t('battleProfessions') + '(' + sel.length + ')' + (sel.length ? '：' + sel.join('、') : '');
+function battleProfessionSummary(i, asHtml) {
+  const counts=new Map(),icon=state.displayBattleTrialIcons[i] || 0;
+  for(const member of state.members || []){
+    if(displayMemberBattleIcons(member).indexOf(icon)<0)continue;
+    const prof=displayMemberProfession(member);if(prof)counts.set(prof,(counts.get(prof) || 0)+1);
+  }
+  const average=[...new Set(state.displayEvenSplitProfessions || [])],averageSet=new Set(average);
+  // 平均分配置前；已选但暂无人出战的职业显示0人；单独调入的职业也纳入实际统计。
+  const list=[...new Set([...average,...(state.displayBattleTrialProfessions[i] || []),...counts.keys()])];
+  const heading=t('battleProfessions')+'('+list.length+')';
+  return (asHtml?escHtml(heading):heading)+(list.length?'：'+list.map(prof=>{
+    const label=prof+'（'+(counts.get(prof) || 0)+'人）';
+    if(!asHtml)return label;
+    return averageSet.has(prof)?'<span class="battle-prof-average" title="平均分配">'+escHtml(label)+'</span>':escHtml(label);
+  }).join('、'):'');
 }
 // 三个入口共享职业归属；历史重复勾选保留并展示，允许取消，禁止再增加重复。
 function battleProfessionOwners(name) {
@@ -7935,7 +7949,7 @@ function renderBattleTrialOptions() {
         (openBattleDropdown === iconKey ? '<span class="battle-trial-dropdown" id="battle-dropdown-'+iconKey+'">'+iconOptions+'</span>' : '')+
       '</span>'+
       '<span class="battle-prof-picker" id="battle-picker-'+profKey+'" title="'+escHtml(t('battleProfessionsTip'))+'" onclick="toggleBattleDropdown(\''+profKey+'\',event)">'+
-        '<span class="battle-prof-text" title="'+escHtml(summary)+'">'+escHtml(summary)+'</span>'+
+        '<span class="battle-prof-text" title="'+escHtml(summary)+'">'+battleProfessionSummary(i,true)+'</span>'+
         '<span class="battle-trial-caret">▾</span>'+
         (openBattleDropdown === profKey ? '<span class="battle-trial-dropdown battle-prof-dropdown" id="battle-dropdown-'+profKey+'">'+profOptions+'</span>' : '')+
         '</span>'+
