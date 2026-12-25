@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KUNPO试炼专用极简版
 // @namespace    https://www.milkywayidle.com/
-// @version      0.0.6
+// @version      0.0.7
 // @description  上传等级、成就、房屋、迷宫配装、神龛到计算器（内置功能）
 // @author       MonsterFC、MusoAlpha、KUNPO成员测试
 // @license      MIT
@@ -25,10 +25,11 @@
     // BEGIN USER MAINTAINED INFO
     // ══ 手动维护区：版本号、更新内容 ══
     // 发布时请同时修改文件头 @version 和下方 SCRIPT_VERSION。
-    const SCRIPT_VERSION = '0.0.6';
+    const SCRIPT_VERSION = '0.0.7';
 
     // ── 更新日志：key = 版本号，value = 中文更新内容；发新版本时在顶部加一条即可 ──
     const CHANGELOG = {
+        '0.0.7': '移除柆雨仓库上传开关。手动上传配装和周四自动上传时，默认将本角色的仓库数据同步到公会云端。保存设置仅在本机生效。',
         '0.0.6': '周四提醒和强制弹窗改为每周四自动上传一次',
         '0.0.5': '1.新增《允许上传仓库数据到柆雨模拟器》！！！默认关闭、按角色授权'
             + '2.仅上传本人信息，由云函数核对管理员名单并合并，不再同时处理全部成员信息'
@@ -118,7 +119,7 @@ const feedbackChinese = Object.assign(Object.create(null), {
   'Invalid selected profession': '当前出战职业数据不正确',
   'Not an active roster member': '该角色不在当前有效公会成员名单中',
   'Only personal profile, professions and planner data may be uploaded': '个人上传只允许包含本人资料、职业和已授权的仓库快照',
-  'Planner warehouse upload requires explicit consent': '仓库上传尚未授权，请先勾选允许上传仓库数据',
+  'Planner warehouse upload requires explicit consent': '仓库同步请求未通过，请更新插件后重试',
   'Cannot upload another character snapshot': '仓库快照与本次提交的角色不一致',
   'Planner and upload observedAt must match': '仓库快照与本次上传的采集时间不一致',
   'No permitted fields to upload': '没有可以上传的有效字段',
@@ -212,7 +213,6 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
     // ── 手动填写参数对应的存储键 ──
     const K_GUILD_NAME = 'kunpo_guild_name';
     const K_GUILD_ID = 'kunpo_guild_id';
-    const K_HIDE_ICON = 'kunpo_hide_icon';       // 静默时是否隐藏 K 图标（'1' 隐藏 / 其他=保留图标）
     const K_LAST_UPLOAD = 'kunpo_last_upload';   // 上次成功上传配装的时间戳（毫秒），用于面板提示
     // 上次见过的脚本版本。全局键（所有角色共用，不按角色隔离）。
     // 游戏启动时：内置版本 > 记录版本 → 弹窗显示区间内的更新内容，并把记录更新为当前版本。
@@ -650,8 +650,6 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const root = state.uiRoot;
         if (!root) return;
         // 静默后仍允许点击 K 图标展开面板（面板内各操作按钮已有各自的静默保护）；
-        // 仅当静默时勾选了「隐藏 K 图标」（DOM 已移除、panelEl 已置空）才不再展开。
-        if (!collapsed && trialEndState.silenced && !state.panelEl) return;
         root.dataset.collapsed = collapsed ? 'true' : 'false';
         try { localStorage.setItem(UI_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (_) { /* ignore */ }
         if (collapsed) {
@@ -764,7 +762,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const sendBtn = document.createElement('button');
         sendBtn.type = 'button';
         sendBtn.textContent = '上传配装';
-        sendBtn.title = '打开上传确认窗口：读取云端最新数据，只把本人的等级/成就/房屋/配装合并后上传，并附带本地职业数据（不影响其他成员、排刀与技能配置）';
+        sendBtn.title = '手动和周四自动上传配装时，都会同步当前角色的柆雨模拟器仓库数据。职业请在职业管理中单独上传。';
         Object.assign(sendBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -1585,10 +1583,11 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         };
     }
     // ── 上传确认弹窗：与《DIY插件分享》/《职业管理》同款全屏遮罩+居中 ──
-    // 点「确认上传」才真正执行上传流程（GET 不补水本地职业，并把本地职业数据附带写上）；
+    // 配装和模拟器数据一起提交，职业独立上传。
     // 「职业管理」叠加打开职业管理弹窗（不关闭本窗口，关闭职业管理后可继续上传）；
     // 「×」/点遮罩空白 = 取消上传并关闭。
     function showUploadConfirmModal() {
+        const ownerId = String(state.character?.id || ''), ownerName = currentCharacterName();
         document.getElementById('kunpo-upload-modal')?.remove();
         const overlay = document.createElement('div');
         overlay.id = 'kunpo-upload-modal';
@@ -1605,14 +1604,15 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         close.addEventListener('click', function () { overlay.remove(); });
         const msg = document.createElement('div');
         msg.style.cssText = 'margin-bottom:12px;white-space:pre-wrap;word-break:break-word;color:#dbe6fb';
-        msg.textContent = '将读取云端最新数据，只把本人的等级/成就/房屋/迷宫配装/神龛/光环合并后上传到共享空间，'
-            + '并把本地保存的职业数据一并附带上传。\n不影响其他成员、排刀与技能配置。';
+        msg.textContent = '将上传「' + (ownerName || '当前角色') + '」的等级、成就、房屋、生活配装、神龛和光环。'
+            + '\n本次上传和周四自动上传都会将柆雨模拟器所需的仓库数据同步到公会云端。'
+            + '\n职业请在「职业管理」中单独上传。';
         const btnRow = document.createElement('div');
         btnRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
         const okBtn = document.createElement('button');
         okBtn.type = 'button';
         okBtn.textContent = '确认上传';
-        okBtn.title = '读取云端数据并上传（附带本地职业数据）';
+        okBtn.title = '上传配装并同步仓库数据，不包含职业';
         Object.assign(okBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -1625,6 +1625,10 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         });
         okBtn.addEventListener('click', function () {
             overlay.remove();
+            if (!ownerId || ownerId !== String(state.character?.id) || ownerName !== currentCharacterName()) {
+                alert('角色已变化，请重新打开上传窗口');
+                return;
+            }
             void uploadLoadoutsToServer();
         });
         const profBtn = document.createElement('button');
@@ -1651,7 +1655,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         overlay.addEventListener('click', function (ev) { if (ev.target === overlay) overlay.remove(); });
         document.body.appendChild(overlay);
     }
-    // 规划助手快照：只取当前角色；独立授权，不继承其他角色或旧全局设置。
+    // 上传配装时同步当前角色的模拟器快照。
     const PLANNER_SCHEMA = 'mwi-planner-character-v1';
     const PLANNER_SKILLS = 'stamina intelligence attack melee defense ranged magic milking foraging woodcutting cheesesmithing crafting tailoring cooking brewing alchemy enhancing'.split(' ').map(key => '/skills/' + key);
     const PLANNER_SEALS = new Set('combat_drop attack_speed cast_speed damage critical_rate wisdom rare_find'.split(' ').map(key => '/items/seal_of_' + key));
@@ -1661,27 +1665,6 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const host = location.hostname.toLowerCase().replace(/^www\./, '');
         const servers = { 'milkywayidle.com': 'api.milkywayidle.com', 'milkywayidlecn.com': 'api.milkywayidlecn.com', 'test.milkywayidle.com': 'api.test.milkywayidle.com', 'test.milkywayidlecn.com': 'api.test.milkywayidlecn.com' };
         return servers[host] || '';
-    }
-    function plannerConsentKey() {
-        const id = String(state.character && state.character.id || '');
-        return plannerServer() && /^[1-9]\d*$/.test(id) ? 'kunpo_planner_stock_consent::' + plannerServer() + '::' + id : '';
-    }
-    function plannerUploadEnabled() {
-        const key = plannerConsentKey();
-        try { return !!key && localStorage.getItem(key) === '1'; } catch (_) { return false; }
-    }
-    function writePlannerConsent(enabled) {
-        const key = plannerConsentKey();
-        if (!key) throw new Error('请等待当前角色数据加载后再设置仓库同步');
-        localStorage.setItem(key, enabled ? '1' : '0');
-    }
-    function createPlannerConsentRow() {
-        const row = document.createElement('label');
-        row.style.cssText = 'display:flex;align-items:flex-start;gap:6px;margin:0 0 8px;color:#c3d2f2;font:600 11px/1.5 system-ui,sans-serif;cursor:pointer';
-        const input = document.createElement('input'); input.type = 'checkbox'; input.checked = plannerUploadEnabled();
-        input.title = '默认关闭、按当前角色保存。仅随手动上传同步装备及战斗消耗品，存入独立集合；不上传金币、牛铃、材料和挂单。';
-        row.append(input, document.createTextNode('允许上传仓库数据到柆雨模拟器'));
-        return { row, input };
     }
     function plannerRows(value) {
         return containerEntries(value).map(([key, row]) => ({ key: String(key), row }));
@@ -1925,7 +1908,6 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         return equipment;
     }
     async function buildPlannerSnapshot() {
-        if (!plannerUploadEnabled()) return null;
         const gs = getGameState();
         const me = state.character;
         if (!gs || !me || String(gs.character && gs.character.id) !== String(me.id)) throw new Error('当前角色数据尚未就绪');
@@ -2026,7 +2008,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
             snapshot.ownerProof = 'v1:' + [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
         }
-        if (!plannerUploadEnabled() || String(state.character && state.character.id) !== String(id) || String(getGameState()?.character?.id) !== String(id)) throw new Error('角色已变化或已取消仓库同步，本次未发送');
+        if (String(state.character?.id) !== String(id) || String(getGameState()?.character?.id) !== String(id)) throw new Error('角色已变化，本次未发送');
         if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 4 * 1024 * 1024) throw new Error('仓库快照超过4MB，未发送');
         return snapshot;
     }
@@ -2171,7 +2153,7 @@ function createGuildCloudTransport(config) {
         const pending=(async()=>{
             const selection=entry&&entry.data!=null?{knownCache:{version:entry.version,updatedAt:entry.updatedAt}}:{};
             const response=await guildCloudClient(cfg).read([part],selection),meta=response.cache?.[part];
-            if(generation!==guildPluginCacheGeneration)throw new Error('缓存已清除，请重新获取');
+            if(generation!==guildPluginCacheGeneration || guildPluginFlights.get(key)!==pending)throw new Error('缓存已清除，请重新获取');
             if(!meta||typeof meta.version!=='string')throw new Error('云端缓存接口未更新，请部署新版云函数');
             if(meta.notModified&&(!entry||entry.data==null))throw new Error('本地缓存缺失，请重新获取');
             const data=meta.notModified?entry.data:response.datasets?.[part];
@@ -2217,26 +2199,55 @@ function createGuildCloudTransport(config) {
         const edited=profs._editedByName || {},name=String(state.character?.name || '').trim();
         return Object.prototype.hasOwnProperty.call(edited,name)?edited[name]===true:Object.keys(edited).length===0&&profs._localEdited===true;
     }
-    async function guildV2Upload(profile, options = {}) {
-        const me = { ...state.character }; guildCloudAssertCurrent(me.id);
-        const cfg = assignmentConfig() || { guild: 'KUNPO' }, client = guildCloudClient(cfg);
+    function guildMemberUploadTarget(id, name) {
+        guildCloudAssertCurrent(id);
+        const ownName = String(state.character?.name || '').trim();
+        if (!ownName || ownName !== String(name || '').trim()) throw new Error('当前登录角色变化，请重新操作');
+        const cfg = assignmentConfig() || { guild: 'KUNPO' };
         if (String(cfg.guild).toUpperCase() !== 'KUNPO') throw new Error('本人上传仅允许当前KUNPO共享空间');
+        return {
+            client: guildCloudClient(cfg),
+            identity: { action: 'member-upload', server: plannerServer(), characterId: Number(id), name: ownName }
+        };
+    }
+    // 仅上传职业时不记录配装上传时间，不影响周四自动上传。
+    async function guildUploadProfessions(id, name, list, selected) {
+        const { client, identity } = guildMemberUploadTarget(id, name);
+        const professions = { list: list.slice(), selected };
+        let cacheKey;
+        try { cacheKey = guildPluginCacheKey('plugin-profs'); } catch (_) {}
+        await client.call({ ...identity, observedAt: Date.now(), patch: { professions } });
+        if (cacheKey) {
+            guildPluginFlights.delete(cacheKey);
+            guildPluginMemory.delete(cacheKey);
+            try { localStorage.removeItem(cacheKey); } catch (_) {}
+        }
+        invalidateCloudRecordCache();
+        // 请求发出后可能又编辑了职业或切换了角色，不能清掉新的改动。
+        if (String(state.character?.id) !== String(id) || String(state.character?.name || '').trim() !== name) return;
+        const saved = readLocalProfs();
+        if (JSON.stringify(saved.byName[name] || []) === JSON.stringify(professions.list) && (saved.sel[name] || '') === selected) {
+            saved._localEdited = false;
+            saveLocalProfs(saved);
+        }
+    }
+    async function guildV2Upload(profile, options = {}) {
+        const me = { ...state.character };
+        const { client, identity } = guildMemberUploadTarget(me.id, me.name);
         const member = profileToMember(profile); if (!member) throw new Error('本人资料未就绪');
         const { name, ...personal } = member, patch = { profile: personal };
+        if (String(name).trim() !== identity.name) throw new Error('配装与当前角色不匹配，请刷新后重试');
         personal.pluginVersion = SCRIPT_VERSION;
-        const local = readLocalProfs(), professions = {}, ownName = String(me.name).trim();
-        const submittedProfs=JSON.stringify([local.byName[ownName],local.sel[ownName]]);
-        if (Array.isArray(local.byName[ownName])) professions.list = local.byName[ownName];
-        if (typeof local.sel[ownName] === 'string') professions.selected = local.sel[ownName];
-        if (Object.keys(professions).length) patch.professions = professions;
         let snapshot = null, warning = '';
-        if (plannerUploadEnabled()) {
-            try { snapshot = await buildPlannerSnapshot(); if (snapshot) patch.planner = snapshot; }
-            catch (error) { warning = error.message || '仓库尚未就绪'; }
-        }
+        try { snapshot = await buildPlannerSnapshot(); }
+        catch (error) { warning = error.message || '仓库尚未就绪'; }
         guildCloudAssertCurrent(me.id);
-        if (snapshot && !plannerUploadEnabled()) { delete patch.planner; snapshot = null; }
-        const body = { action: 'member-upload', server: plannerServer(), characterId: Number(me.id), name: ownName, observedAt: snapshot?.observedAt || Date.now(), patch, plannerConsent: !!snapshot };
+        if (String(state.character?.name || '').trim() !== identity.name ||
+            (snapshot && (snapshot.characterId !== identity.characterId || snapshot.server !== identity.server))) {
+            throw new Error('当前登录角色变化，请重新操作');
+        }
+        if (snapshot) patch.planner = snapshot;
+        const body = { ...identity, observedAt: snapshot?.observedAt || Date.now(), patch, plannerConsent: !!snapshot };
         setStatus('正在上传本人资料…', 'idle');
         try { await client.call(body); }
         catch (error) {
@@ -2245,8 +2256,7 @@ function createGuildCloudTransport(config) {
             guildCloudAssertCurrent(me.id); await client.call(body);
         }
         invalidateCloudRecordCache(); if (typeof resetAuraServerCache === 'function') resetAuraServerCache();
-        if(Object.keys(professions).length&&String(state.character?.name || '').trim()===ownName){const saved=readLocalProfs();if(JSON.stringify([saved.byName[ownName],saved.sel[ownName]])===submittedProfs){saved._localEdited=false;saveLocalProfs(saved);}}
-        recordSuccessfulUpload(ownName); updateIntroLine();
+        recordSuccessfulUpload(identity.name); updateIntroLine();
         const text = warning ? '本人资料已上传；仓库未同步：' + warning : snapshot ? '本人资料与仓库快照均已上传' : '本人资料已上传，已由云函数合并';
         setStatus(text, warning ? 'error' : 'good'); if(!options.automatic)showAssignmentToast(text, warning ? 8000 : 3500);
     }
@@ -2352,14 +2362,7 @@ async function uploadLoadoutsToServer() {
 
 
     // ═══════════════════════════════════════════════════════════════════════
-    // ▼ 职业管理：查看/编辑云端共享空间里本人的职业（本地编辑，不上传云端）
-    //   云端字段（与 index.html 计算器网页端共用同一份记录）：
-    //     record.profs = { _ts, list(职业合集), byName{角色名:[职业…]}, sel{角色名:出战职业} }
-    //   本地缓存 localStorage['kunpo_profs_cache']：仅当本地缺少全职业数据或本人数据时
-    //   才拉取一次云端（GET），之后不再主动与云端交互；改动只写本地缓存。
-    //   其余任意云端读取（上传配装/拉排刀/光环等）会顺带把云端 profs 全量写入本地缓存：
-    //   全覆盖，一切数据以云端为主；仅当云端记录里没有 profs 字段（老记录）时不动本地。
-    //   交互：第一行=出战职业；其余行双击切换出战、「−」删除；底部下拉+「+」新增。
+    // 职业改动按角色留在本地，只有点「上传职业」才提交本人职业列表和出战选择。
     // ═══════════════════════════════════════════════════════════════════════
     const K_PROFS_CACHE = 'kunpo_profs_cache';
     function normalizeProfs(raw) {
@@ -2386,10 +2389,7 @@ async function uploadLoadoutsToServer() {
         return !!(p && Array.isArray(p.list) && p.list.length > 0
             && p.byName && Array.isArray(p.byName[me]));
     }
-    // 其余任意云端读取（上传配装/拉排刀/光环等都经过 cloudFetchRecord）顺带补水：
-    // 每次都把云端 profs 全量写入本地缓存——全覆盖，一切数据以云端为主；
-    // 弹窗里的本地改动会在下一次云端读取时被云端数据覆盖。
-    // 仅当云端记录里没有 profs 字段（老版本记录）时不动本地，避免把本地清空。
+    // 云端读取不得覆盖当前角色尚未上传的编辑。
     function hydrateLocalProfsFromRecord(record) {
         try {
             const raw = record && record.profs;
@@ -2399,6 +2399,7 @@ async function uploadLoadoutsToServer() {
     }
     async function openProfManager() {
         const me = String(currentCharacterName() || '').trim();
+        const ownerId = state.character?.id;
         if (!me) { showAssignmentToast('尚未读取到角色名，请稍后再试'); return; }
         let profs = readLocalProfs();
         if (profsHasLocalData(profs, me) && profs._localEdited) { showProfManagerModal(me, profs); return; }   // 本地已有 → 不再拉取
@@ -2407,10 +2408,12 @@ async function uploadLoadoutsToServer() {
         try {
             setStatus('正在读取云端职业数据…', 'idle');
 
-            // 会话里已拉过整份记录（上传配装/排刀）就直接复用，否则真拉一次
-            const remote = await cloudFetchRecord(cfg, cloudRecordCache.data ? { cacheTtl: Infinity } : null);
-            profs = normalizeProfs(remote && remote.profs);
-            saveLocalProfs(profs);
+            const remote = await cloudFetchRecord(cfg, { skipProfsHydrate: true });
+            guildCloudAssertCurrent(ownerId);
+            if (currentCharacterName() !== me) throw new Error('角色已变化，请重新打开职业管理');
+            const local = readLocalProfs();
+            profs = local._localEdited ? local : normalizeProfs(remote && remote.profs);
+            if (!local._localEdited) saveLocalProfs(profs);
             setStatus('职业数据已就绪', 'good');
         } catch (e) {
             setStatus('职业数据读取失败', 'error');
@@ -2421,6 +2424,8 @@ async function uploadLoadoutsToServer() {
     }
     function showProfManagerModal(me, profs) {
         document.getElementById('kunpo-prof-modal')?.remove();
+        const ownerId = state.character?.id;
+        const sameOwner = () => String(state.character?.id) === String(ownerId) && currentCharacterName() === me;
         let myList = (Array.isArray(profs.byName[me]) ? profs.byName[me] : [])
             .filter(s => typeof s === 'string').slice();
         let mySel = (typeof profs.sel[me] === 'string') ? profs.sel[me] : '';
@@ -2449,8 +2454,38 @@ async function uploadLoadoutsToServer() {
         box.appendChild(listBox);
         const hint = document.createElement('div');
         hint.style.cssText = 'margin-top:6px;color:#7f93bb;font-size:10.5px;line-height:1.6';
-        hint.textContent = '双击职业行 = 设为出战职业；「−」= 删除该职业（出战职业不显示删除按钮）；底部下拉选择后点「+」新增。';
-        box.appendChild(hint);
+        hint.textContent = '双击切换出战职业，用「＋」「−」增删职业。改动先保存在本机，点击下方按钮后才会上传。';
+        const upload = document.createElement('button');
+        upload.type = 'button';
+        upload.textContent = '上传职业';
+        upload.title = '仅上传当前角色的职业列表和出战职业';
+        upload.style.cssText = 'display:block;width:100%;margin-top:8px;border:0;border-radius:7px;padding:8px 12px;background:#0a84ff;color:#fff;cursor:pointer;font:600 12.5px/1.2 system-ui,sans-serif';
+        const status = document.createElement('div');
+        status.setAttribute('role', 'status');
+        status.style.cssText = 'font-size:11.5px;margin-top:5px;color:#ffd36a';
+        status.textContent = profs._localEdited ? '有本地改动尚未上传' : '';
+        upload.addEventListener('click', async function () {
+            if (upload.disabled) return;
+            if (!sameOwner()) { alert('角色已变化，请重新打开职业管理'); return; }
+            upload.disabled = true;
+            upload.textContent = '正在上传…';
+            status.textContent = '';
+            const submitted = JSON.stringify([myList, mySel]);
+            try {
+                await guildUploadProfessions(ownerId, me, myList, mySel);
+                if (!sameOwner()) { overlay.remove(); return; }
+                const pending = submitted !== JSON.stringify([myList, mySel]) || readLocalProfs()._localEdited;
+                status.style.color = pending ? '#ffd36a' : '#80e5ae';
+                status.textContent = pending ? '已上传，之后的改动仍需上传' : me + ' 的职业已上传';
+            } catch (error) {
+                status.style.color = '#ff8989';
+                status.textContent = '职业上传失败，' + feedbackZh(error.message || error);
+            } finally {
+                upload.disabled = false;
+                upload.textContent = '上传职业';
+            }
+        });
+        box.append(hint, upload, status);
         overlay.appendChild(box);
         overlay.addEventListener('click', function (ev) { if (ev.target === overlay) overlay.remove(); });
         document.body.appendChild(overlay);
@@ -2528,12 +2563,15 @@ async function uploadLoadoutsToServer() {
         }
         // 改动只写本地缓存（profs._ts 仅本地更新），不上传云端
         function saveLocal() {
+            if (!sameOwner()) { overlay.remove(); alert('角色已变化，请重新打开职业管理'); return; }
             profs.byName[me] = myList.slice();
             profs.sel[me] = mySel;
             myList.forEach(function (s) { if (profs.list.indexOf(s) < 0) profs.list.push(s); });
             profs._ts = Date.now();
             profs._localEdited = true;
             saveLocalProfs(profs);
+            status.style.color = '#ffd36a';
+            status.textContent = '有本地改动尚未上传';
             profsPool = profs.list.slice();
         }
         function switchProf(prof) {
@@ -2760,6 +2798,7 @@ async function uploadLoadoutsToServer() {
             '.kunpo-aura-holder-note{margin:9px 0 2px;padding:8px 10px;border:1px solid #ffd60a99;border-left:4px solid #ffd60a;border-radius:7px;background:#33290dd9;color:#ffe14d;font:700 12px/1.45 system-ui,sans-serif}' +
             '.kunpo-aura-insanity-note{margin:9px 0 2px;padding:8px 10px;border:1px solid #ffb34099;border-left:4px solid #ffb340;border-radius:7px;background:#33280fdd;color:#ffb340;font:700 12px/1.45 system-ui,sans-serif}' +
             '.kunpo-aura-holder-note + .kunpo-aura-insanity-note{margin-top:6px}' +
+            '.kunpo-aura-holder-note,.kunpo-aura-insanity-note,.kunpo-nobattle-msg{white-space:pre-wrap;overflow-wrap:anywhere}' +
             '.kunpo-skill-panel.kunpo-nobattle-notice{border-color:#ffd60a99;border-left-color:#ffd60a;background:linear-gradient(105deg,#33290dd9,#171a24e8)}' +
             '.kunpo-skill-panel.kunpo-nobattle-notice strong{color:#ffd60a}' +
             '.kunpo-nobattle-msg{margin-top:6px;color:#ffe14d;font-size:12.5px;line-height:1.7}' +
@@ -2804,6 +2843,10 @@ async function uploadLoadoutsToServer() {
         chip.appendChild(lv);
         return chip;
     }
+    function assignmentTipText(key, prof) {
+        const value = assignmentState.doc?.tips?.[key];
+        return typeof value === 'string' ? value.trim().split('{职业}').join(prof || '未知') : '';
+    }
     function renderSkillPanel(anchorCard, prof, skills, fixedAuraSlug) {
         const anchor = anchorCard && anchorCard.parentElement;
         const host = anchor && anchor.parentElement;
@@ -2818,29 +2861,31 @@ async function uploadLoadoutsToServer() {
         const sub = document.createElement('span');
         sub.textContent = prof ? ('职业：' + prof + ' · 按从左到右顺序携带') : '按从左到右顺序携带';
         heading.append(title, sub);
-        // 光环持有者提示（fixedAuraSlug 非空 = 光环来自光环设置，单独固定）
-        const holderNote = document.createElement('div');
-        holderNote.className = 'kunpo-aura-holder-note';
-        holderNote.textContent = '你是光环持有者！请将trigger删除！保证光环在冷却结束后立即使用！';
-        // 疯狂提示：面板光环为疯狂时显示（来自职业技能配置或光环设置均可）
-        const insanityNote = document.createElement('div');
-        insanityNote.className = 'kunpo-aura-insanity-note';
-        insanityNote.textContent = '疯狂trigger设置为我的当前HP>500';
+        panel.append(heading);
+        function appendTip(key, className) {
+            const text = assignmentTipText(key, prof);
+            if (!text) return;
+            const note = document.createElement('div');
+            note.className = className;
+            note.textContent = text;
+            panel.appendChild(note);
+        }
+        if (fixedAuraSlug) appendTip('auraHolder', 'kunpo-aura-holder-note');
+        if (skills.a === 'insanity') appendTip('insanity', 'kunpo-aura-insanity-note');
         const grid = document.createElement('div');
         grid.className = 'kunpo-skill-grid';
         if (skills.a) grid.appendChild(buildSkillChip(skills.a, 'aura', '光环'));
         ['s1', 's2', 's3', 's4'].forEach(function (k) {
             if (skills[k]) grid.appendChild(buildSkillChip(skills[k], k, k.toUpperCase().replace('S', '技能')));
         });
-        panel.append(heading);
-        if (fixedAuraSlug) panel.appendChild(holderNote);
-        if (skills.a === 'insanity') panel.appendChild(insanityNote);
         panel.appendChild(grid);
         host.insertAdjacentElement('afterend', panel);
         return true;
     }
-    // 生活试炼已分配、但战斗试炼未分派时，在技能配置位置显示联系会长的提示（替代战斗技能面板）。
+    // 已安排生活但未分派战斗时，提示留空就隐藏整个面板。
     function renderNoBattleNotice(anchorCard, prof) {
+        const text = assignmentTipText('unassigned', prof);
+        if (!text) return false;
         const anchor = anchorCard && anchorCard.parentElement;
         const host = anchor && anchor.parentElement;
         if (!host || !anchor) return false;
@@ -2854,7 +2899,7 @@ async function uploadLoadoutsToServer() {
         heading.appendChild(title);
         const msg = document.createElement('div');
         msg.className = 'kunpo-nobattle-msg';
-        msg.textContent = '您当前统计到的职业为：' + (prof || '未知') + '（排刀中读取到的职业），未被分派战斗试炼，若有误或有副职业请联系会长！';
+        msg.textContent = text;
         panel.append(heading, msg);
         host.insertAdjacentElement('afterend', panel);
         return true;
@@ -3433,30 +3478,12 @@ async function uploadLoadoutsToServer() {
         // COS 通道凭证：本地存过就填上；没存过且内置常量也已移除时需要手填
         const cosApiInput = mk('云函数地址（COS 通道；留空=用内置默认值）', 'https://…tencentscf.com');
         const cosTokenInput = mk('访问口令 X-Auth（COS 通道；留空=用内置默认值）', '');
-        // 填写即生效并立即持久化（不依赖「保存」按钮）
-        cosApiInput.addEventListener('change', function () {
-            writeCfg(K_COS_API, String(cosApiInput.value || '').trim());
-        });
-        cosTokenInput.addEventListener('change', function () {
-            writeCfg(K_COS_TOKEN, String(cosTokenInput.value || '').trim());
-        });
         // 各输入行（label）引用：简洁界面按「是否自定义过」动态显隐
         state.settingsRows = {
             name: nameInput.parentNode,
             id: idInput.parentNode,
             url: urlInput.parentNode,
         };
-        // 静默时是否隐藏 K 图标
-        const hideRow = document.createElement('label');
-        hideRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin:0 0 6px 0;color:#c3d2f2;font:600 11px/1.4 system-ui,sans-serif;cursor:pointer';
-        const hideInput = document.createElement('input');
-        hideInput.type = 'checkbox';
-        hideInput.checked = hideIconOnSilence();
-        hideRow.appendChild(hideInput);
-        hideRow.appendChild(document.createTextNode('静默时隐藏 K 图标（不勾选：静默后仍显示图标）'));
-        form.appendChild(hideRow);
-        const plannerConsent = createPlannerConsentRow();
-        form.appendChild(plannerConsent.row);
         const btns = document.createElement('div');
         btns.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap';
         const save = document.createElement('button');
@@ -3500,14 +3527,29 @@ async function uploadLoadoutsToServer() {
             updateResumeButton();
         });
         save.addEventListener('click', function () {
-            if (!plannerConsent.input.dataset.owner || plannerConsent.input.dataset.owner !== plannerConsentKey()) { alert('角色已变化，请重新打开设置后保存'); return; }
-            try { writePlannerConsent(plannerConsent.input.checked); } catch (e) { alert(e.message); return; }
-            saveGuildSettings(nameInput.value, idInput.value, urlInput.value, hideInput.checked);
+            if (!form.dataset.owner || form.dataset.owner !== String(state.character?.id) || form.dataset.ownerName !== currentCharacterName()) {
+                alert('角色已变化，请重新打开设置后保存');
+                return;
+            }
+            const source = () => [guildConfig.name, guildConfig.id, getCalculatorUrl(), getCosApiBase(), getCosToken()];
+            const previous = source();
+            const api = cosApiInput.value.trim(), token = cosTokenInput.value.trim();
+            if (api || getCosApiBase() !== decodeCosApiBase()) writeCfg(K_COS_API, api);
+            if (token || getCosToken() !== decodeCosToken()) writeCfg(K_COS_TOKEN, token);
+            saveGuildSettings(nameInput.value, idInput.value, urlInput.value);
+            // 普通保存不访问云端。仅在数据来源变化时清除旧排刀，等下次查看再读取。
+            if (source().some((value, index) => value !== previous[index])) {
+                assignmentState.doc = null;
+                assignmentState.fetchedAt = 0;
+                assignmentState.fetchedOnce = false;
+                lastAnnouncedText = '';
+                clearAssignmentUi();
+            }
         });
         cancel.addEventListener('click', function () { form.style.display = 'none'; });
         btns.append(save, cancel, resume, logBtn);
         form.appendChild(btns);
-        state.settingsInputs = { planner: plannerConsent.input, name: nameInput, id: idInput, url: urlInput, cosApi: cosApiInput, cosToken: cosTokenInput, hide: hideInput };
+        state.settingsInputs = { name: nameInput, id: idInput, url: urlInput, cosApi: cosApiInput, cosToken: cosTokenInput };
         return form;
     }
     // 只返回「用户自己存过的」地址；没存过就是空字符串（不回填脚本默认地址）。
@@ -3543,7 +3585,8 @@ async function uploadLoadoutsToServer() {
             return;
         }
         const ins = state.settingsInputs || {};
-        if (ins.planner) { ins.planner.checked = plannerUploadEnabled(); ins.planner.disabled = !plannerConsentKey(); ins.planner.dataset.owner = plannerConsentKey(); }
+        form.dataset.owner = String(state.character?.id || '');
+        form.dataset.ownerName = currentCharacterName();
         const rows = state.settingsRows || {};
         // 打开设置前先刷新一次公会门控：确保「公会名不一致」判定用的是最新游戏内数据
         updateGuildGate(getGameState());
@@ -3583,7 +3626,6 @@ async function uploadLoadoutsToServer() {
         const cosTokenStored = String(readCfg(K_COS_TOKEN) || '').trim();
         if (ins.cosApi) ins.cosApi.value = (cosApiStored && cosApiStored !== decodeCosApiBase()) ? cosApiStored : '';
         if (ins.cosToken) ins.cosToken.value = (cosTokenStored && cosTokenStored !== decodeCosToken()) ? cosTokenStored : '';
-        if (ins.hide) ins.hide.checked = needAll ? false : hideIconOnSilence();
         const owner = document.getElementById('kunpo-settings-owner');
         if (owner) owner.textContent = '配置归属角色：' + (currentCharacterName() || '（未读取到角色名，将按全局保存）');
         const hintEl = document.getElementById('kunpo-settings-hint');
@@ -3605,24 +3647,18 @@ async function uploadLoadoutsToServer() {
             try { form.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 老浏览器忽略 */ }
         });
     }
-    function saveGuildSettings(name, idRaw, url, hideRaw) {
+    function saveGuildSettings(name, idRaw, url) {
         try {
             writeCfg(K_GUILD_NAME, String(name || '').trim());
             writeCfg(K_GUILD_ID, String(idRaw || '').trim());
-            try { localStorage.setItem(K_HIDE_ICON, hideRaw ? '1' : '0'); } catch (_) {}
             const u = String(url || '').trim();
             if (u === '') clearCfg(CALC_URL_STORAGE_KEY);
             else if (/^https?:\/\//.test(u)) writeCfg(CALC_URL_STORAGE_KEY, u);
         } catch (_) {}
         loadGuildConfig();
-        // 换公会/换地址后必须重新拉取，旧缓存作废
-        assignmentState.doc = null;
-        assignmentState.fetchedAt = 0;
-        lastAnnouncedText = '';
         updateGuildGate(getGameState());
         applyGuildActionVisibility();
         if (state.settingsForm) state.settingsForm.style.display = 'none';
-        if (!guildBlocked()) void refreshAssignment({ force: true });
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -3807,16 +3843,7 @@ async function uploadLoadoutsToServer() {
         clearInterval(trialEndState.watchTimer);
         trialEndState.watchTimer = 0;
     }
-    function hideIconOnSilence() {
-        try { return localStorage.getItem(K_HIDE_ICON) === '1'; } catch (_) { return false; }
-    }
-    function removeInjectedDom() {
-        ['#kunpo-export-ui', '#kunpo-assignment-style', '#kunpo-assignment-toast', '#kunpo-update-banner'].forEach(function (sel) {
-            const node = document.querySelector(sel);
-            if (node && node.parentNode) node.parentNode.removeChild(node);
-        });
-    }
-    // 试炼已结束 → 停掉本脚本的一切行为并从页面彻底退出
+    // 试炼已结束 → 停止试炼相关监听并收起面板，保留K图标入口
     function silenceAll(reason) {
         if (trialEndState.silenced) return;
         trialEndState.silenced = true;
@@ -3837,25 +3864,20 @@ async function uploadLoadoutsToServer() {
             }
             if (uiResizeHandler) { window.removeEventListener('resize', uiResizeHandler); uiResizeHandler = null; }
             clearAssignmentUi();                          // 移除卡片高亮/角标/技能面板
-            if (hideIconOnSilence()) {
-                removeInjectedDom();                      // 勾选「静默时隐藏」→ 面板+图标+样式全部移除
-                state.statusText = null; state.panelEl = null; state.iconButton = null; state.uiRoot = null;
-            } else {
-                // 未勾选 → 保留 K 图标：只移除排刀样式与 toast，面板收起并锁定
-                ['#kunpo-assignment-style', '#kunpo-assignment-toast'].forEach(function (sel) {
-                    const n = document.querySelector(sel);
-                    if (n && n.parentNode) n.parentNode.removeChild(n);
-                });
-                if (state.uiRoot) state.uiRoot.dataset.collapsed = 'true';
-                if (state.panelEl) state.panelEl.style.display = 'none';
-                if (state.iconButton) {
-                    state.iconButton.style.display = '';
-                    state.iconButton.title = '试炼已完成，脚本已静默\n拖动移动位置；点击展开面板';
-                }
-                if (state.statusText) state.statusText.textContent = '试炼已完成，脚本已静默';
+            // 保留 K 图标：移除排刀样式与 toast，收起面板，点击图标仍可展开
+            ['#kunpo-assignment-style', '#kunpo-assignment-toast'].forEach(function (sel) {
+                const n = document.querySelector(sel);
+                if (n && n.parentNode) n.parentNode.removeChild(n);
+            });
+            if (state.uiRoot) state.uiRoot.dataset.collapsed = 'true';
+            if (state.panelEl) state.panelEl.style.display = 'none';
+            if (state.iconButton) {
+                state.iconButton.style.display = '';
+                state.iconButton.title = '试炼已完成，脚本已静默\n拖动移动位置；点击展开面板';
             }
+            if (state.statusText) state.statusText.textContent = '试炼已完成，脚本已静默';
             clearTimeout(assignmentToastTimer);
-            // 静默前给一次明确反馈（放在清理之后，避免被 removeInjectedDom 一起删掉）
+            // 清理后给出静默反馈
             showAssignmentToast('试炼已完成，关闭排刀高亮');
         } catch (e) {
             console.warn('[KUNPO] 静默过程异常：', e);
