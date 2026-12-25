@@ -219,6 +219,20 @@ h2 { font-size:16px; margin:10px 0 8px; color:var(--text-muted); }
 .battle-prof-text { flex:1 1 auto; min-width:0; font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .battle-prof-average { color:#b88600; }
 [data-theme="dark"] .battle-prof-average { color:#f2c94c; }
+/* 两个试炼共用列宽：职业摘要完整换行，右侧人数统计始终在同一列。 */
+.battle-trial-summary-grid { display:grid; grid-template-columns:max-content max-content minmax(0,1fr) max-content; align-items:center; gap:5px 6px; width:100%; min-width:0; }
+.battle-trial-summary-grid > .display-settings-bar,
+.battle-trial-summary-grid .battle-trial-options,
+.battle-trial-summary-grid .battle-trial-item { display:contents; }
+.battle-trial-summary-grid .global-buff-label { grid-column:1; }
+.battle-trial-summary-grid .battle-trial-picker { grid-column:2; }
+.battle-trial-summary-grid .battle-prof-picker { grid-column:3; min-width:0; max-width:none; align-self:stretch; }
+.battle-trial-summary-grid .battle-prof-text { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; line-height:1.5; }
+.battle-trial-summary-grid .battle-trial-stats { grid-column:4; }
+@media (max-width:1100px) {
+  .battle-trial-summary-grid { grid-template-columns:max-content max-content minmax(0,1fr); }
+  .battle-trial-summary-grid .battle-trial-stats { grid-column:3; }
+}
 .battle-prof-dropdown { flex-direction:column; gap:2px; min-width:150px; max-height:280px; overflow-y:auto; overscroll-behavior:contain; }
 .battle-prof-option { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:4px; font-size:12px; color:var(--text); white-space:nowrap; cursor:pointer; }
 .battle-prof-option:hover { background:var(--input-bg); }
@@ -1054,12 +1068,14 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <span class="global-buff-label" id="plan-status" style="cursor:default"></span>
   </div>
   <!-- 第二行：战斗试炼1（图标单选下拉 + 出战职业多选下拉） -->
+  <div class="battle-trial-summary-grid">
   <div class="display-settings-bar" id="display-settings-row2">
     <div class="battle-trial-options" id="ds-battle-trial-options-0"></div>
   </div>
   <!-- 第三行：战斗试炼2（图标单选下拉 + 出战职业多选下拉） -->
   <div class="display-settings-bar" id="display-settings-row3">
     <div class="battle-trial-options" id="ds-battle-trial-options-1"></div>
+  </div>
   </div>
   <!-- 第四行：平均分配（勾选职业后均分到战斗试炼1/2） -->
   <div class="display-settings-bar" id="display-settings-row4">
@@ -7861,7 +7877,7 @@ function battleProfessionSummary(i, asHtml) {
   const list=[...new Set([...average,...(state.displayBattleTrialProfessions[i] || []),...counts.keys()])];
   const heading=t('battleProfessions')+'('+list.length+')';
   return (asHtml?escHtml(heading):heading)+(list.length?'：'+list.map(prof=>{
-    const label=prof+'（'+(counts.get(prof) || 0)+'人）';
+    const label=prof+'('+(counts.get(prof) || 0)+'人)';
     if(!asHtml)return label;
     return averageSet.has(prof)?'<span class="battle-prof-average" title="平均分配">'+escHtml(label)+'</span>':escHtml(label);
   }).join('、'):'');
