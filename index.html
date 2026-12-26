@@ -11548,17 +11548,49 @@ function diyShareManagerControls(session) {
     page.view.disabled=locked;
   }
 }
-function diyShareManagerCount(page) {
+function diyShareManagerSyncRows(page) {
   page.tab.textContent=page.label+'（'+page.rows.length+'）';
   page.empty.hidden=page.rows.length!==0;
+  page.rows.forEach((row,index)=>{
+    row.number.textContent='条目 '+(index+1);
+    row.up.disabled=index===0;
+    row.down.disabled=index===page.rows.length-1;
+    for(const button of [row.up,row.down]){
+      button.style.opacity=button.disabled?'.4':'';
+      button.style.cursor=button.disabled?'default':'';
+    }
+  });
+}
+function moveDiyShareItem(page,row,step) {
+  const session=diyShareManagerSession;
+  if(!session?.ready || session.saving || session.active!==page)return;
+  const index=page.rows.indexOf(row),target=index+step,other=page.rows[target];
+  if(index<0 || !other)return;
+  // 同步调整提交顺序和卡片位置，保留未保存的输入及当前操作位置。
+  const top=row.card.getBoundingClientRect().top;
+  page.list.insertBefore(row.card,step<0?other.card:other.card.nextSibling);
+  page.rows[index]=other;
+  page.rows[target]=row;
+  diyShareManagerSyncRows(page);
+  session.status.textContent=page.label+'顺序已调整，点击“保存到云端”后生效。';
+  page.view.scrollTop+=row.card.getBoundingClientRect().top-top;
+  const button=step<0?row.up:row.down;
+  if(!button.disabled)button.focus({preventScroll:true});
 }
 function diyShareManagerRow(page,item) {
   const card=diyShareManagerNode('div');card.style.cssText='border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px';
   const heading=diyShareManagerNode('div');heading.style.cssText='display:flex;align-items:center;justify-content:space-between;margin-bottom:8px';
-  const number=diyShareManagerNode('strong','条目 '+(page.rows.length+1));
-  const remove=diyShareManagerNode('button','删除','btn btn-sm');remove.type='button';
-  heading.append(number,remove);card.appendChild(heading);
-  const row={number,card};
+  const number=diyShareManagerNode('strong');
+  const controls=diyShareManagerNode('div');controls.style.cssText='display:flex;gap:6px';
+  const [up,down,remove]=['上移','下移','删除'].map(label=>{
+    const button=diyShareManagerNode('button',label,'btn btn-sm');
+    button.type='button';controls.appendChild(button);
+    return button;
+  });
+  heading.append(number,controls);card.appendChild(heading);
+  const row={number,card,up,down};
+  up.onclick=()=>moveDiyShareItem(page,row,-1);
+  down.onclick=()=>moveDiyShareItem(page,row,1);
   for(const [key,label] of [['name','名称'],['url','下载链接（HTTP / HTTPS）'],['content','说明（支持换行）']]){
     row[key]=diyShareManagerField(label,item[key],key==='content');
     card.appendChild(row[key].field);
@@ -11567,8 +11599,7 @@ function diyShareManagerRow(page,item) {
     const index=page.rows.indexOf(row);
     if(page.view.disabled || index<0)return;
     card.remove();page.rows.splice(index,1);
-    page.rows.forEach((other,i)=>{other.number.textContent='条目 '+(i+1);});
-    diyShareManagerCount(page);
+    diyShareManagerSyncRows(page);
   };
   page.rows.push(row);page.list.appendChild(card);
   return row;
@@ -11579,7 +11610,7 @@ function addDiyShareItem() {
   const page=session.active;
   if(page.rows.length>=100){session.status.textContent=page.label+'最多支持100个条目';return;}
   const row=diyShareManagerRow(page,{name:'',url:'',content:''});
-  diyShareManagerCount(page);
+  diyShareManagerSyncRows(page);
   row.name.input.focus();
   row.card.scrollIntoView({block:'nearest'});
 }
@@ -11618,7 +11649,7 @@ function diyShareManagerPopulate(session,config) {
   for(const page of session.pages){
     page.rows=[];page.list.replaceChildren();
     for(const item of config[page.key] || [])diyShareManagerRow(page,item);
-    diyShareManagerCount(page);
+    diyShareManagerSyncRows(page);
   }
 }
 function diyShareManagerCapture(session) {
