@@ -11705,7 +11705,6 @@ async function openDiyShareManager() {
   diyShareManagerSelect(session,pages.find(page=>page.key==='items'));
   diyShareManagerControls(session);
   close.onclick=cancel.onclick=()=>{if(diyShareManagerSession===session)closeDiyShareManager();};
-  overlay.onclick=event=>{if(event.target===overlay && diyShareManagerSession===session)closeDiyShareManager();};
   add.onclick=addDiyShareItem;save.onclick=()=>{void saveDiyShareManager();};document.body.appendChild(overlay);
   try{
     const result=await session.client.call({action:'diy-share-get'});
