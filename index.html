@@ -977,7 +977,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn btn-icon" id="btn-lang" onclick="toggleLang()">中/EN</button>
     <button class="btn btn-icon" id="btn-theme" onclick="toggleTheme()">🌙</button>
     <button class="btn" id="btn-upload-cos" onclick="uploadToServerCos()" onmouseenter="updateUploadChangeSummary()" onfocus="updateUploadChangeSummary()" style="display:none" title="">☁️ <span id="btn-upload-cos-label">上传</span></button>
-    <button class="btn" id="btn-diy-share-manager" onclick="openDiyShareManager()" style="display:none">DIY分享管理</button>
+    <button class="btn" id="btn-diy-share-manager" onclick="openDiyShareManager()" style="display:none">插件分享管理</button>
     <button class="btn" id="btn-edit-tips" onclick="openAssignmentTips()" style="display:none" title="编辑 KUNPO 插件中的排刀和光环提示">编辑提示</button>
     <button class="btn" id="btn-reset-usage" onclick="resetCloudUsage()" style="display:none" title="管理员清零普通接口及第三方读取的分钟、今日计数">清除次数</button>
     <button class="btn" id="btn-share" onclick="openShareDialog()">共享设置</button>
@@ -11493,7 +11493,8 @@ const DIY_SHARE_DEFAULT_CONFIG = {
     }
   ]
 };
-// DIY分享管理独立于试炼业务数据。仅点击管理按钮时读取，保存后使用回执，不重拉成员资料。
+// 插件分享管理独立于试炼业务数据。仅打开管理窗时读取，保存后使用回执，不重拉成员资料。
+const DIY_SHARE_PAGES = [['commonItems','常用插件分享'],['items','DIY分享']];
 let diyShareManagerSession = null;
 function diyShareManagerConnection() {
   return JSON.stringify([state.guild,state.binId,typeof getCosApiBase==='function'?getCosApiBase():null]);
@@ -11513,73 +11514,165 @@ function diyShareManagerField(label,value,multiline=false) {
   const field=diyShareManagerNode('div',undefined,'share-field');
   const caption=diyShareManagerNode('label',label),input=diyShareManagerNode(multiline?'textarea':'input');
   if(!multiline)input.type='text';
-  input.value=String(value ?? '');
+  // 表单会自动转换换行符，未编辑的字段沿用原文。
+  let original,displayed;
+  function set(text) {
+    original=text;
+    input.value=text;
+    displayed=input.value;
+  }
+  set(value);
   input.style.cssText='width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--search-border);border-radius:4px;font:inherit;background:var(--input-bg);color:var(--text);'+(multiline?'min-height:88px;resize:vertical':'');
   caption.appendChild(input);field.appendChild(caption);
-  return {field,input};
+  return {field,input,set,read:()=>input.value===displayed?original:input.value};
 }
-function diyShareManagerCapture(session) {
-  if(!session.ready)return;
-  session.draft={title:session.titleInput.value,items:session.itemInputs.map(row=>({name:row.name.value,url:row.url.value,content:row.content.value}))};
+// 两页分别保留表单和滚动位置，保存时合并为一份配置。
+function diyShareManagerSelect(session,panel) {
+  if(session.active===panel)return;
+  if(session.active)session.active.scrollTop=session.active.view.scrollTop;
+  session.active=panel;
+  for(const page of session.pages){
+    const selected=page===panel;
+    page.tab.classList.toggle('active',selected);
+    page.tab.setAttribute('aria-selected',String(selected));
+    page.tab.tabIndex=selected?0:-1;
+    page.view.hidden=!selected;
+  }
+  panel.view.scrollTop=panel.scrollTop || 0;
 }
-function diyShareManagerRenderItems(session) {
-  session.list.textContent='';session.itemInputs=[];
-  session.draft.items.forEach((item,index)=>{
-    const card=diyShareManagerNode('div');card.style.cssText='border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px';
-    const heading=diyShareManagerNode('div');heading.style.cssText='display:flex;align-items:center;justify-content:space-between;margin-bottom:8px';
-    const remove=diyShareManagerNode('button','删除','btn btn-sm');remove.type='button';remove.disabled=session.saving;
-    remove.onclick=()=>{if(diyShareManagerSession===session)removeDiyShareItem(index);};
-    heading.appendChild(diyShareManagerNode('strong','条目 '+(index+1)));heading.appendChild(remove);card.appendChild(heading);
-    const name=diyShareManagerField('名称',item.name),url=diyShareManagerField('下载链接（HTTP / HTTPS）',item.url),content=diyShareManagerField('说明（支持换行）',item.content,true);
-    for(const field of [name,url,content]){field.input.disabled=session.saving;card.appendChild(field.field);}
-    session.itemInputs.push({name:name.input,url:url.input,content:content.input});session.list.appendChild(card);
-  });
-  if(!session.draft.items.length)session.list.appendChild(diyShareManagerNode('p','暂无条目，可点击“新增条目”。'));
+function diyShareManagerControls(session) {
+  const locked=!session.ready || session.saving;
+  session.add.disabled=session.save.disabled=locked;
+  for(const page of session.pages){
+    page.tab.disabled=!session.ready;
+    page.view.disabled=locked;
+  }
+}
+function diyShareManagerCount(page) {
+  page.tab.textContent=page.label+'（'+page.rows.length+'）';
+  page.empty.hidden=page.rows.length!==0;
+}
+function diyShareManagerRow(page,item) {
+  const card=diyShareManagerNode('div');card.style.cssText='border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px';
+  const heading=diyShareManagerNode('div');heading.style.cssText='display:flex;align-items:center;justify-content:space-between;margin-bottom:8px';
+  const number=diyShareManagerNode('strong','条目 '+(page.rows.length+1));
+  const remove=diyShareManagerNode('button','删除','btn btn-sm');remove.type='button';
+  heading.append(number,remove);card.appendChild(heading);
+  const row={number,card};
+  for(const [key,label] of [['name','名称'],['url','下载链接（HTTP / HTTPS）'],['content','说明（支持换行）']]){
+    row[key]=diyShareManagerField(label,item[key],key==='content');
+    card.appendChild(row[key].field);
+  }
+  remove.onclick=()=>{
+    const index=page.rows.indexOf(row);
+    if(page.view.disabled || index<0)return;
+    card.remove();page.rows.splice(index,1);
+    page.rows.forEach((other,i)=>{other.number.textContent='条目 '+(i+1);});
+    diyShareManagerCount(page);
+  };
+  page.rows.push(row);page.list.appendChild(card);
+  return row;
 }
 function addDiyShareItem() {
   const session=diyShareManagerSession;
   if(!session?.ready || session.saving)return;
-  diyShareManagerCapture(session);
-  if(session.draft.items.length>=100){session.status.textContent='最多支持100个分享条目';return;}
-  session.draft.items.push({name:'',url:'',content:''});diyShareManagerRenderItems(session);
+  const page=session.active;
+  if(page.rows.length>=100){session.status.textContent=page.label+'最多支持100个条目';return;}
+  const row=diyShareManagerRow(page,{name:'',url:'',content:''});
+  diyShareManagerCount(page);
+  row.name.input.focus();
+  row.card.scrollIntoView({block:'nearest'});
 }
-function removeDiyShareItem(index) {
-  const session=diyShareManagerSession;
-  if(!session?.ready || session.saving || !Number.isInteger(index) || index<0 || index>=session.itemInputs.length)return;
-  diyShareManagerCapture(session);session.draft.items.splice(index,1);diyShareManagerRenderItems(session);
-}
-function diyShareManagerValidate(config) {
-  const title=String(config.title || '').trim();
-  if(!title || title.length>80)throw new Error('分享窗口标题须为1至80个字符');
-  if(config.items.length>100)throw new Error('最多支持100个分享条目');
-  const items=config.items.map((item,index)=>{
-    const name=String(item.name || '').trim(),url=String(item.url || '').trim(),content=String(item.content || '');
-    if(!name || name.length>120)throw new Error('条目'+(index+1)+'的名称须为1至120个字符');
-    let parsed;try{parsed=new URL(url);}catch(_){throw new Error('条目'+(index+1)+'的下载链接不正确');}
-    if(url.length>2000 || !['http:','https:'].includes(parsed.protocol) || parsed.username || parsed.password)throw new Error('条目'+(index+1)+'的下载链接须为不含用户名密码的HTTP或HTTPS地址');
-    if(content.length>10000)throw new Error('条目'+(index+1)+'的说明不能超过10000个字符');
-    return {name,url,content};
-  });
-  const value={title,items};
-  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>256*1024)throw new Error('DIY分享配置不能超过256KB');
+function diyShareManagerValidate(config,session) {
+  function invalid(key,message,index,field) {
+    if(session){
+      const page=session.pages.find(p=>p.key===key);
+      diyShareManagerSelect(session,page);
+      const target=field?page.rows[index][field]:session.title;
+      target.input.focus();
+    }
+    throw new Error(message);
+  }
+  const title=typeof config?.title==='string'?config.title.trim():'';
+  if(!title || title.length>80)invalid('items','DIY分享窗口标题须为1至80个字符');
+  const value={title};
+  for(const [key,label] of DIY_SHARE_PAGES){
+    if(key==='commonItems' && config[key]===undefined)continue;
+    if(!Array.isArray(config[key]) || config[key].length>100)throw new Error(label+'须为列表，最多支持100个条目');
+    value[key]=config[key].map((item,index)=>{
+      const prefix=label+'第'+(index+1)+'个条目';
+      const name=typeof item?.name==='string'?item.name.trim():'',url=typeof item?.url==='string'?item.url.trim():'';
+      if(!name || name.length>120)invalid(key,prefix+'的名称须为1至120个字符',index,'name');
+      let parsed;try{parsed=new URL(url);}catch(_){invalid(key,prefix+'的下载链接不正确',index,'url');}
+      if(url.length>2000 || /[\u0000-\u0020\u007f]/.test(url) || !['http:','https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password)invalid(key,prefix+'的下载链接须为不含空格和用户名密码的HTTP或HTTPS地址',index,'url');
+      if(typeof item.content!=='string' || item.content.length>10000)invalid(key,prefix+'的说明须为文本，最多10000个字符',index,'content');
+      return {name,url,content:item.content};
+    });
+  }
+  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>256*1024)throw new Error('两页分享配置合计不能超过256KB');
   return value;
 }
+function diyShareManagerPopulate(session,config) {
+  session.title.set(config.title);
+  session.hasCommonItems=config.commonItems!==undefined;
+  for(const page of session.pages){
+    page.rows=[];page.list.replaceChildren();
+    for(const item of config[page.key] || [])diyShareManagerRow(page,item);
+    diyShareManagerCount(page);
+  }
+}
+function diyShareManagerCapture(session) {
+  const config={title:session.title.read()};
+  for(const page of session.pages){
+    // 旧配置未启用常用页时仍可向旧云端提交 DIY。已有常用页清空时必须发送 []。
+    if(page.key==='commonItems' && !session.hasCommonItems && !page.rows.length)continue;
+    config[page.key]=page.rows.map(row=>({name:row.name.read(),url:row.url.read(),content:row.content.read()}));
+  }
+  return diyShareManagerValidate(config,session);
+}
 async function openDiyShareManager() {
-  if(!state.isShared || !isGuildLeader()){alert('仅已连接公会云端的管理员可管理DIY分享');return;}
+  if(!state.isShared || !isGuildLeader()){alert('仅已连接公会云端的管理员可管理插件分享');return;}
   closeDiyShareManager();
   const overlay=diyShareManagerNode('div',undefined,'modal-overlay');overlay.id='diy-share-manager-overlay';
-  const dialog=diyShareManagerNode('div',undefined,'modal-dialog');dialog.style.cssText='max-width:720px;width:min(720px,94vw)';
-  const heading=diyShareManagerNode('div',undefined,'modal-title'),close=diyShareManagerNode('button','×','modal-close');close.type='button';
-  heading.appendChild(diyShareManagerNode('span','DIY 分享管理'));heading.appendChild(close);dialog.appendChild(heading);
-  const scroll=diyShareManagerNode('div');scroll.style.cssText='overflow:auto;min-height:0';
-  const title=diyShareManagerField('分享窗口标题','DIY插件分享');title.input.disabled=true;scroll.appendChild(title.field);
-  const list=diyShareManagerNode('div');scroll.appendChild(list);dialog.appendChild(scroll);
-  const status=diyShareManagerNode('div','正在读取云端配置…');status.setAttribute('role','status');status.style.cssText='font-size:12px;white-space:pre-wrap';dialog.appendChild(status);
-  const actions=diyShareManagerNode('div',undefined,'modal-actions');
+  const dialog=diyShareManagerNode('div',undefined,'modal-dialog');
+  dialog.style.cssText='max-width:720px;width:min(720px,94vw);height:min(80vh,900px)';
+  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','插件分享管理');
+  const heading=diyShareManagerNode('div',undefined,'modal-title'),close=diyShareManagerNode('button','×','modal-close');
+  close.type='button';close.setAttribute('aria-label','关闭');
+  heading.append(diyShareManagerNode('span','插件分享管理'),close);
+  const tabs=diyShareManagerNode('div');tabs.style.cssText='display:flex;gap:8px';
+  tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','插件分类');
+  dialog.append(heading,tabs);
+  const title=diyShareManagerField('分享窗口标题（旧版插件）','DIY插件分享');
+  const pages=DIY_SHARE_PAGES.map(([key,label])=>{
+    const tab=diyShareManagerNode('button',label,'btn view-tab');
+    tab.type='button';tab.id='share-tab-'+key;tab.style.cssText='flex:1;margin:0;padding:7px 4px;font-weight:600';
+    const view=diyShareManagerNode('fieldset');view.id='share-panel-'+key;
+    view.style.cssText='border:0;min-width:0;min-height:0;flex:1;overflow:auto;padding-right:4px';
+    tab.setAttribute('role','tab');tab.setAttribute('aria-controls',view.id);
+    view.setAttribute('role','tabpanel');view.setAttribute('aria-labelledby',tab.id);
+    if(key==='items')view.appendChild(title.field);
+    const list=diyShareManagerNode('div'),empty=diyShareManagerNode('p','暂无条目，点击“新增条目”即可添加。');
+    empty.style.cssText='margin:32px auto;text-align:center;color:var(--text-muted)';empty.hidden=true;
+    view.append(list,empty);tabs.appendChild(tab);dialog.appendChild(view);
+    return {key,label,tab,view,list,empty,rows:[]};
+  });
+  const status=diyShareManagerNode('div','正在读取云端配置…');status.setAttribute('role','status');status.style.cssText='font-size:12px;white-space:pre-wrap';
+  const actions=diyShareManagerNode('div',undefined,'modal-actions');actions.style.flexWrap='wrap';
   const add=diyShareManagerNode('button','新增条目','btn'),save=diyShareManagerNode('button','保存到云端','btn btn-primary'),cancel=diyShareManagerNode('button','关闭','btn');
-  for(const button of [add,save,cancel]){button.type='button';actions.appendChild(button);}add.disabled=true;save.disabled=true;dialog.appendChild(actions);overlay.appendChild(dialog);
-  const session={overlay,list,status,titleInput:title.input,itemInputs:[],add,save,ready:false,saving:false,connection:diyShareManagerConnection(),client:guildWebClient(),revision:null,draft:{title:'DIY插件分享',items:[]}};
+  for(const button of [add,save,cancel]){button.type='button';actions.appendChild(button);}
+  dialog.append(status,actions);overlay.appendChild(dialog);
+  const session={overlay,pages,status,title,add,save,ready:false,saving:false,connection:diyShareManagerConnection(),client:guildWebClient(),revision:null};
   diyShareManagerSession=session;
+  for(const page of pages)page.tab.onclick=()=>diyShareManagerSelect(session,page);
+  tabs.onkeydown=event=>{
+    if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+    event.preventDefault();
+    const other=pages.find(page=>page!==session.active);
+    diyShareManagerSelect(session,other);other.tab.focus();
+  };
+  diyShareManagerSelect(session,pages.find(page=>page.key==='items'));
+  diyShareManagerControls(session);
   close.onclick=cancel.onclick=()=>{if(diyShareManagerSession===session)closeDiyShareManager();};
   overlay.onclick=event=>{if(event.target===overlay && diyShareManagerSession===session)closeDiyShareManager();};
   add.onclick=addDiyShareItem;save.onclick=()=>{void saveDiyShareManager();};document.body.appendChild(overlay);
@@ -11587,12 +11680,12 @@ async function openDiyShareManager() {
     const result=await session.client.call({action:'diy-share-get'});
     if(diyShareManagerSession!==session)return;
     if(session.connection!==diyShareManagerConnection())throw new Error('云端连接已变化，请关闭后重新打开管理窗口');
-    const config=result.config || DIY_SHARE_DEFAULT_CONFIG;
-    if(!config || !Array.isArray(config.items))throw new Error('云端DIY配置格式不正确，请部署配套新版云函数');
-    session.draft=diyShareManagerValidate(config);session.revision=result.revision ?? null;session.ready=true;
-    session.titleInput.value=session.draft.title;session.titleInput.disabled=false;session.add.disabled=false;session.save.disabled=false;
-    diyShareManagerRenderItems(session);
-    session.status.textContent=result.config?'已读取云端配置。保存后成员可点击“重新拉取”立即更新；否则在次日首次打开时更新。':'云端尚无配置，已填入当前内置分享内容；点击“保存到云端”后生效。';
+    if(result.config!==null && typeof result.revision!=='string')throw new Error('云端未返回分享配置版本，请重新打开管理窗口');
+    const config=diyShareManagerValidate(result.config===null?DIY_SHARE_DEFAULT_CONFIG:result.config);
+    diyShareManagerPopulate(session,config);
+    session.revision=result.revision ?? null;session.ready=true;
+    diyShareManagerControls(session);
+    session.status.textContent=result.config?'保存时会同时更新两页。旧版插件只显示 DIY 分享。':'云端尚无配置，已填入内置 DIY 条目。保存后两页同时生效。';
   }catch(error){if(diyShareManagerSession===session)session.status.textContent=feedbackZh(error.message || String(error));}
 }
 async function saveDiyShareManager() {
@@ -11600,19 +11693,25 @@ async function saveDiyShareManager() {
   if(!session?.ready || session.saving)return false;
   try{
     if(!isGuildLeader() || !state.isShared || session.connection!==diyShareManagerConnection())throw new Error('管理员权限或云端连接已变化，请关闭后重新打开管理窗口');
-    diyShareManagerCapture(session);const config=diyShareManagerValidate(session.draft);
-    session.saving=true;session.save.disabled=true;session.add.disabled=true;session.titleInput.disabled=true;diyShareManagerRenderItems(session);session.status.textContent='正在保存到云端…';
+    const config=diyShareManagerCapture(session);
+    session.saving=true;diyShareManagerControls(session);session.status.textContent='正在保存两页分享配置…';
     const secret=await guildWebAdminPassword();
     if(diyShareManagerSession!==session)return false;
-    if(session.connection!==diyShareManagerConnection())throw new Error('云端连接已变化，本次未提交，请重新打开管理窗口');
+    if(!isGuildLeader() || !state.isShared || session.connection!==diyShareManagerConnection())throw new Error('管理员权限或云端连接已变化，本次未提交，请重新打开管理窗口');
     const result=await session.client.call({action:'diy-share-put',config,baseRevision:session.revision},{Authorization:'Bearer '+secret});
     if(diyShareManagerSession!==session)return true;
     if(!result.config || typeof result.revision!=='string')throw new Error('云端未返回配置保存回执，请部署配套新版云函数后重新打开核对');
-    session.draft=diyShareManagerValidate(result.config);session.revision=result.revision;session.titleInput.value=session.draft.title;
-    session.status.textContent='已保存到云端。成员点击“重新拉取”可立即更新，否则次日首次打开DIY窗口时更新。';
+    const saved=diyShareManagerValidate(result.config);
+    if(JSON.stringify(saved)!==JSON.stringify(config))throw new Error('云端回执与提交内容不一致，两页输入已保留。请核对云函数版本和云端配置。');
+    diyShareManagerPopulate(session,saved);session.revision=result.revision;
+    session.status.textContent='两页已保存。成员可点击“重新拉取”立即更新，或在北京时间次日首次打开时更新。';
     return true;
-  }catch(error){if(diyShareManagerSession===session)session.status.textContent=error.status===409?'云端配置已被其他页面更新，当前输入已保留。请先复制需要保留的内容，关闭后重新打开核对。':feedbackZh(error.message || String(error));return false;}
-  finally{if(diyShareManagerSession===session){session.saving=false;session.save.disabled=false;session.add.disabled=false;session.titleInput.disabled=false;diyShareManagerRenderItems(session);}}
+  }catch(error){
+    if(diyShareManagerSession===session)session.status.textContent=error.status===409?'云端配置已被其他页面更新，两页输入已保留。请先复制需要保留的内容，关闭后重新打开核对。':feedbackZh(error.message || String(error));
+    return false;
+  }finally{
+    if(diyShareManagerSession===session){session.saving=false;diyShareManagerControls(session);}
+  }
 }
 
 // END DIY SHARE MANAGER
