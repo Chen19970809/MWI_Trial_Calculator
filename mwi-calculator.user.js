@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.2
+// @version      0.2.3
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -319,7 +319,7 @@
             }
             return owned;
         }
-        // 强化拥有明细，如 "+2*1、+5*1"；无强化库存时返回空串。
+        // 强化明细与预设共用格式，无强化库存时返回空串。
         getEnhancedOwnedDetail() {
             return MWI_Calculator_ItemsMap.getEnhancedOwnedDetail(this.itemHrid);
         }
@@ -465,6 +465,338 @@
             this.chestRowElement?.remove();
             this.chestRowElement = null;
             this.chestRowSpan = null;
+        }
+    }
+    // 开关按角色保存在本地，时长和排名仅缓存在当前面板。
+    class MWI_Calculator_ShortageClock {
+        static categories = new Set([
+            '/item_categories/labyrinth', '/item_categories/food', '/item_categories/tea',
+            '/item_categories/coffee', '/item_categories/drink', '/item_categories/equipment',
+            '/item_categories/talisman', '/item_categories/materials', '/item_categories/resource',
+        ]);
+        static rankSymbols = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿';
+        // 同一物品作为独立行或多个配方的原料时，共用按实际缺口估算的单步时长。
+        static steps = new WeakMap();
+        constructor(details, summary, categoryName) {
+            this.details = details;
+            this.summary = summary;
+            this.items = [];
+            this.count = 0;
+            this.cache = null;
+            this.ordered = [];
+            this.zh = MWI_Calculator_I18n.isChinese();
+            summary.style.position = 'relative';
+            summary.style.paddingRight = '29px';
+            const button = this.button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'mwi-shortage-clock';
+            button.setAttribute('aria-pressed', 'false');
+            button.title = this.zh ? '时长排列' : 'Sort by duration';
+            button.setAttribute('aria-label', categoryName + (this.zh ? '时长排列' : ' time sorting'));
+            button.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+                + '<circle cx="12" cy="12" r="9.25"/><path d="M12 6.5V12l4 2.5"/></svg>';
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!MWI_Calculator_Calculator.isPanelVisible()) return;
+                if (this.cache) {
+                    this.disable();
+                } else {
+                    this.enable();
+                    details.open = true;
+                }
+                MWI_Calculator_Calculator.saveShortageClocks();
+                MWI_Calculator_ShortageClock.refreshAll();
+            });
+            summary.appendChild(button);
+            details.addEventListener('toggle', () => {
+                if (this.cache && details.open) MWI_Calculator_ShortageClock.refreshAll();
+            });
+        }
+        enable() {
+            this.cache ??= new Map();
+            this.button.setAttribute('aria-pressed', 'true');
+        }
+        disable() {
+            if (!this.cache) return;
+            for (const entry of this.cache.values()) entry.overlay.remove();
+            this.cache = null;
+            this.ordered = [];
+            this.queuedActions = null;
+            MWI_Calculator_ShortageClock.ranksDirty = true;
+            if (![...MWI_Calculator_Calculator.shortageClocks.values()].some(clock => clock.cache)) {
+                MWI_Calculator_ShortageClock.steps = new WeakMap();
+            }
+            this.button.setAttribute('aria-pressed', 'false');
+            // 包括暂时没有缺口的行，避免它们再次出现时位置错乱。
+            this.placeRows(this.items);
+        }
+        placeRows(items) {
+            let previous = this.summary;
+            const place = node => {
+                if (previous.nextElementSibling !== node) previous.after(node);
+                previous = node;
+            };
+            for (const item of items) {
+                place(item.shortageDisplayElement);
+                if (item.chestRowElement) place(item.chestRowElement);
+            }
+        }
+        get expanded() {
+            return this.cache && this.details.open && this.details.parentElement?.open;
+        }
+        // characterActions 首项为当前行动，其余为等待项。暂停或无限次数的行动也算已添加。
+        static readQueue() {
+            const actions = MWI_Calculator.gameObject?.state?.characterActions;
+            const queued = new Set();
+            if (Array.isArray(actions)) {
+                for (const action of actions) {
+                    if (action?.actionHrid && !action.isDone) queued.add(action.actionHrid);
+                }
+            }
+            return queued;
+        }
+        // 先收齐本轮所有分类，再统一估时、编号。只折叠某个分类不改变它的开关和排名。
+        sync(items, count) {
+            this.items = items;
+            this.count = count;
+        }
+        static refreshAll({ queueOnly = false } = {}) {
+            const calculator = MWI_Calculator_Calculator;
+            const clocks = [...calculator.shortageClocks.values()].filter(clock => clock.cache);
+            if (!clocks.some(clock => clock.expanded) || !calculator.isPanelVisible()) return;
+            if (!queueOnly) {
+                for (const clock of clocks) {
+                    if (clock.updateTimes()) this.ranksDirty = true;
+                }
+            }
+            const cap = Number(MWI_Calculator.gameObject?.state?.characterInfo?.actionQueueCap);
+            const limit = Number.isInteger(cap) && cap > 0 ? cap : 0;
+            const rerank = this.ranksDirty || limit !== this.rankLimit;
+            if (rerank) {
+                this.rankAll(clocks, limit);
+                this.rankLimit = limit;
+                this.ranksDirty = false;
+            }
+            const queued = this.readQueue();
+            for (const clock of clocks) clock.syncQueue(queued, rerank);
+        }
+        static rankAll(clocks, limit) {
+            const entries = [];
+            let width = 8;
+            for (const clock of clocks) {
+                clock.ordered = [];
+                for (const entry of clock.cache.values()) {
+                    entries.push(entry);
+                    width = Math.max(width, entry.time.textContent.length);
+                }
+            }
+            // 只按备齐缺料再完成本步的时间排序。相同时保留原顺序，无法估时的条目排在最后。
+            entries.sort((a, b) => (a.sortSeconds ?? Infinity) - (b.sortSeconds ?? Infinity));
+            const sample = '0'.repeat(width - 6) + ':00:00';
+            const container = clocks[0].details.parentElement;
+            container.style.setProperty('--mwi-time-sample', '"' + sample + '"');
+            entries.forEach((entry, index) => {
+                entry.clock.ordered.push(entry);
+                const number = entry.seconds != null && index < limit ? index + 1 : 0;
+                if (entry.number === number) return;
+                entry.number = number;
+                const symbol = this.rankSymbols[index];
+                if (number && !symbol) entry.rank.dataset.rank = String(number);
+                else entry.rank.removeAttribute('data-rank');
+                entry.rank.textContent = number ? (symbol || '') + '：' : '';
+            });
+        }
+        syncQueue(queued, rerank) {
+            if (!rerank && this.queuedActions?.size === queued.size && [...queued].every(hrid => this.queuedActions.has(hrid))) return;
+            this.queuedActions = queued;
+            // 已入队只在自己的分类中置顶。两个分组内部均保持时长顺序，保留全局名次。
+            const first = [], rest = [];
+            let moved = rerank;
+            for (const entry of this.ordered) {
+                const inQueue = queued.has(entry.actionHrid);
+                if (entry.queued !== inQueue) {
+                    entry.queued = inQueue;
+                    entry.overlay.toggleAttribute('data-queued', inQueue);
+                    moved = true;
+                }
+                (inQueue ? first : rest).push(entry.item);
+            }
+            if (moved) this.placeRows(first.concat(rest));
+        }
+        static stepFor(item) {
+            if (!(item?.shortageCount > 0)) {
+                if (item) this.steps.delete(item);
+                return null;
+            }
+            const mode = MWI_Calculator_Calculator.materialPlanningMode;
+            const cached = this.steps.get(item);
+            if (cached && cached.quantity === item.shortageCount && (!cached.buffered || cached.mode === mode)) return cached;
+            const step = { quantity: item.shortageCount, mode, buffered: false };
+            try {
+                step.seconds = this.estimateSeconds(item, step);
+            } catch (error) {
+                step.seconds = null;
+                console.debug('[MWI_Calculator] 暂无动作时长', item.itemHrid, error);
+            }
+            this.steps.set(item, step);
+            return step;
+        }
+        static inputsChanged(entry) {
+            if (!entry.materials) return false;
+            const required = MWI_Calculator_Calculator.requiredItemsMap;
+            for (const [hrid, previous] of entry.materials) {
+                if (this.stepFor(required.get(hrid)) !== previous) return true;
+            }
+            return false;
+        }
+        static getSortSeconds(entry) {
+            entry.materials?.clear();
+            const { seconds, inputs } = entry.step;
+            if (seconds == null || !inputs?.length) return seconds;
+            const required = MWI_Calculator_Calculator.requiredItemsMap;
+            const materials = entry.materials ??= new Map();
+            let total = seconds;
+            // 使用整张清单扣除库存后的缺口。同一成品的多个分支共用材料时只加一次。
+            const include = list => {
+                for (const { itemHrid, count } of list) {
+                    if (!(count > 0) || itemHrid === entry.item.itemHrid || materials.has(itemHrid)) continue;
+                    const step = this.stepFor(required.get(itemHrid));
+                    // 记住已满足的输入，库存不足时才能更新排序；材料分类无需开启时钟。
+                    materials.set(itemHrid, step);
+                    if (!step) continue;
+                    total += step.seconds ?? 0;
+                    if (step.inputs?.length) include(step.inputs);
+                }
+            };
+            include(inputs);
+            return total;
+        }
+        updateTimes() {
+            const Clock = MWI_Calculator_ShortageClock;
+            const changed = item => {
+                const entry = this.cache.get(item);
+                return !entry || entry.step !== Clock.stepFor(item) || Clock.inputsChanged(entry);
+            };
+            if (this.count === this.cache.size && !this.items.some(item => item.shortageCount > 0 && changed(item))) return;
+            let needsRanking = this.count !== this.cache.size;
+            const active = this.items.filter(item => item.shortageCount > 0);
+            const next = new Map();
+            for (const item of active) {
+                let entry = this.cache.get(item);
+                if (changed(item)) {
+                    const previousSeconds = entry?.seconds;
+                    if (!entry) {
+                        const overlay = document.createElement('div');
+                        overlay.className = 'mwi-shortage-duration';
+                        const rank = document.createElement('b');
+                        const time = document.createElement('time');
+                        overlay.append(rank, time);
+                        item.shortageDisplayElement.appendChild(overlay);
+                        entry = { overlay, rank, time, item, clock: this };
+                    }
+                    entry.step = Clock.stepFor(item);
+                    entry.seconds = entry.step.seconds;
+                    entry.actionHrid = entry.step.actionHrid;
+                    const sortSeconds = Clock.getSortSeconds(entry);
+                    if (entry.sortSeconds !== sortSeconds) needsRanking = true;
+                    entry.sortSeconds = sortSeconds;
+                    // 材料变化只影响排序，不改动成品的单步时间或提示。
+                    if (entry.seconds !== previousSeconds) {
+                        needsRanking = true;
+                        entry.time.textContent = entry.seconds == null ? '--:--:--' : Clock.format(entry.seconds);
+                        entry.overlay.title = entry.seconds == null
+                            ? (this.zh ? '没有可估算的直接生产或采集动作' : 'No timed production or gathering action')
+                            : (this.zh ? '补齐当前缺口的预计时长，不含前置材料' : 'Time for this step, excluding ingredients');
+                    }
+                }
+                next.set(item, entry);
+            }
+            if (!needsRanking) return;
+            for (const [item, entry] of this.cache) {
+                if (!next.has(item)) {
+                    entry.overlay.remove();
+                    Clock.steps.delete(item);
+                }
+            }
+            this.cache = next;
+            return true;
+        }
+        static format(seconds) {
+            const total = Math.ceil(seconds);
+            const fields = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+            return fields.slice(total >= 3600 ? 0 : total >= 60 ? 1 : 2)
+                .map(value => String(value).padStart(2, '0')).join(':');
+        }
+        // 部分采集点与产物不同名。仅在需要时为该份客户端数据建立产物索引。
+        static findDirectAction(itemHrid) {
+            const actions = MWI_Calculator.initClientData?.actionDetailMap;
+            if (!actions) return null;
+            const known = MWI_Calculator_ActionDetailPlus.processableActionMap.get(itemHrid);
+            if (known && actions[known]) return known;
+            if (this.actionSource !== actions) {
+                const outputs = new Map();
+                for (const [hrid, action] of Object.entries(actions)) {
+                    if (!action?.baseTimeCost) continue;
+                    const gathering = /^\/actions\/(milking|foraging|woodcutting)\//.test(hrid);
+                    if (!gathering && !/^\/actions\/(cheesesmithing|crafting|tailoring|cooking|brewing)\//.test(hrid)) continue;
+                    const products = gathering ? action.dropTable : action.outputItems;
+                    for (const output of products || []) {
+                        if (!outputs.has(output.itemHrid) || !gathering) outputs.set(output.itemHrid, hrid);
+                    }
+                }
+                this.actionSource = actions;
+                this.actionByOutput = outputs;
+            }
+            return this.actionByOutput.get(itemHrid);
+        }
+        static estimateSeconds(item, entry) {
+            const plus = MWI_Calculator_ActionDetailPlus;
+            const calculator = MWI_Calculator_Calculator;
+            const { itemHrid, shortageCount } = item;
+            // 使用已经扣除库存的缺口，只取直接动作的产量，不递归展开 inputs。
+            const recipe = plus.tryGetRecipe(itemHrid);
+            entry.inputs = recipe?.inputs;
+            const actionHrid = recipe?.actionHrid || this.findDirectAction(itemHrid);
+            entry.actionHrid = actionHrid; // 只匹配这个直接行动，不把输入材料标为已排队。
+            const action = actionHrid && plus.getActionDetail(actionHrid);
+            const baseSeconds = action?.baseTimeCost / 1e9;
+            if (!Number.isFinite(baseSeconds) || baseSeconds <= 0) return null;
+            let actions;
+            if (recipe?.actionHrid) {
+                entry.buffered = recipe.outputStdDev > 0;
+                actions = calculator.getProductionActionCount(recipe, shortageCount);
+            } else {
+                const outputs = plus.calculateActionDetail(actionHrid).outputItems;
+                const amount = outputs.find(output => output.itemHrid === itemHrid)?.count;
+                if (!(amount > 0)) return null;
+                if (/^\/actions\/(milking|foraging|woodcutting)\//.test(actionHrid)) {
+                    actions = calculator.getRequiredTrials999(amount, shortageCount);
+                } else {
+                    const stats = plus.getProductionOutputStats(actionHrid, itemHrid, amount);
+                    entry.buffered = stats.outputStdDev > 0;
+                    actions = calculator.getProductionActionCount(stats, shortageCount);
+                }
+            }
+            const ratios = new Map();
+            const boosts = plus.getActionBoosts(actionHrid, action.type, ratios);
+            const speed = (boosts.get('/buff_types/action_speed') || 0) + (ratios.get('/buff_types/action_speed') || 0);
+            let efficiency = 1 + (boosts.get('/buff_types/efficiency') || 0);
+            const requirement = action.levelRequirement;
+            if (requirement?.skillHrid && Number.isFinite(requirement.level)) {
+                const skill = requirement.skillHrid;
+                const level = MWI_Calculator.gameObject?.state?.characterSkillMap?.get?.(skill)?.level
+                    ?? plus.getCharacterSkillLevel(skill);
+                if (Number.isFinite(level)) {
+                    const buff = '/buff_types/' + skill.split('/').pop() + '_level';
+                    const effective = level * (1 + (ratios.get(buff) || 0)) + (boosts.get(buff) || 0);
+                    efficiency += Math.max(0, effective - requirement.level - (boosts.get('/buff_types/action_level') || 0)) / 100;
+                }
+            }
+            if (!(speed > -1 && efficiency > 0 && actions > 0)) return null;
+            const cycle = Math.max(3, baseSeconds / (1 + speed));
+            const seconds = Math.ceil(actions / efficiency) * cycle;
+            return Number.isFinite(seconds) ? seconds : null;
         }
     }
     // 网络剪切板只传计算器配置，不传游戏登录信息、背包或请求凭据。
@@ -808,6 +1140,7 @@
         }
     }
     class MWI_Calculator_Calculator {
+        static shortageClocks = new Map();
         // 清单与已加载角色绑定；禁止使用 undefined/null 存储键。
         static normalizeCharacterID(id) {
             if (typeof id !== 'string' && typeof id !== 'number') return null;
@@ -835,9 +1168,15 @@
         static resetCharacterView() {
             clearTimeout(this.renderTimeout);
             this.renderTimeout = null;
+            clearTimeout(this.queueDisplayTimer);
             clearInterval(this.marketAutoFillTimer);
             this.marketAutoFillTimer = null;
             this.marketAutoFillTarget = null;
+            for (const clock of this.shortageClocks.values()) {
+                clock.items = [];
+                clock.count = 0;
+                clock.disable();
+            }
             this.targetItemsMap.forEach(item => item.removeDisplayElement());
             this.requiredItemsMap.forEach(item => item.removeDisplayElement());
             this.targetItemsMap.clear();
@@ -945,6 +1284,31 @@
                 console.warn('[MWI_Calculator] 旧键名兼容处理失败', error);
             }
             return ownPrefix;
+        }
+        // 仅在手动切换时保存分类 ID。与折叠状态、清单导入和云端配置分开。
+        static saveShortageClocks() {
+            if (!this.canUseCharacterData()) return;
+            try {
+                const key = this.getStorageKey().replace('TargetItems', 'ShortageClocks');
+                const enabled = [];
+                for (const [category, clock] of this.shortageClocks) {
+                    if (clock.cache) enabled.push(category);
+                }
+                GM_setValue(key, JSON.stringify(enabled));
+            } catch (error) {
+                console.warn('[MWI_Calculator] 保存时钟开关失败', error);
+            }
+        }
+        static restoreShortageClocks() {
+            try {
+                const key = this.getStorageKey().replace('TargetItems', 'ShortageClocks');
+                const enabled = JSON.parse(GM_getValue(key, '[]'));
+                if (!Array.isArray(enabled)) return;
+                // 角色重置后所有时钟默认关闭，仅恢复开关，保留折叠状态，等面板可见再估时。
+                for (const category of enabled) this.shortageClocks.get(category)?.enable();
+            } catch (error) {
+                console.warn('[MWI_Calculator] 恢复时钟开关失败', error);
+            }
         }
         // 保存所有 details 元素的 open 状态
         static saveDetailsOpenState() {
@@ -1061,6 +1425,7 @@
                     else this.targetItemCategoryMap.set(category.categoryHrid, new TargetItemCategory(category.categoryHrid, enabled));
                 }
                 this.restoreDetailsOpenState(storageKey.replace('TargetItems', 'DetailsOpenState'));
+                this.restoreShortageClocks();
                 this.loadPresets();
                 this.loadAppliedPresets();
                 this.refreshPresetOptions();
@@ -1410,10 +1775,19 @@
                 && !document.hidden && this.tabPanel.getClientRects().length
                 && getComputedStyle(this.tabPanel).visibility !== 'hidden');
         }
+        static scheduleQueueDisplay() {
+            if (![...this.shortageClocks.values()].some(clock => clock.expanded && clock.count)) return;
+            // 等游戏写入新队列后合并刷新。队列变更不重新估时，容量变化才更新编号。
+            clearTimeout(this.queueDisplayTimer);
+            this.queueDisplayTimer = setTimeout(() => {
+                MWI_Calculator_ShortageClock.refreshAll({ queueOnly: true });
+            }, 40);
+        }
         static suspendPanelWork() {
             this.renderDirty = true;
             clearTimeout(this.renderTimeout);
             this.renderTimeout = null;
+            clearTimeout(this.queueDisplayTimer);
             clearInterval(this.marketAutoFillTimer);
             this.marketAutoFillTimer = null;
             this.marketAutoFillObserver?.disconnect();
@@ -1684,6 +2058,48 @@
                 #mwi-calculator-panel .mwi-calculator-layout { min-width:0; }
                 #mwi-calculator-panel .mwi-calculator-layout > div { min-width:0; box-sizing:border-box; }
                 #mwi-calculator-panel input, #mwi-calculator-panel select { min-width:0; max-width:100%; box-sizing:border-box; }
+                /* 时钟只作用于右侧缺口分类。 */
+                #mwi-calculator-panel .mwi-shortage-clock {
+                    position:absolute; right:2px; top:50%; transform:translateY(-50%);
+                    display:inline-flex; align-items:center; justify-content:center;
+                    box-sizing:border-box; width:23px; height:20px; border:0; border-radius:4px;
+                    margin:0; padding:0; background:transparent; color:#d6defb; cursor:pointer;
+                }
+                #mwi-calculator-panel .mwi-shortage-clock svg { width:16px; height:16px; pointer-events:none; }
+                #mwi-calculator-panel .mwi-shortage-clock:hover { background:#545c84; color:#fff; }
+                #mwi-calculator-panel .mwi-shortage-clock[aria-pressed="true"] { background:transparent; color:#30ED4C; }
+                #mwi-calculator-panel .mwi-shortage-clock[aria-pressed="true"] svg { stroke-width:2.25; }
+                #mwi-calculator-panel .mwi-shortage-clock[aria-pressed="true"] circle { fill:currentColor; fill-opacity:0.16; }
+                /* 时间贴在原行背景右下方，不参与排版。只上移文字，图标和跳转按钮的点击区域保持原位。 */
+                #mwi-calculator-panel .Toolkit_Calculator_Container:has(> .mwi-shortage-duration) {
+                    position:relative; isolation:isolate;
+                }
+                #mwi-calculator-panel .Toolkit_Calculator_Container:has(> .mwi-shortage-duration) > button > div > span,
+                #mwi-calculator-panel .Toolkit_Calculator_Container:has(> .mwi-shortage-duration) > div > span {
+                    position:relative; bottom:5px;
+                }
+                #mwi-calculator-panel .mwi-shortage-duration {
+                    position:absolute; z-index:-1; right:3px; bottom:0; pointer-events:none; user-select:none;
+                    display:grid; align-items:center; white-space:nowrap; font:700 12px/12px Arial,sans-serif;
+                    font-variant-numeric:tabular-nums; color:#FFEC99; text-shadow:none;
+                }
+                #mwi-calculator-panel .mwi-shortage-duration[data-queued] {
+                    color:#75F989;
+                }
+                /* 隐形的完整时间撑住第二列。缩短的时间靠右，圈号与冒号保持对齐。 */
+                #mwi-calculator-panel .mwi-shortage-duration::after {
+                    grid-area:1/2; visibility:hidden; content:var(--mwi-time-sample, "00:00:00");
+                }
+                #mwi-calculator-panel .mwi-shortage-duration > time {
+                    grid-area:1/2; justify-self:end; font:inherit; color:inherit;
+                }
+                #mwi-calculator-panel .mwi-shortage-duration > b {
+                    grid-area:1/1; display:flex; align-items:center; font:inherit; color:inherit;
+                }
+                #mwi-calculator-panel .mwi-shortage-duration > b[data-rank]::before {
+                    content:attr(data-rank); text-align:center; font:700 9px/10px Arial,sans-serif;
+                    min-width:10px; padding:0 1px; border:1px solid currentColor; border-radius:50%;
+                }
                 /* 使用浏览器的顶层选择器。只在展开选项时延迟显示说明，移开即隐藏。 */
                 #mwi-calculator-panel .mwi-preset-mode,
                 #mwi-calculator-panel .mwi-preset-mode::picker(select) { appearance:base-select !important; }
@@ -2081,6 +2497,13 @@
         }
         // 创建物品分类区域
         static createItemDetailsMap(container, ItemDetailsMap) {
+            const shortages = ItemDetailsMap === this.shortageItemDetailsMap;
+            if (shortages) {
+                this.shortageClocks.clear();
+                container.addEventListener('toggle', () => {
+                    if (container.open) MWI_Calculator_ShortageClock.refreshAll();
+                });
+            }
             MWI_Calculator_Calculator.itemCategoryList.forEach(categoryHrid => {
                 const categoryName = MWI_Calculator_I18n.getName(categoryHrid, 'itemCategoryNames');
                 const onClear = ItemDetailsMap === this.targetItemDetailsMap
@@ -2088,9 +2511,12 @@
                 // MAX 仅出现在开箱虚拟物品所属的分类（如战利品）；按分类归属判断，不依赖清单加载时机
                 const onMax = (onClear && categoryHrid === this.getChestOpenCategoryHrid())
                     ? () => this.fillTargetItemsMaxByCategory(categoryHrid) : null;
-                const { details } = MWI_Calculator_UI.createCategory(
+                const { details, summary } = MWI_Calculator_UI.createCategory(
                     categoryName, () => this.saveDetailsOpenState(), onClear, onMax
                 );
+                if (shortages && MWI_Calculator_ShortageClock.categories.has(categoryHrid)) {
+                    this.shortageClocks.set(categoryHrid, new MWI_Calculator_ShortageClock(details, summary, categoryName));
+                }
                 container.appendChild(details);
                 ItemDetailsMap.set(categoryHrid, details);
             });
@@ -2673,7 +3099,7 @@
                 return false;
             }
         }
-        // 预设行拥有数文本：与目标行同口径（含强化库存及 +N*数量 明细）。
+        // 预设行与普通目标行使用相同的拥有数和强化明细。
         static formatPresetOwnedText(itemHrid, owned = MWI_Calculator_ItemsMap.getTotalOwnedCount(itemHrid)) {
             const detail = MWI_Calculator_ItemsMap.getEnhancedOwnedDetail(itemHrid);
             return detail ? `${owned}(${detail})` : String(owned);
@@ -4258,7 +4684,8 @@
                 let lastRequiredElement = requiredDetails.querySelector('summary');
                 let shortageItemCount = 0;
                 let requiredItemCount = 0;
-                (requiredGroups.get(categoryHrid) || []).forEach(requiredItem => {
+                const categoryItems = requiredGroups.get(categoryHrid) || [];
+                categoryItems.forEach(requiredItem => {
                     if (!requiredItem.shortageDisplayElement) {
                         MWI_Calculator_Calculator.createShortageItemDisplayElement(requiredItem);
                         lastShortageElement.insertAdjacentElement('afterend', requiredItem.shortageDisplayElement);
@@ -4275,9 +4702,11 @@
                     shortageItemCount += requiredItem.shortageCount > 0 ? 1 : 0;
                     requiredItemCount++;
                 });
+                this.shortageClocks.get(categoryHrid)?.sync(categoryItems, shortageItemCount);
                 if (shortageDetails.hidden !== (shortageItemCount === 0)) shortageDetails.hidden = shortageItemCount === 0;
                 if (requiredDetails.hidden !== (requiredItemCount === 0)) requiredDetails.hidden = requiredItemCount === 0;
             });
+            MWI_Calculator_ShortageClock.refreshAll();
         }
         // 代币缺口下方显示待开箱和缺少的宝箱数量。
         // 返回缺口清单中新的尾行元素（宝箱行或原代币行），保证后续缺口行插在其后。
@@ -6060,7 +6489,7 @@
                         if (matching)
                             outputCount = matching.count || 1;
                     }
-                    return { inputs: inputItems,
+                    return { actionHrid, inputs: inputItems,
                         ...MWI_Calculator_ActionDetailPlus.getProductionOutputStats(actionHrid, itemHrid, outputCount) };
                 }
             }
@@ -6079,14 +6508,18 @@
                 minimumOutputCount: Number.isFinite(baseOutput) && baseOutput > 0 ? baseOutput : 0 };
         }
         // 与游戏动作面板一致，合并技能和具体动作的加成。缺少该项时才使用旧版估算。
-        static getActionBoosts(actionHrid, actionTypeHrid) {
+        static getActionBoosts(actionHrid, actionTypeHrid, ratios = null) {
             const state = MWI_Calculator.gameObject?.state;
             const boosts = new Map();
             for (const buffs of [state?.skillingActionTypeBuffsDict?.[actionTypeHrid],
                                  state?.skillingActionHridBuffsDict?.[actionHrid]]) {
                 if (!Array.isArray(buffs)) continue;
                 for (const buff of buffs) {
-                    if (!buff?.typeHrid || !Number.isFinite(buff.flatBoost)) continue;
+                    if (!buff?.typeHrid) continue;
+                    if (ratios && Number.isFinite(buff.ratioBoost)) {
+                        ratios.set(buff.typeHrid, (ratios.get(buff.typeHrid) || 0) + buff.ratioBoost);
+                    }
+                    if (!Number.isFinite(buff.flatBoost)) continue;
                     boosts.set(buff.typeHrid, (boosts.get(buff.typeHrid) || 0) + buff.flatBoost);
                 }
             }
@@ -6633,15 +7066,16 @@
             }
             return owned;
         }
-        // 强化拥有明细，如 "+2*1、+5*1"；无强化库存时返回空串。
+        // 总共只有一件时省略 *1，多件按强化等级从高到低列出各档数量。
         static getEnhancedOwnedDetail(itemHrid) {
             const levels = this.map.get(itemHrid);
             if (!levels) return '';
-            const parts = [];
-            for (const [level, count] of [...levels].sort(([a], [b]) => a - b)) {
-                if (level > 0 && count > 0) parts.push(`+${level}*${count}`);
+            const enhanced = [...levels].filter(([level, count]) => level > 0 && count > 0);
+            if (enhanced.length === 1 && enhanced[0][1] === 1 && !levels.get(0)) {
+                return '+' + enhanced[0][0];
             }
-            return parts.join('、');
+            return enhanced.sort(([a], [b]) => b - a)
+                .map(([level, count]) => `+${level}*${count}`).join('、');
         }
         static getEnhancedInventoryMap() {
             const result = new Map();
@@ -6655,7 +7089,7 @@
             return this.locationItems?.get(itemHrid)?.get('/item_locations/inventory')?.get(level) || 0;
         }
         static isMaterialLocation(location) {
-            return location === '/item_locations/inventory' || /^\/item_locations\/(two_hand|main_hand|off_hand|back|head|body|legs|hands|feet|pouch|neck|earrings|ring|charm|trinket|milking_tool|foraging_tool|woodcutting_tool|cheesesmithing_tool|crafting_tool|tailoring_tool|cooking_tool|brewing_tool|alchemy_tool|enhancing_tool)$/.test(location);
+            return location === '/item_locations/inventory' || /^\/item_locations\/(two_hand|main_hand|off_hand|back|head|body|legs|hands|feet|pouch|belt|neck|earrings|ring|charm|trinket|milking_tool|foraging_tool|woodcutting_tool|cheesesmithing_tool|crafting_tool|tailoring_tool|cooking_tool|brewing_tool|alchemy_tool|enhancing_tool)$/.test(location);
         }
         // 获取所有物品数量
         static getInventoryMap() {
@@ -6826,6 +7260,11 @@
                     MWI_Calculator_Calculator.scheduleCharmShortageUpdate();
                 }
                 return;
+            }
+            // 纯队列变更通常不带背包增量，不解析载荷，也不触发缺口重算。
+            if (!suspended && (message.includes('"actions_updated"') || message.includes('"action_completed"')
+                || message.includes('"actionQueueCap"'))) {
+                MWI_Calculator_Calculator.scheduleQueueDisplay();
             }
             if (!isInit && !message.includes('endCharacterItems')) return;
             try {
