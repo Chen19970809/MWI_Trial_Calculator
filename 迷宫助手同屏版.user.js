@@ -2,7 +2,7 @@
 // @name         迷宫助手-同屏版
 // @description  银河奶牛迷宫助手：规划迷宫路线，估算房间胜率与通关耗时，提供推荐等级。
 // @namespace    https://www.milkywayidle.com/
-// @version      0.0.1
+// @version      0.0.2
 // @author       dakonglong, 柆雨
 // @license      MIT
 // @match        https://www.milkywayidle.com/*
@@ -15667,13 +15667,8 @@ SOFTWARE.
       return ctx.getLabyrinthUpgradeLevels();
     };
 
-    ctx.normalizeChance = function normalizeChance(value) {
-      const n = ctx.finiteNumber(value, 0);
-      if (n > 1 && n <= 100) {
-        return ctx.clamp01(n / 100);
-      }
-      return ctx.clamp01(n);
-    };
+    // Native room progress carries ratios. A capped buff above 1 is not a percentage.
+    ctx.normalizeChance = ctx.clamp01;
 
     ctx.nowIsoString = function nowIsoString(timestamp = Date.now()) {
       try {
@@ -16090,7 +16085,7 @@ SOFTWARE.
         } else if (buff.typeHrid === "/buff_types/skilling_experience") {
           metrics.experienceBonus += amount;
           metrics.skillingExperienceBonus += amount;
-        } else if (buff.typeHrid === skillExperienceType) {
+        } else if (buff.typeHrid === skillExperienceType || buff.typeHrid === "/buff_types/action_experience") {
           metrics.experienceBonus += amount;
           metrics.skillExperienceBonus += amount;
         } else if (ctx.isDoubleProgressBuffApplicable(skillId, buff.typeHrid)) {
@@ -18273,6 +18268,13 @@ SOFTWARE.
       };
     };
 
+    // Challenge success modifies the per-action probability, not the target room clear rate.
+    const challengeRate = (levelBonus, successBonus, upgrade = 0) =>
+      ctx.skillingSuccessChance(0.70 * (1 + levelBonus + successBonus + upgrade));
+    const enhancingSpeed = (speed, delta) => speed + Math.max(0, delta) * 0.01;
+    ctx.getSkillingActionMs = (baseSeconds, speed) =>
+      Math.max(1, Math.floor(baseSeconds * 1000 / Math.max(0.05, 1 + speed)));
+
     // Build and cache a full 1..maxLevel exact lookup table for a normalized skilling profile (~0.3ms/skill).
     ctx.getOrBuildSkillingCurve = function getOrBuildSkillingCurve(profile, requestedMaxLevel = 300) {
       if (!profile || !profile.coreProfileKey) return null;
@@ -18295,20 +18297,26 @@ SOFTWARE.
 
       const { isEnhancing, effectiveSkillLevel, successBonus, doubleChance, attempts, progressPerSuccess } = profile;
       let prevP = NaN;
+      let prevAttempts = -1;
       let prevUnits = -1;
       let prevStats = null;
 
       for (let lv = startLevel; lv <= targetMax; lv += 1) {
         const levelDelta = effectiveSkillLevel - lv;
         const levelBonus = levelDelta >= 0 ? levelDelta * 0.005 : levelDelta * 0.01;
-        const successChance = ctx.skillingSuccessChance(0.8 * (1 + levelBonus + successBonus));
+        const successChance = challengeRate(levelBonus, successBonus);
         let stats;
         if (isEnhancing) {
           const targetEnh = ctx.getEnhancingTargetLevelByRoomLevel(lv);
-          if (successChance === prevP && targetEnh === prevUnits && prevStats) {
+          const roomAttempts = levelDelta > 0
+            ? Math.floor(ctx.ROOM_DURATION_SECONDS * 1000 / ctx.getSkillingActionMs(
+              profile.baseActionSeconds, enhancingSpeed(profile.actionSpeedBonus, levelDelta)))
+            : attempts;
+          if (successChance === prevP && targetEnh === prevUnits && roomAttempts === prevAttempts && prevStats) {
             stats = prevStats;
           } else {
-            stats = ctx.solveEnhancingClearStats(attempts, successChance, doubleChance, targetEnh, 0);
+            stats = ctx.solveEnhancingClearStats(roomAttempts, successChance, doubleChance, targetEnh, 0);
+            prevAttempts = roomAttempts;
             prevP = successChance;
             prevUnits = targetEnh;
             prevStats = stats;
@@ -18468,8 +18476,6 @@ SOFTWARE.
       let doubleChance;
       let effectiveSkillLevel;
       let baseActionSeconds;
-      let actionSeconds;
-      let attempts;
       let experienceMultiplier;
 
       if (profile) {
@@ -18491,8 +18497,6 @@ SOFTWARE.
         doubleChance = profile.doubleChance;
         effectiveSkillLevel = profile.effectiveSkillLevel;
         baseActionSeconds = profile.baseActionSeconds;
-        actionSeconds = profile.actionSeconds;
-        attempts = profile.attempts;
         experienceMultiplier = profile.experienceMultiplier;
       } else {
         skillId = ctx.skillHridToSkillId(room.skillHrid);
@@ -18536,7 +18540,7 @@ SOFTWARE.
         skillLevelBonus = combinedMetrics.skillLevelBonus;
         efficiencyBonus = combinedMetrics.efficiencyBonus;
         actionSpeedBonus = combinedMetrics.actionSpeedBonus;
-        successBonus = combinedMetrics.successBonus;
+        successBonus = combinedMetrics.successBonus + roomLoadout.challengeSuccess;
         experienceBonusDetail = ctx.computeSkillingExperienceBonusForRoom(
           state,
           skillId,
@@ -18547,17 +18551,20 @@ SOFTWARE.
           labyrinthExperienceBonus
         );
         experienceBonus = ctx.finiteNumber(experienceBonusDetail?.totalBonus, 0);
-        doubleChance = ctx.clamp01(combinedMetrics.crateDoubleProgressBonus + combinedMetrics.gatheringBonus);
+        doubleChance = ctx.clamp01(combinedMetrics.crateDoubleProgressBonus +
+          combinedMetrics.gatheringBonus + roomLoadout.challengeDouble);
         effectiveSkillLevel = baseSkillLevel + skillLevelBonus;
         baseActionSeconds = isEnhancingRoom ? ctx.BASE_ENHANCING_ACTION_SECONDS : ctx.BASE_ACTION_SECONDS;
-        actionSeconds = baseActionSeconds / Math.max(0.05, 1 + actionSpeedBonus);
-        attempts = Math.max(1, Math.floor(ctx.ROOM_DURATION_SECONDS / actionSeconds));
         experienceMultiplier = Math.max(0, ctx.finiteNumber(experienceBonusDetail?.multiplier, 1));
       }
 
       const levelDelta = effectiveSkillLevel - roomLevel;
       const levelBonus = levelDelta >= 0 ? levelDelta * 0.005 : levelDelta * 0.01;
-      const successChance = ctx.skillingSuccessChance(0.8 * (1 + levelBonus + successBonus));
+      const successChance = challengeRate(levelBonus, successBonus);
+      const roomSpeed = isEnhancingRoom ? enhancingSpeed(actionSpeedBonus, levelDelta) : actionSpeedBonus;
+      const actionMs = ctx.getSkillingActionMs(baseActionSeconds, roomSpeed);
+      const actionSeconds = actionMs / 1000;
+      const attempts = Math.floor(ctx.ROOM_DURATION_SECONDS * 1000 / actionMs);
       const rewardPreview = options.summaryOnly ? null : ctx.createRoomRewardPreview(state, room);
 
       const baseExperiencePerRoom = Math.max(0, roomLevel * 50);
@@ -18565,7 +18572,7 @@ SOFTWARE.
       const experiencePerAction = attempts > 0 ? Math.max(0, experiencePerRoom / attempts) : experiencePerRoom;
       const speedDeltaForOneMoreAttempt = ctx.computeActionSpeedDeltaForOneMoreAttempt(
         baseActionSeconds,
-        actionSpeedBonus,
+        roomSpeed,
         attempts
       );
 
@@ -18587,7 +18594,7 @@ SOFTWARE.
             });
       const summary = () => ({ clearChance: clearStats.clearChance, experiencePerHour: upgradeRate(clearStats) });
       const nextSpeedActionSeconds = Number.isFinite(speedDeltaForOneMoreAttempt)
-        ? baseActionSeconds / Math.max(0.05, 1 + actionSpeedBonus + speedDeltaForOneMoreAttempt)
+        ? ctx.getSkillingActionMs(baseActionSeconds, roomSpeed + speedDeltaForOneMoreAttempt) / 1000
         : actionSeconds;
 
       const integerRoomLevel = Number.isInteger(roomLevel) && roomLevel >= 1 ? roomLevel : 0;
@@ -18607,9 +18614,10 @@ SOFTWARE.
         if (options.summaryOnly) return summary();
         const nextLevelDelta = effectiveSkillLevel + 1 - roomLevel;
         const nextLevelBonus = nextLevelDelta >= 0 ? nextLevelDelta * 0.005 : nextLevelDelta * 0.01;
+        const nextLevelMs = ctx.getSkillingActionMs(baseActionSeconds, enhancingSpeed(actionSpeedBonus, nextLevelDelta));
         const nextLevelClearStats = ctx.computeEnhancingClearStats({
-          attempts,
-          successChance: ctx.skillingSuccessChance(0.8 * (1 + nextLevelBonus + successBonus)),
+          attempts: Math.floor(ctx.ROOM_DURATION_SECONDS * 1000 / nextLevelMs),
+          successChance: challengeRate(nextLevelBonus, successBonus),
           doubleChance,
           targetLevel: targetEnhLevel,
           startLevel: 0
@@ -18631,9 +18639,7 @@ SOFTWARE.
           skillingSuccessUpgradeLevel < ctx.LABYRINTH_STAT_UPGRADE_MAX_LEVEL
             ? ctx.computeEnhancingClearStats({
                 attempts,
-                successChance: ctx.skillingSuccessChance(
-                  0.8 * (1 + levelBonus + successBonus + ctx.LABYRINTH_UPGRADE_SKILLING_SUCCESS_STEP_RATIO)
-                ),
+                successChance: challengeRate(levelBonus, successBonus, ctx.LABYRINTH_UPGRADE_SKILLING_SUCCESS_STEP_RATIO),
                 doubleChance,
                 targetLevel: targetEnhLevel,
                 startLevel: 0
@@ -18663,7 +18669,7 @@ SOFTWARE.
           speedDeltaForOneMoreAttempt,
           speedTierClearChance:
             speedTierClearStats === null ? null : ctx.clamp01(ctx.finiteNumber(speedTierClearStats.clearChance, 0)),
-          nextLevelExperiencePerHour: upgradeRate(nextLevelClearStats),
+          nextLevelExperiencePerHour: upgradeRate(nextLevelClearStats, nextLevelMs / 1000),
           speedTierExperiencePerHour: upgradeRate(speedTierClearStats, nextSpeedActionSeconds),
           nextSkillingSuccessExperiencePerHour: upgradeRate(nextSkillingSuccessClearStats),
           nextSkillingDoubleProgressExperiencePerHour: upgradeRate(nextSkillingDoubleProgressClearStats),
@@ -18713,7 +18719,7 @@ SOFTWARE.
         const nextLevelEffectiveSkillLevel = effectiveSkillLevel + 1;
         const nextLevelDelta = nextLevelEffectiveSkillLevel - roomLevel;
         const nextLevelBonus = nextLevelDelta >= 0 ? nextLevelDelta * 0.005 : nextLevelDelta * 0.01;
-        const nextLevelSuccessChance = ctx.skillingSuccessChance(0.8 * (1 + nextLevelBonus + successBonus));
+        const nextLevelSuccessChance = challengeRate(nextLevelBonus, successBonus);
         const nextLevelClearStats = ctx.computeNonEnhancingClearStats({
           attempts,
           successChance: nextLevelSuccessChance,
@@ -18750,9 +18756,7 @@ SOFTWARE.
           skillingSuccessUpgradeLevel < ctx.LABYRINTH_STAT_UPGRADE_MAX_LEVEL
             ? ctx.computeNonEnhancingClearStats({
                 attempts,
-                successChance: ctx.skillingSuccessChance(
-                  0.8 * (1 + levelBonus + successBonus + ctx.LABYRINTH_UPGRADE_SKILLING_SUCCESS_STEP_RATIO)
-                ),
+                successChance: challengeRate(levelBonus, successBonus, ctx.LABYRINTH_UPGRADE_SKILLING_SUCCESS_STEP_RATIO),
                 doubleChance,
                 progressPerSuccess,
                 targetProgress
@@ -18824,7 +18828,7 @@ SOFTWARE.
       const experiencePerHour = summary().experiencePerHour;
       if (preview && typeof preview === "object") {
         preview.entrySeconds = ctx.ROOM_ENTRY_SECONDS ?? 1;
-        preview.upgradePreviewVersion = 1;
+        preview.upgradePreviewVersion = 2;
         if (profile?.fullProfileKey) preview.profileKey = profile.fullProfileKey;
         preview.nextSkillingSuccessCost = ctx.getLabyrinthStatUpgradeTokenCost(
           ctx.getLabyrinthUpgradeLevel(labyrinthUpgradeLevels, ctx.LABYRINTH_UPGRADE_KEY_SKILLING_SUCCESS)
@@ -19745,11 +19749,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!(baseSeconds > 0)) {
         return null;
       }
-      const requiredSpeed = (baseSeconds * (currentAttempts + 1)) / ctx.ROOM_DURATION_SECONDS - 1;
-      if (!Number.isFinite(requiredSpeed)) {
-        return null;
-      }
-      return Math.max(0, requiredSpeed - speed);
+      const maxIntervalMs = Math.floor(ctx.ROOM_DURATION_SECONDS * 1000 / (currentAttempts + 1));
+      // The game floors the interval to milliseconds. Reach the next tier in 0.01% increments.
+      const threshold = baseSeconds * 1000 / (maxIntervalMs + 1) - 1;
+      return Math.max(0, Math.floor((threshold - speed) * 10000) + 1) / 10000;
     };
 
     ctx.formatExpectedRewardCount = function formatExpectedRewardCount(value) {
@@ -22175,7 +22178,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         if (!sample) {
           return false;
         }
-        if ((sample.constraintChance ?? sample.clearChance) + 1e-12 < targetChance) {
+        if (sample.clearChance + 1e-12 < targetChance) {
           return false;
         }
         return targetSeconds <= 0 || getSampleSeconds(sample) <= targetSeconds;
@@ -22250,9 +22253,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
               levelDelta,
               roomLevel,
               clearChance: computed.clearChance,
-              constraintChance: params.entry.isCombat
-                ? ctx.wilsonLower(computed.result?.combatMeta?.successes, computed.result?.combatMeta?.trials)
-                : computed.clearChance,
               result: computed.result
             }
           : null;
@@ -28649,8 +28649,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       return abilityDtos;
     };
 
-    // Saved loadouts and currently equipped belts have separate combat talisman assignments.
-    function getSlottedCombatTalismans(state, initClientData, loadout, belt) {
+    // Saved loadouts and the currently equipped belt can have different slot assignments.
+    function getRoomTalismans(state, initClientData, loadout, belt, type = "/talisman_types/combat") {
       const stones = state?.characterTalismanMap;
       if (!belt || !stones) return [];
       const detail = ctx.getItemDetailByHrid(state, initClientData, belt.hrid)?.equipmentDetail;
@@ -28658,7 +28658,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         Math.max(0, Math.floor(ctx.finiteNumber(detail?.combatStats?.talismanSlots, 0))),
         Math.max(1, Math.min(6, Math.floor(ctx.finiteNumber(initClientData?.talismanInfo?.maxSlotCount, 3))))
       );
-      const type = "/talisman_types/combat";
       const ids = loadout
         ? loadout.talismanIdMap
         : state.characterSlottedTalismanIdMap || state.slottedTalismanIdMap ||
@@ -28708,7 +28707,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const equipment = useCurrentSetup
         ? ctx.buildCurrentCombatEquipmentDto(state, initClientData)
         : ctx.buildCombatLoadoutEquipmentDto(state, initClientData, loadout, maxEnhancementByItem);
-      const slottedTalismans = getSlottedCombatTalismans(
+      const slottedTalismans = getRoomTalismans(
         state, initClientData, useCurrentSetup ? null : loadout, equipment["/equipment_types/belt"]
       );
       const abilities = ctx.buildCombatLoadoutAbilityDtos(
@@ -29254,6 +29253,23 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
       }
 
+      // Resolve the belt once per profile, using the enhancement actually owned for this loadout.
+      const belt = resolvedSlots.get("/item_locations/belt");
+      if (belt && loadout.talismanIdMap && initClientData?.talismanModifierDetailMap) {
+        const type = "/talisman_types/skilling";
+        const stones = getRoomTalismans(state, initClientData, loadout, { hrid: belt.itemHrid }, type);
+        if (stones.length) {
+          const detail = ctx.getItemDetailByHrid(state, initClientData, belt.itemHrid).equipmentDetail;
+          const power = ctx.finiteNumber(detail.combatStats.talismanPower, 0) +
+            ctx.finiteNumber(detail.combatEnhancementBonuses?.talismanPower, 0) *
+            ctx.getEnhancementBonusMultiplier(initClientData, belt.enhancementLevel);
+          const { stats } = root.MwiLabyrinthLiveCombat.computeTalismanStats(stones,
+            detail.combatStats.talismanSlots, power, initClientData.talismanModifierDetailMap,
+            { talismanTypeHrid: type, targetHrid: "/talisman_modifier_targets/noncombat_stat" });
+          for (const [key, value] of Object.entries(stats)) totals[key] = (totals[key] || 0) + value;
+        }
+      }
+
       return totals;
     };
 
@@ -29271,9 +29287,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const skillingExperience = ctx.finiteNumber(totals.skillingExperience, 0);
       const skillExperience = ctx.finiteNumber(totals[`${skillId}Experience`], 0);
       const wisdom = ctx.finiteNumber(totals.wisdom, 0);
-      // Runtime state folds equipment skilling/skill EXP stats into generic EXP (wisdom/experience).
-      // Keep reconstruction aligned with actual in-game actionType buff buckets.
-      const genericExperience = wisdom + skillingExperience + skillExperience;
+      // Action experience multiplies wisdom instead of adding to it.
+      const genericExperience = wisdom + skillingExperience;
+      ctx.addRatioBuff(buffs, "/buff_types/action_experience", skillExperience);
 
       ctx.addFlatBuff(buffs, "/buff_types/action_speed", actionSpeed);
       ctx.addFlatBuff(buffs, "/buff_types/efficiency", efficiency);
@@ -29295,10 +29311,16 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     ) {
       const loadoutInfo = ctx.getLabyrinthRoomLoadout(state, room);
       const fallback = ctx.cloneSkillingMetrics(fallbackMetrics);
+      const challenge = (stats) => ({
+        challengeSuccess: ctx.finiteNumber(stats?.skillingChallengeSuccess, 0) +
+          ctx.finiteNumber(stats?.[skillId + "ChallengeSuccess"], 0),
+        challengeDouble: ctx.finiteNumber(stats?.skillingChallengeDoubleProgress, 0)
+      });
       const loadout = loadoutInfo.loadout;
       if (!loadout) {
         return {
           metrics: fallback,
+          ...challenge(state?.noncombatStats),
           loadoutInfo,
           mode: "current"
         };
@@ -29319,6 +29341,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
       return {
         metrics,
+        ...challenge(noncombatTotals),
         loadoutInfo,
         mode
       };
@@ -30298,15 +30321,16 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const skillLevelBonus = combinedMetrics.skillLevelBonus;
       const efficiencyBonus = combinedMetrics.efficiencyBonus;
       const actionSpeedBonus = combinedMetrics.actionSpeedBonus;
-      const successBonus = combinedMetrics.successBonus;
+      const successBonus = combinedMetrics.successBonus + roomLoadout.challengeSuccess;
       const crateDoubleProgressBonus = combinedMetrics.crateDoubleProgressBonus;
       const gatheringBonus = combinedMetrics.gatheringBonus;
       const effectiveSkillLevel = baseSkillLevel + skillLevelBonus;
-      const doubleChance = ctx.clamp01(crateDoubleProgressBonus + gatheringBonus);
+      const doubleChance = ctx.clamp01(crateDoubleProgressBonus + gatheringBonus + roomLoadout.challengeDouble);
 
       const baseActionSeconds = isEnhancing ? ctx.BASE_ENHANCING_ACTION_SECONDS : ctx.BASE_ACTION_SECONDS;
-      const actionSeconds = baseActionSeconds / Math.max(0.05, 1 + actionSpeedBonus);
-      const attempts = Math.max(1, Math.floor(ctx.ROOM_DURATION_SECONDS / actionSeconds));
+      const actionMs = ctx.getSkillingActionMs(baseActionSeconds, actionSpeedBonus);
+      const actionSeconds = actionMs / 1000;
+      const attempts = Math.floor(ctx.ROOM_DURATION_SECONDS * 1000 / actionMs);
 
       const workPower = isEnhancing ? null : Math.max(0, effectiveSkillLevel * (1 + efficiencyBonus));
       const progressPerSuccess = isEnhancing ? null : ctx.getEffectiveSkillingProgressPerSuccess(workPower);
@@ -30327,6 +30351,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const coreProfileKey = [
         skillId,
         isEnhancing ? 1 : 0,
+        isEnhancing ? actionSpeedBonus : 0,
         quantize(effectiveSkillLevel, 1e6),
         isEnhancing ? 0 : quantize(progressPerSuccess, 1e6),
         quantize(successBonus, 1e9),
@@ -35088,6 +35113,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
   }
 
   root.MwiLabyrinthLiveCombat = Object.freeze({
+    computeTalismanStats,
     DEFAULT_DURATION,
     DEFAULT_WARMUP_SECONDS,
     DRYAD_MONSTER_HRID,
@@ -35351,16 +35377,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     ctx.inputRevision = 0;
     ctx.UI_TEXT.zh.targetNotMet = "未达标";
     ctx.UI_TEXT.en.targetNotMet = "Not met";
-    ctx.wilsonLower = (wins, trials) => {
-      if (!(trials > 0) || !Number.isFinite(wins)) return 0;
-      const p = Math.max(0, Math.min(1, wins / trials)),
-        z = 1.96,
-        z2 = z * z;
-      return (
-        (p + z2 / (2 * trials) - z * Math.sqrt((p * (1 - p)) / trials + z2 / (4 * trials * trials))) / (1 + z2 / trials)
-      );
-    };
     const SIGNATURE_DICT_KEYS = [
+      "noncombatStats",
       "characterLoadoutDict",
       "abilityCombatTriggersDict",
       "characterAbilityMap",
@@ -36516,6 +36534,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         const n = preview.liveCombatBaseline?.trials;
         if ((hash && hash !== preview.profileHash) || !Number.isSafeInteger(n) || n < ctx.getRoomCombatTrialTarget())
           return false;
+      } else if (preview && preview.type !== "reward-only") {
+        if (preview.upgradePreviewVersion !== 2) return false;
+        const expected = ctx.getLatestSkillProfileKey?.(room?.skillHrid);
+        if (expected && preview.profileKey !== expected) return false;
       }
       return ctx.matchesRoomPreview(room, entry.key, preview) &&
         (preview.type === "combat") === Boolean(entry.combatPreview) &&
@@ -36686,7 +36708,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             delete p.upgradeImpactLoading;
             delete p.upgradeRetryAfter;
             if (p.upgradeTrials !== b.trials) delete p.upgradeImpact;
-          } else if (r && entry.skillingPreview?.entrySeconds !== (ctx.ROOM_ENTRY_SECONDS ?? 1)) continue;
+          } else if (r && (entry.skillingPreview?.entrySeconds !== (ctx.ROOM_ENTRY_SECONDS ?? 1) ||
+            entry.skillingPreview.upgradePreviewVersion !== 2)) continue;
           const rows = state?.characterLabyrinth?.roomData;
           if (rows?.[0]?.length && !matchesRecord(entry, ctx.getRoomAtKey(state, entry.key))) continue;
           records.set(entry.key, entry);
@@ -36783,14 +36806,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           return false;
         }
       }
-      const preview = record.skillingPreview;
-      if (preview && preview.type !== "reward-only") {
-        const skillHrid = `/skills/${preview.skillId}`;
-        const expectedSkillKey = ctx.getLatestSkillProfileKey?.(skillHrid);
-        if (expectedSkillKey && preview.profileKey !== expectedSkillKey) return false;
-      }
-      // Keep older badges visible while the normal incremental calculation fills new preview fields.
-      return !preview || preview.type === "reward-only" || preview.upgradePreviewVersion === 1;
+      return true;
     };
     ctx.restoreSavedRoomResults = (state) => {
       if (!scope || ctx.roomResultScope(state) !== scope) return;
@@ -37096,6 +37112,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         Object.fromEntries(
           [
             "characterSkillMap",
+            "noncombatStats",
             "characterLoadoutDict",
             "characterSetting",
             "characterLabyrinth",
@@ -37599,6 +37616,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
   "use strict";
   root.MwiLabyrinthCalculatorModules["recommendation-results"] = function (ctx) {
     const storageKey = "mwi-labyrinth:calculator:recommendation-results:v1";
+    const rules = "challenge-70/raw-win";
     const encode = (value) => JSON.stringify(value, (_key, v) => (v === Infinity ? { mwiLabInfinity: true } : v));
     const decode = (raw) =>
       JSON.parse(raw, (_key, v) => (v?.mwiLabInfinity === true && Object.keys(v).length === 1 ? Infinity : v));
@@ -37648,8 +37666,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
               Array.isArray(saved.entries) &&
               saved.entries.length <= 100
             ) {
-              for (const entry of saved.entries)
-                if (valid(entry)) ctx.automationRecommendByRoomTypeKey.set(entry[0], { ...entry[1], stale: false });
+              for (const entry of saved.entries) {
+                if (!valid(entry)) continue;
+                // Pre-change life probabilities and conservative combat recommendations are obsolete.
+                if (saved.rules !== rules &&
+                  (!entry[1].isCombat || (entry[1].basis || saved.basis) === "winRate")) continue;
+                ctx.automationRecommendByRoomTypeKey.set(entry[0], { ...entry[1], stale: false });
+              }
               if (["winRate", "seconds", "experience"].includes(saved.basis))
                 ctx.automationRecommendBasis = saved.basis;
               visible = saved.visible !== false;
@@ -37687,7 +37710,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       }
       try {
         const entries = [...map].filter(valid);
-        const raw = encode({ schema: 1, owner, basis: ctx.automationRecommendBasis, visible, entries });
+        const raw = encode({ schema: 1, rules, owner, basis: ctx.automationRecommendBasis, visible, entries });
         if (raw === lastSaved) {
           lastSavedOwner = owner;
           lastSavedBasis = ctx.automationRecommendBasis;
@@ -43013,7 +43036,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     });
   }
   const instance = Object.freeze({
-    version: "0.12.40",
+    version: "0.0.2",
     status: "ready",
     plan: core?.plan,
     destroy() {
