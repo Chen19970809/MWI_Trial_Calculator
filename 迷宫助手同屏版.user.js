@@ -12367,7 +12367,7 @@ button.mwi-lab-mobile-fold{display:none!important;}
       .sort((a, b) => Number(a) - Number(b))
       .map((id) => {
         const e = roomEvalById[id];
-        return [id, Math.round(e.winRate * 10000), Math.round(e.avgClearSeconds), e.wouldSkip ? 1 : 0];
+        return [id, Math.round(e.winRate * 10000), e.avgClearSeconds, e.avgFailSeconds, e.wouldSkip ? 1 : 0];
       });
 
     const obsHash = JSON.stringify([factsQueueSig, evalSig]);
@@ -14548,18 +14548,23 @@ SOFTWARE.
       return n;
     };
 
+    // When browser storage is unavailable, use the selected counts for this character and session.
+    const unsavedTrials = new Map();
     function saveTrialsSetting(key, value) {
       const normalized = ctx.normalizeCombatSimTrials(value);
+      let saved = false;
       try {
-        ctx.storage.setItem(key, String(normalized));
-      } catch (_error) {
-        // The current calculation can still use the normalized value.
-      }
+        saved = ctx.storage.setItem(key, String(normalized)) !== false;
+      } catch { /* Fall back to the in-memory value below. */ }
+      if (saved) unsavedTrials.delete(key);
+      else unsavedTrials.set(key, { owner: ctx.storageIdentity?.(), value: normalized });
       ctx.combatSimTrialsRevision = (ctx.combatSimTrialsRevision || 0) + 1;
       return normalized;
     }
 
     function loadTrialsSetting(key, fallback) {
+      const local = unsavedTrials.get(key);
+      if (local && local.owner === ctx.storageIdentity?.()) return local.value;
       try {
         const raw = ctx.storage.getItem(key)?.trim();
         if (!raw) return fallback;
@@ -18813,10 +18818,12 @@ SOFTWARE.
         : null;
       const expectedSecondsPerClear =
         clearChance > 0 && Number.isFinite(expectedSecondsOnSuccessfulRun)
-          ? (clearChance * expectedSecondsOnSuccessfulRun + (1 - clearChance) * ctx.ROOM_DURATION_SECONDS) / clearChance
+          ? (clearChance * Math.min(expectedSecondsOnSuccessfulRun, ctx.ROOM_DURATION_SECONDS) +
+              (1 - clearChance) * ctx.ROOM_DURATION_SECONDS + ctx.ROOM_ENTRY_SECONDS) / clearChance
           : Infinity;
       const experiencePerHour = summary().experiencePerHour;
       if (preview && typeof preview === "object") {
+        preview.entrySeconds = ctx.ROOM_ENTRY_SECONDS ?? 1;
         preview.upgradePreviewVersion = 1;
         if (profile?.fullProfileKey) preview.profileKey = profile.fullProfileKey;
         preview.nextSkillingSuccessCost = ctx.getLabyrinthStatUpgradeTokenCost(
@@ -18827,6 +18834,7 @@ SOFTWARE.
         );
         preview.experiencePerHour = experiencePerHour;
         preview.skillId = skillId;
+        preview.roomLevel = roomLevel;
         preview.clearChance = clearChance;
         preview.expectedSecondsPerClear = expectedSecondsPerClear;
       }
@@ -19859,13 +19867,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       }
       return {
         type: "reward-only",
+        roomType: room.roomType,
         title: ctx.getRoomPreviewTitle(room?.roomType),
         rewardPreview
       };
     };
 
     const floorExitCells = new WeakSet();
-    ctx.getFloorExitCell = function getFloorExitCell(state) {
+    ctx.getFloorExitCell = function getFloorExitCell(state, gridCells) {
       const rows = state?.characterLabyrinth?.roomData;
       if (
         !Array.isArray(rows) ||
@@ -19875,7 +19884,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         !rows.every((row) => Array.isArray(row) && row.length === rows.length)
       )
         return null;
-      const cells = ctx.findRoomGridCells(rows.length * rows.length);
+      const cells = gridCells || ctx.findRoomGridCells(rows.length * rows.length);
       return cells.length === rows.length * rows.length ? cells.at(-1) : null;
     };
     ctx.buildFloorExitPreview = function buildFloorExitPreview(state) {
@@ -19887,8 +19896,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         rewardPreview: ctx.createRoomRewardPreview(state, { roomType: ctx.LABYRINTH_DESCEND_ROOM_TYPE })
       };
     };
-    ctx.bindFloorExitPreview = function bindFloorExitPreview(state) {
-      const cell = ctx.getFloorExitCell(state);
+    ctx.bindFloorExitPreview = function bindFloorExitPreview(state, gridCells) {
+      const cell = ctx.getFloorExitCell(state, gridCells);
       if (!cell) return;
       // The visible exit flag exists before roomData reveals its roomType.
       floorExitCells.add(cell);
@@ -20234,6 +20243,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       return tooltip;
     };
 
+    function baselineFromMeta(meta) {
+      if (!Number.isSafeInteger(meta?.trials) || meta.trials < 1) return null;
+      const { trials, successes, failedByDeath, failedByTimeout, totalSpentSeconds,
+        minElapsedSeconds, maxElapsedSeconds, durationM2SecondsSquared, durationSuccessComomentSeconds } = meta;
+      return { trials, successes, failedByDeath, failedByTimeout, totalSpentSeconds,
+        minElapsedSeconds, maxElapsedSeconds, durationM2SecondsSquared, durationSuccessComomentSeconds };
+    }
+
     ctx.buildCombatPreview = function buildCombatPreview(state, room, initClientData, result = null) {
       if (!room || room.roomType !== ctx.LABYRINTH_COMBAT_ROOM_TYPE || !room.monsterHrid) {
         return null;
@@ -20323,22 +20340,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         totalThreat: ctx.positiveNumber(details.totalThreat, 100),
         rewardPreview,
         failureReason: String(result?.combatMeta?.failureReason || ""),
-        liveCombatBaseline:
-          result?.combatMeta &&
-          Number.isFinite(Number(result.combatMeta.trials)) &&
-          Number(result.combatMeta.trials) > 0
-            ? {
-                trials: result.combatMeta.trials,
-                successes: result.combatMeta.successes,
-                failedByDeath: result.combatMeta.failedByDeath,
-                failedByTimeout: result.combatMeta.failedByTimeout,
-                totalSpentSeconds: result.combatMeta.totalSpentSeconds,
-                minElapsedSeconds: result.combatMeta.minElapsedSeconds,
-                maxElapsedSeconds: result.combatMeta.maxElapsedSeconds,
-                durationM2SecondsSquared: result.combatMeta.durationM2SecondsSquared,
-                durationSuccessComomentSeconds: result.combatMeta.durationSuccessComomentSeconds
-              }
-            : null,
+        liveCombatBaseline: baselineFromMeta(result?.combatMeta),
+        upgradeTrials: result?.upgradeImpact ? result.combatMeta?.trials : undefined,
         combatModelSignature: result?.combatMeta?.modelSignature || null,
         profileHash: String(result?.combatMeta?.profileHash || ""),
         roomKey: String(result?.combatMeta?.roomKey || ""),
@@ -20394,19 +20397,19 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       };
     };
 
-    ctx.getCellPreview = function getCellPreview(cell) {
+    ctx.getCellPreview = function getCellPreview(cell, state = ctx.getGameState()) {
       if (!cell) {
         return null;
       }
       if (floorExitCells.has(cell)) {
-        const state = ctx.getGameState();
         return ctx.getFloorExitCell(state) === cell ? ctx.buildFloorExitPreview(state) : null;
       }
-      const combatPreview = ctx.combatPreviewByCell.get(cell);
-      if (combatPreview) {
-        return combatPreview;
-      }
-      return ctx.skillingPreviewByCell.get(cell) || null;
+      const key = ctx.getRoomKeyFromCell(cell);
+      const room = ctx.getRoomAtKey(state, key);
+      const preview = room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE
+        ? ctx.combatPreviewByCell.get(cell)
+        : ctx.skillingPreviewByCell.get(cell);
+      return ctx.matchesRoomPreview(room, key, preview) ? preview : null;
     };
 
     ctx.renderCellPreviewTooltip = function renderCellPreviewTooltip(preview) {
@@ -20456,6 +20459,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         preview?.type !== "combat" ||
         preview.upgradeImpact !== undefined ||
         preview.upgradeImpactLoading ||
+        preview.upgradeRetryAfter > Date.now() ||
         typeof ctx.ensureCombatUpgradeImpactOnHover !== "function"
       ) {
         return;
@@ -20463,12 +20467,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const state = ctx.getGameState?.();
       const initClientData = ctx.getInitClientData?.();
       if (!state || !initClientData) return;
-      const room = ctx.getRoomFromCell?.(state, cell) || {
-        roomType: ctx.LABYRINTH_COMBAT_ROOM_TYPE,
-        monsterHrid: preview.monsterHrid,
-        recommendedLevel: preview.baseCombatLevel
-      };
-      if (!room?.monsterHrid) return;
+      const room = ctx.getRoomAtKey(state, preview.roomKey);
+      const scope = ctx.roomResultScope(state);
+      if (!scope || !ctx.matchesRoomPreview(room, preview.roomKey, preview)) return;
       const expectedProfileHash = ctx.getLatestCombatProfileHash?.(room.monsterHrid);
       if (preview.profileHash && expectedProfileHash && preview.profileHash !== expectedProfileHash) {
         if (preview.roomKey) {
@@ -20482,42 +20483,49 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         preview.upgradeImpact = {};
         return;
       }
+      const trials = Math.max(ctx.getRoomCombatTrialTarget?.() ?? ctx.getSelectedCombatSimTrials?.() ?? 1,
+        preview.liveCombatBaseline?.trials || 0);
       preview.upgradeImpactLoading = true;
       void ctx
-        .ensureCombatUpgradeImpactOnHover(state, initClientData, room, { roomKey: preview.roomKey })
+        .ensureCombatUpgradeImpactOnHover(state, initClientData, room, { roomKey: preview.roomKey, trials })
         .then((outcome) => {
-          preview.upgradeImpactLoading = false;
           if (ctx.destroyed || !outcome?.upgradeImpact) return;
-          if (ctx.combatPreviewByCell.get(cell) !== preview) return;
-          if (preview.profileHash && outcome.profileHash && preview.profileHash !== outcome.profileHash) return;
+          const latestState = ctx.getGameState();
+          if (ctx.roomResultScope(latestState) !== scope || ctx.getCellPreview(cell, latestState) !== preview) return;
           const baseResult = outcome.baseResult;
-          if (baseResult && Number.isFinite(baseResult.clearChance)) {
-            preview.clearChance = baseResult.clearChance;
-            preview.expectedSecondsPerClear = baseResult.expectedSecondsPerClear;
-            preview.experiencePerHour = baseResult.experiencePerHour;
-            preview.experiencePerRoom = baseResult.experiencePerRoom;
-            preview.combatExperience = baseResult.combatExperience;
-            preview.failureReason = String(baseResult.combatMeta?.failureReason || "");
-            const latestState = ctx.getGameState?.() || state;
-            if (preview.roomKey) {
-              if (!ctx.isRoomResultDisplayable || ctx.isRoomResultDisplayable(latestState, preview.roomKey, cell)) {
-                ctx.upsertBadge?.(cell, baseResult.clearChance, baseResult.expectedSecondsPerClear, baseResult.debug);
-              }
-              ctx.updateRoomEstimate?.(preview.roomKey, baseResult);
-            }
+          const meta = baseResult?.combatMeta;
+          const baseline = baselineFromMeta(meta);
+          const latestHash = ctx.getLatestCombatProfileHash?.(room.monsterHrid);
+          if (!baseline || !Number.isFinite(baseResult.clearChance) ||
+            baseline.trials < Math.max(trials, ctx.getRoomCombatTrialTarget?.() ?? 1, preview.liveCombatBaseline?.trials || 0) ||
+            (preview.profileHash && meta.profileHash !== preview.profileHash) ||
+            (latestHash && latestHash !== meta.profileHash) || (meta.roomKey && meta.roomKey !== preview.roomKey) ||
+            (meta.monsterHrid && meta.monsterHrid !== room.monsterHrid) ||
+            (meta.roomLevel && +meta.roomLevel !== preview.baseCombatLevel)) return;
+          preview.liveCombatBaseline = baseline;
+          preview.upgradeTrials = baseline.trials;
+          preview.clearChance = baseResult.clearChance;
+          preview.expectedSecondsPerClear = baseResult.expectedSecondsPerClear;
+          preview.experiencePerHour = baseResult.experiencePerHour;
+          preview.experiencePerRoom = baseResult.experiencePerRoom;
+          preview.combatExperience = baseResult.combatExperience;
+          preview.failureReason = String(meta.failureReason || "");
+          if (!ctx.isRoomResultDisplayable || ctx.isRoomResultDisplayable(latestState, preview.roomKey, cell)) {
+            ctx.upsertBadge?.(cell, baseResult.clearChance, baseResult.expectedSecondsPerClear, baseResult.debug);
           }
+          ctx.updateRoomEstimate?.(preview.roomKey, baseResult);
+          preview.upgradeImpactLoading = false;
           preview.upgradeImpact = outcome.upgradeImpact;
           if (baseResult && preview.roomKey && !outcome.failedUpgrades?.length) {
-            ctx.saveRoomResult?.(ctx.getGameState?.() || state, preview.roomKey, baseResult, cell);
-          }
-          renderedPreview = null;
-          if (hoveredCell === cell && pointer) {
-            ctx.showSkillingPreviewTooltip(cell, pointer);
+            ctx.saveRoomResult?.(latestState, preview.roomKey, baseResult, cell);
           }
         })
-        .catch(() => {
+        .catch(() => { /* Keep the last complete baseline if a worker fails. */ })
+        .finally(() => {
           preview.upgradeImpactLoading = false;
           if (ctx.destroyed || ctx.combatPreviewByCell.get(cell) !== preview) return;
+          // Rendering a failed request must not immediately launch another simulation.
+          if (preview.upgradeImpact === undefined) preview.upgradeRetryAfter = Date.now() + 3000;
           renderedPreview = null;
           if (hoveredCell === cell && pointer) {
             ctx.showSkillingPreviewTooltip(cell, pointer);
@@ -20587,15 +20595,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       });
       ctx.listen(cell, "mouseleave", () => ctx.hidePreviewTooltip());
       ctx.listen(cell, "contextmenu", (event) => {
-        const preview = ctx.getCellPreview(cell);
         const room = ctx.getRoomFromCell(ctx.getGameState(), cell);
-        if (preview?.type === "combat" || (room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE && room?.monsterHrid)) {
+        if (room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE && room.monsterHrid) {
           event.preventDefault();
           event.stopPropagation();
           ctx.openCombatRoomSimulatorFromCell(cell);
           return;
         }
-        if (preview?.type === "skilling" || (room?.roomType === ctx.LABYRINTH_SKILLING_ROOM_TYPE && room?.skillHrid)) {
+        if (room?.roomType === ctx.LABYRINTH_SKILLING_ROOM_TYPE && room.skillHrid) {
           event.preventDefault();
           event.stopPropagation();
           ctx.openSkillingRoomPlannerFromCell(cell);
@@ -20608,6 +20615,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         return;
       }
       ctx.bindSkillingPreviewEvents(cell);
+      preview.roomKey ??= ctx.getRoomKeyFromCell(cell);
+      ctx.combatPreviewByCell.delete(cell);
       ctx.skillingPreviewByCell.set(cell, preview);
       if (hoveredCell === cell && pointer) queueMove(cell, pointer);
     };
@@ -20617,6 +20626,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         return;
       }
       ctx.bindSkillingPreviewEvents(cell);
+      ctx.skillingPreviewByCell.delete(cell);
       ctx.combatPreviewByCell.set(cell, preview);
       if (hoveredCell === cell && pointer) queueMove(cell, pointer);
     };
@@ -20625,14 +20635,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!cell) {
         return;
       }
-      ctx.skillingPreviewByCell.delete(cell);
+      if (ctx.skillingPreviewByCell.delete(cell) && hoveredCell === cell) ctx.hidePreviewTooltip();
     };
 
     ctx.clearCellCombatPreview = function clearCellCombatPreview(cell) {
       if (!cell) {
         return;
       }
-      ctx.combatPreviewByCell.delete(cell);
+      if (ctx.combatPreviewByCell.delete(cell) && hoveredCell === cell) ctx.hidePreviewTooltip();
     };
   };
 })(globalThis);
@@ -24018,29 +24028,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (trialsInput) {
         const initialTrials = ctx.loadCombatSimTrialsSetting();
         trialsInput.value = String(initialTrials);
-        const syncTrials = (finalize = false) => {
+        let appliedTrials = initialTrials;
+        const syncTrials = () => {
           const raw = String(trialsInput.value ?? "").trim();
-          if (!raw) {
-            if (finalize) {
-              const fallback = ctx.saveCombatSimTrialsSetting(ctx.DEFAULT_COMBAT_SIM_TRIALS);
-              trialsInput.value = String(fallback);
-            }
-            return;
-          }
-
-          const parsed = Number(raw);
-          if (!Number.isFinite(parsed)) {
-            if (finalize) {
-              const fallback = ctx.saveCombatSimTrialsSetting(ctx.DEFAULT_COMBAT_SIM_TRIALS);
-              trialsInput.value = String(fallback);
-            }
-            return;
-          }
-
-          const normalized = ctx.saveCombatSimTrialsSetting(parsed);
-          if (finalize || /^\d+$/.test(raw)) {
-            trialsInput.value = String(normalized);
-          }
+          const normalized = ctx.normalizeCombatSimTrials(raw ? Number(raw) : ctx.DEFAULT_COMBAT_SIM_TRIALS);
+          trialsInput.value = String(normalized);
+          if (normalized === appliedTrials) return;
+          appliedTrials = ctx.saveCombatSimTrialsSetting(normalized);
+          ctx.schedulePanelRefresh?.();
         };
         ctx.listen(
           trialsInput,
@@ -24049,7 +24044,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             if (event && typeof event.stopImmediatePropagation === "function") {
               event.stopImmediatePropagation();
             }
-            syncTrials(false);
           },
           true
         );
@@ -24060,7 +24054,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             if (event && typeof event.stopImmediatePropagation === "function") {
               event.stopImmediatePropagation();
             }
-            syncTrials(true);
+            syncTrials();
           },
           true
         );
@@ -24071,7 +24065,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             if (event && typeof event.stopImmediatePropagation === "function") {
               event.stopImmediatePropagation();
             }
-            syncTrials(true);
+            syncTrials();
           },
           true
         );
@@ -25021,7 +25015,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
     function flush() {
       clearFlushTimer();
-      if (isUnavailable()) return activeFlush || Promise.resolve(null);
+      if (isUnavailable()) {
+        // The engine already keeps a bounded in-memory LRU while storage is offline.
+        dirtyWrites.clear();
+        touchedKeys.clear();
+        return activeFlush || Promise.resolve(null);
+      }
       if (!dirtyWrites.size && !touchedKeys.size) return activeFlush || Promise.resolve(true);
 
       const records = [];
@@ -25077,10 +25076,18 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         return putBatch([record], []);
       },
       schedulePut(key, raw) {
-        if (closed) return false;
+        if (isUnavailable()) return false;
         const record = sanitizeInputRecord(key, raw, { copyBuffer: false });
         if (!record || record.bytes > maxBytes) return false;
+        dirtyWrites.delete(key);
         dirtyWrites.set(key, record);
+        let queuedBytes = 0;
+        for (const row of dirtyWrites.values()) queuedBytes += row.bytes;
+        while (dirtyWrites.size && (dirtyWrites.size > maxEntries || queuedBytes > maxBytes)) {
+          const oldest = dirtyWrites.keys().next().value;
+          queuedBytes -= dirtyWrites.get(oldest).bytes;
+          dirtyWrites.delete(oldest);
+        }
         touchedKeys.delete(key);
         scheduleFlush();
         return true;
@@ -26503,14 +26510,23 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       return roomGrid;
     };
 
-    ctx.findRoomGridCells = function findRoomGridCells(totalCells) {
-      const preferredParent = ctx.findRoomGridParent(totalCells);
-      if (!preferredParent) {
-        return [];
+    // Keep the native coordinates even when another UI component reorders grid children.
+    ctx.findRoomGridCells = function findRoomGridCells(totalCells, width = Math.sqrt(totalCells)) {
+      const parent = ctx.findRoomGridParent(totalCells);
+      if (!parent || !Number.isInteger(width) || width <= 0) return [];
+      const cells = new Array(totalCells);
+      let count = 0;
+      for (const cell of parent.children) {
+        if (!String(cell.className || "").includes("LabyrinthPanel_roomCell")) continue;
+        const x = Number(cell.getAttribute("data-room-x") || NaN);
+        const y = Number(cell.getAttribute("data-room-y") || NaN);
+        const i = y * width + x;
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || i >= totalCells || cells[i])
+          return [];
+        cells[i] = cell;
+        count++;
       }
-      return Array.from(preferredParent.children).filter((el) =>
-        String(el.className || "").includes("LabyrinthPanel_roomCell")
-      );
+      return count === totalCells ? cells : [];
     };
 
     ctx.toRoomKey = function toRoomKey(x, y) {
@@ -26534,9 +26550,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!cell) {
         return "";
       }
-      const x = Number(cell.getAttribute("data-room-x"));
-      const y = Number(cell.getAttribute("data-room-y"));
-      if (!Number.isInteger(x) || !Number.isInteger(y)) {
+      const x = Number(cell.getAttribute("data-room-x") || NaN);
+      const y = Number(cell.getAttribute("data-room-y") || NaN);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0) {
         return "";
       }
       return ctx.toRoomKey(x, y);
@@ -26607,12 +26623,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     ctx.readLiveCombatHpSnapshot = restartModel.readLiveCombatHpSnapshot;
     let lastCombatContext = null;
     const LIVE_COMBAT_RESUME_TRIALS = 4000;
-    const LIVE_COMBAT_RESUME_DEBOUNCE_MS = 120;
+    const LIVE_COMBAT_RESUME_MIN_INTERVAL_MS = 900;
     const LIVE_COMBAT_RESUME_MAX_AGE_MS = 3500;
     const combatResume = {
       seq: 0,
       inFlight: false,
-      debounceTimerId: 0,
+      timerId: 0,
+      publishing: false,
       pendingRequest: null,
       lastSolvedKey: "",
       lastSolvedAtMs: 0,
@@ -26629,9 +26646,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
     function resetCombatResume() {
       combatResume.seq += 1;
-      if (combatResume.debounceTimerId) {
-        ctx.clearTimeout(combatResume.debounceTimerId);
-        combatResume.debounceTimerId = 0;
+      if (combatResume.timerId) {
+        ctx.clearTimeout(combatResume.timerId);
+        combatResume.timerId = 0;
       }
       combatResume.pendingRequest = null;
       combatResume.lastSolvedKey = "";
@@ -26753,9 +26770,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
     ctx.recordLiveCombatPacket = function recordLiveCombatPacket(msg, nowMs = Date.now()) {
       if (!msg || typeof msg !== "object") return;
+      // A new battle packet precedes React's path update. Do not bind it to the previous room.
+      if (msg.type === "new_battle") lastCombatContext = null;
       const trackerCtx = {
         initClientData: ctx.getInitClientData?.(),
-        roomKey: lastCombatContext?.roomKey || combatTracker.state.roomKey || "",
+        roomKey: msg.type === "new_battle" ? "" : lastCombatContext?.roomKey || combatTracker.state.roomKey || "",
         roomLevel: lastCombatContext?.roomLevel || 0,
         playerDto: lastCombatContext?.playerDto || null,
         characterId: lastCombatContext?.characterId ?? null
@@ -26912,7 +26931,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         req.monsterHrid,
         req.roomLevel,
         req.profileHash,
-        Math.floor((s.elapsedSeconds || 0) * 2),
+        req.curveKey,
+        // Time advances only with an observed packet or a change in the native HP snapshot.
+        Math.floor(combatTracker.state.lastPacketLocalMs / 500),
         Math.round(m.currentHp ?? -1),
         Math.round(p.currentHp ?? -1),
         Math.round(p.currentMp ?? -1),
@@ -26970,7 +26991,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const roomLevel = Math.max(1, Math.floor(ctx.finiteNumber(room.recommendedLevel, 0)));
       const minPriorTrials = restartModel?.MIN_PRIOR_TRIALS || 200;
       const userTrials = getCachedLiveCombatTrials();
-      const lookupMinTrials = Math.min(minPriorTrials, userTrials);
+      const lookupMinTrials = userTrials;
       const initClientData = ctx.getInitClientData?.();
       let profile = null;
       if (initClientData && typeof ctx.extractCombatProfile === "function") {
@@ -26997,14 +27018,20 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ctx.syncRoomResultScope?.(state);
       const saved = ctx.getSavedRoomResult?.(state, roomKey);
       const savedBaseline = saved?.combatPreview?.liveCombatBaseline;
-      const savedMonster = String(saved?.combatPreview?.monsterHrid || "");
-      if (isValidLiveCombatBaselineStats(savedBaseline) && (!savedMonster || savedMonster === room.monsterHrid)) {
+      const savedPreview = saved?.combatPreview;
+      const expectedHash = profile?.profileHash || ctx.getLatestCombatProfileHash?.(room.monsterHrid);
+      if (
+        expectedHash && savedPreview?.profileHash === expectedHash &&
+        savedPreview.monsterHrid === room.monsterHrid && Number(savedPreview.baseCombatLevel) === roomLevel &&
+        isValidLiveCombatBaselineStats(savedBaseline) &&
+        Number(savedBaseline.trials ?? savedBaseline.completedTrials) >= lookupMinTrials
+      ) {
         return { stats: savedBaseline, loading: false, source: "saved", profile };
       }
 
       // Never fabricate trials, spent time, or variance from summary/estimate fallbacks.
       if (profile && typeof ctx.ensureCombatLevelStats === "function") {
-        const pendingKey = `${profile.profileHash}|${roomLevel}`;
+        const pendingKey = `${profile.curveKey || profile.profileHash}|${roomLevel}`;
         if (!ctx.liveCombatPendingEnsureKeys.has(pendingKey)) {
           ctx.liveCombatPendingEnsureKeys.add(pendingKey);
           const targetTrials = Math.max(minPriorTrials, ctx.DEFAULT_COMBAT_SIM_TRIALS, userTrials);
@@ -27028,6 +27055,22 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       return { stats: null, loading: false, profile };
     };
 
+    // Keep a single running job and only the latest snapshot. The age budget includes time in the queue.
+    function isCurrentResumeRequest(req, nowMs) {
+      if (ctx.destroyed || nowMs - req.capturedAtMs > LIVE_COMBAT_RESUME_MAX_AGE_MS ||
+          nowMs - combatTracker.state.lastPacketLocalMs > ctx.LIVE_COMBAT_STALE_MS ||
+          req.revision !== ctx.inputRevision) return false;
+      const state = ctx.getGameState?.();
+      const lab = state?.characterLabyrinth;
+      if (!lab || !state.labyrinthBattleMonsters?.length || state.labyrinthRoomProgress ||
+          String(lab.startedAt ?? "") !== req.startedAt || String(lab.currentFloor ?? "") !== req.floor ||
+          String(state.battleId ?? combatTracker.state.battleId ?? "") !== req.battleId ||
+          ctx.getCurrentPathRoomKey(state) !== req.roomKey) return false;
+      const room = ctx.getRoomAtKey(state, req.roomKey);
+      return room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE && !room.isCleared &&
+        room.monsterHrid === req.monsterHrid && Number(room.recommendedLevel) === req.roomLevel;
+    }
+
     function executeCombatResumeRequest(req) {
       if (ctx.destroyed || !ctx.evaluateLiveCombatResume) return;
       const runSeq = ++combatResume.seq;
@@ -27047,7 +27090,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         })
       )
         .then((stats) => {
-          if (ctx.destroyed || combatResume.seq !== runSeq || !stats) return;
+          if (combatResume.seq !== runSeq || !stats || !isCurrentResumeRequest(req, Date.now())) return;
           combatResume.result = {
             seq: runSeq,
             battleId: req.battleId,
@@ -27055,61 +27098,52 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             monsterHrid: req.monsterHrid,
             roomLevel: req.roomLevel,
             profileHash: req.profileHash,
-            solvedAtMs: Date.now(),
+            curveKey: req.curveKey,
+            capturedAtMs: req.capturedAtMs,
             trackingCompleteness: req.resumeState?.trackingCompleteness || "partial",
             stats
           };
           ctx.lastLiveActionRateToken = "";
-          ctx.refreshLiveActionRateDisplay(ctx.getGameState?.());
+          combatResume.publishing = true;
+          try {
+            ctx.refreshLiveActionRateDisplay(ctx.getGameState?.());
+          } finally {
+            combatResume.publishing = false;
+          }
         })
         .catch(() => {
           /* 保持实时战斗监控可用 */
         })
         .finally(() => {
           combatResume.inFlight = false;
-          if (!ctx.destroyed && combatResume.pendingRequest) {
-            const next = combatResume.pendingRequest;
-            combatResume.pendingRequest = null;
-            if (next.key !== combatResume.lastSolvedKey || Date.now() - combatResume.lastSolvedAtMs >= 900) {
-              executeCombatResumeRequest(next);
-            }
-          }
+          drainCombatResumeQueue();
         });
     }
 
-    function scheduleCombatResumeSolve(req, nowMs = Date.now()) {
-      if (ctx.destroyed || !ctx.evaluateLiveCombatResume) return;
-      const key = buildLiveResumeRequestKey(req);
-      const fullReq = { ...req, key };
-      if (combatResume.inFlight) {
-        combatResume.pendingRequest = fullReq;
+    function drainCombatResumeQueue(nowMs = Date.now()) {
+      if (ctx.destroyed || combatResume.inFlight || combatResume.timerId || !combatResume.pendingRequest) return;
+      const delay = combatResume.lastSolvedKey
+        ? LIVE_COMBAT_RESUME_MIN_INTERVAL_MS - (nowMs - combatResume.lastSolvedAtMs)
+        : 0;
+      if (delay > 0) {
+        combatResume.timerId = ctx.setTimeout(() => {
+          combatResume.timerId = 0;
+          drainCombatResumeQueue();
+        }, Math.min(delay, LIVE_COMBAT_RESUME_MIN_INTERVAL_MS));
         return;
       }
-      if (key === combatResume.lastSolvedKey && nowMs - combatResume.lastSolvedAtMs < 900) return;
+      const next = combatResume.pendingRequest;
+      combatResume.pendingRequest = null;
+      if (isCurrentResumeRequest(next, nowMs)) executeCombatResumeRequest(next);
+    }
 
-      const hasExistingForBattle = Boolean(
-        combatResume.result &&
-        combatResume.result.battleId === req.battleId &&
-        combatResume.result.roomKey === req.roomKey &&
-        combatResume.result.monsterHrid === req.monsterHrid
-      );
-      if (!hasExistingForBattle) {
-        if (combatResume.debounceTimerId) {
-          ctx.clearTimeout(combatResume.debounceTimerId);
-          combatResume.debounceTimerId = 0;
-        }
-        executeCombatResumeRequest(fullReq);
-        return;
-      }
-      combatResume.pendingRequest = fullReq;
-      if (combatResume.debounceTimerId) return;
-      combatResume.debounceTimerId = ctx.setTimeout(() => {
-        combatResume.debounceTimerId = 0;
-        if (ctx.destroyed || combatResume.inFlight || !combatResume.pendingRequest) return;
-        const next = combatResume.pendingRequest;
-        combatResume.pendingRequest = null;
-        executeCombatResumeRequest(next);
-      }, LIVE_COMBAT_RESUME_DEBOUNCE_MS);
+    function scheduleCombatResumeSolve(req, nowMs = Date.now()) {
+      if (ctx.destroyed || combatResume.publishing || !ctx.evaluateLiveCombatResume) return;
+      const key = buildLiveResumeRequestKey(req);
+      combatResume.pendingRequest = key === combatResume.lastSolvedKey
+        ? null
+        : { ...req, key, capturedAtMs: nowMs, revision: ctx.inputRevision };
+      drainCombatResumeQueue(nowMs);
     }
 
     ctx.computeLabyrinthLiveCombatEstimate = function computeLiveCombatEstimate(state, nowMs = Date.now()) {
@@ -27131,6 +27165,24 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         combatContext?.recommendedLevel || Math.max(0, Math.floor(ctx.finiteNumber(room?.recommendedLevel, 0)));
       const isDryad = Boolean(restartModel?.isDryadMonsterHrid?.(roomMonsterHrid || battleMonsterHrid));
 
+      // new_battle can precede the React commit. Never reset the new anchor from a previous battle's state.
+      if (combatTracker.state.lastWsBattleId && stateBattleId && combatTracker.state.lastWsBattleId !== stateBattleId) {
+        resetCombatGate("");
+        return {
+          mode: "combat", isCombat: true, roomKey, roomName, roomLevel,
+          monsterHrid: roomMonsterHrid, battleMonsterHrid, battleId: stateBattleId,
+          floor: String(state.characterLabyrinth.currentFloor ?? ""),
+          startedAt: String(state.characterLabyrinth.startedAt ?? ""),
+          profileHash: "", remainingHpRatio: hp.remainingHpRatio, playerHpRatio: hp.playerHpRatio,
+          loading: false,
+          dataHealth: "mismatch",
+          confidenceLevel: "unavailable",
+          clearChance: null,
+          freshChance: null,
+          restart: null,
+          restartUnavailable: "战斗编号与实时数据包不一致，等待状态同步"
+        };
+      }
       const baseline = ctx.resolveLiveCombatBaseline(state, room, roomKey);
       const profile = baseline.profile || null;
       if (profile?.playerDto) {
@@ -27166,7 +27218,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         roomLevel,
         monsterHrid: roomMonsterHrid,
         battleMonsterHrid,
-        battleId: stateBattleId,
+        battleId: stateBattleId || synced.effectiveBattleId,
+        startedAt: String(state.characterLabyrinth.startedAt ?? ""),
+        floor: String(state.characterLabyrinth.currentFloor ?? ""),
+        profileHash: profile?.profileHash || "",
         isDryad,
         remainingHpRatio: hp.remainingHpRatio,
         playerHpRatio: hp.playerHpRatio,
@@ -27197,20 +27252,25 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         };
       }
 
-      if (combatTracker.state.lastWsBattleId && stateBattleId && combatTracker.state.lastWsBattleId !== stateBattleId) {
+      const terminal = restartModel.resolveCombatOutcome(hp.remainingHpRatio, hp.playerHpRatio, synced.remainingSeconds);
+      if (terminal) {
         resetCombatGate(synced.gateKey);
+        resetCombatResume();
+        const prior = restartModel.extractBaselineCombatStats(baseline.stats);
         return {
           ...commonFields,
           loading: false,
-          dataHealth: "mismatch",
-          confidenceLevel: "unavailable",
-          clearChance: null,
-          freshChance: null,
-          restart: null,
-          restartUnavailable: "战斗编号与实时数据包不一致，等待状态同步"
+          dataHealth: "fresh",
+          confidenceLevel: "exact",
+          trials: prior?.trials || 0,
+          clearChance: terminal.liveChance,
+          freshChance: prior?.clearChance ?? null,
+          deathRate: terminal.deathRate,
+          timeoutRate: terminal.timeoutRate,
+          restart: ctx.restartAdviceEnabled ? terminal : null,
+          restartUnavailable: terminal.deathRate ? "角色已阵亡，等待本场结算" : terminal.timeoutRate ? "本场已超时，等待结算" : ""
         };
       }
-
       if (!baseline.stats || !restartModel) {
         return {
           ...commonFields,
@@ -27243,7 +27303,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         };
       }
 
-      const resumeSnapshot = combatTracker.buildResumeSnapshot(nowMs, { elapsedSeconds: synced.elapsedSeconds });
+      const resumeSnapshot = !combatResume.publishing && !isStale && profile?.playerDto && ctx.evaluateLiveCombatResume
+        ? combatTracker.buildResumeSnapshot(nowMs, { elapsedSeconds: synced.elapsedSeconds }) : null;
       if (
         !isStale &&
         profile?.playerDto &&
@@ -27255,6 +27316,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         scheduleCombatResumeSolve(
           {
             battleId: synced.effectiveBattleId,
+            startedAt: commonFields.startedAt,
+            floor: commonFields.floor,
+            curveKey: profile.curveKey || "",
             roomKey,
             monsterHrid: roomMonsterHrid,
             roomLevel: Math.max(1, roomLevel || 1),
@@ -27274,8 +27338,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         cachedResume.roomKey === roomKey &&
         cachedResume.monsterHrid === roomMonsterHrid &&
         cachedResume.roomLevel === Math.max(1, roomLevel || 1) &&
-        (!profile?.profileHash || !cachedResume.profileHash || cachedResume.profileHash === profile.profileHash) &&
-        nowMs - cachedResume.solvedAtMs <= LIVE_COMBAT_RESUME_MAX_AGE_MS
+        cachedResume.profileHash === (profile?.profileHash || "") &&
+        cachedResume.curveKey === (profile?.curveKey || "") &&
+        nowMs - cachedResume.capturedAtMs <= LIVE_COMBAT_RESUME_MAX_AGE_MS
       );
 
       const isAdviceOn = ctx.restartAdviceEnabled;
@@ -27351,34 +27416,32 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
       }
 
+      // The advice toggle affects recommendations only. Use one baseline for both displays.
+      const rawEval = restartModel.evaluateCombatBaselineState(baseline.stats, {
+        remainingHpRatio: hp.remainingHpRatio,
+        remainingSeconds: synced.remainingSeconds,
+        elapsedSeconds: synced.elapsedSeconds,
+        playerHpRatio: hp.playerHpRatio,
+        monsterHrid: roomMonsterHrid
+      }, {
+        duration: ctx.ROOM_DURATION_SECONDS,
+        restart: effectiveTiming?.restart,
+        retry: effectiveTiming?.retry
+      });
+      if (!rawEval) return null;
       if (isStale || !isAdviceOn || !effectiveTiming) {
-        if (isStale || !isAdviceOn) resetCombatGate(synced.gateKey);
-        const calibrated = restartModel.calibrateFromStats?.(baseline.stats, ctx.ROOM_DURATION_SECONDS);
-        if (!calibrated) return null;
-        const liveChance =
-          hp.remainingHpRatio <= 0
-            ? 1
-            : hp.playerHpRatio <= 0
-              ? 0
-              : restartModel.clearProbability(
-                  hp.remainingHpRatio,
-                  synced.remainingSeconds,
-                  calibrated.drift,
-                  calibrated.sigma,
-                  calibrated.deathHazard
-                );
-        const isDeathDominated = calibrated.dominantFailure === "death";
+        resetCombatGate(synced.gateKey);
         return {
           ...commonFields,
           loading: false,
           engineMode: "analytic-fallback",
           dataHealth: isStale ? "stale" : "fresh",
-          confidenceLevel: calibrated.lowConfidence || isDeathDominated || isDryad ? "low" : "normal",
-          trials: calibrated.stats.trials,
-          lowConfidence: calibrated.lowConfidence,
-          dominantFailure: calibrated.dominantFailure,
-          clearChance: liveChance,
-          freshChance: calibrated.freshChance,
+          confidenceLevel: rawEval.confidenceLevel,
+          trials: rawEval.trials,
+          lowConfidence: rawEval.lowConfidence,
+          dominantFailure: rawEval.dominantFailure,
+          clearChance: rawEval.liveChance,
+          freshChance: rawEval.freshChance,
           baselineSource: baseline.source,
           restart: null,
           restartUnavailable: isStale
@@ -27389,20 +27452,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         };
       }
 
-      const model = restartModel.solveCombatRestart?.(baseline.stats, {
-        duration: ctx.ROOM_DURATION_SECONDS,
-        restart: effectiveTiming.restart,
-        retry: effectiveTiming.retry
-      });
-      if (!model) return null;
-      const rawEval = model.evaluate({
-        remainingHpRatio: hp.remainingHpRatio,
-        remainingSeconds: synced.remainingSeconds,
-        elapsedSeconds: synced.elapsedSeconds,
-        playerHpRatio: hp.playerHpRatio,
-        monsterHrid: roomMonsterHrid
-      });
-      if (!rawEval) return null;
       const evaluation = restartModel.applyRestartGate
         ? restartModel.applyRestartGate(combatGate, rawEval, nowMs, synced.gateKey)
         : rawEval;
@@ -27449,6 +27498,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         combatTracker.state.lastWsBattleId || "",
         roomKey,
         room?.monsterHrid || "",
+        ctx.inputRevision || 0,
+        ctx.combatSimTrialsRevision || 0,
+        room?.recommendedLevel,
+        state.characterLabyrinth?.startedAt,
+        state.characterLabyrinth?.currentFloor,
+        ctx.inputRevision,
+        ctx.combatSimTrialsRevision,
         hp.monsterHrid || "",
         state?.combatStartTime || "",
         Math.round(hp.monsterCurrentHp),
@@ -27506,7 +27562,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         const pathRoom = pathRoomKey ? ctx.getRoomAtKey(resolvedState, pathRoomKey) : null;
         const progressToken =
           ctx.buildLabyrinthLiveProgressToken(roomProgress) +
-          `|${pathRoomKey}|${pathRoom?.roomType || ""}|${pathRoom?.skillHrid || ""}` +
+          `|${pathRoomKey}|${pathRoom?.roomType || ""}|${pathRoom?.skillHrid || ""}|${pathRoom?.recommendedLevel || 0}` +
+          `|${resolvedState?.characterLabyrinth?.startedAt ?? ""}|${resolvedState?.characterLabyrinth?.currentFloor ?? ""}` +
           (ctx.restartAdviceEnabled
             ? `|${Math.floor(Date.now() / 1000)}|${JSON.stringify(ctx.gameTravelTiming)}`
             : "|off");
@@ -27532,8 +27589,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         const skillingContext = resolvedState ? ctx.getCurrentSkillingRoomContext?.(resolvedState) : null;
         estimate.mode = estimate.isEnhancing ? "enhancing" : "skilling";
         estimate.roomKey = skillingContext?.roomKey || pathRoomKey || "";
+        estimate.skillHrid = skillingContext?.skillHrid || pathRoom?.skillHrid || "";
+        estimate.startedAt = String(resolvedState?.characterLabyrinth?.startedAt ?? "");
+        estimate.floor = String(resolvedState?.characterLabyrinth?.currentFloor ?? "");
         estimate.roomName = skillingContext?.skillName || (estimate.isEnhancing ? "强化" : "生活");
-        estimate.roomLevel = skillingContext?.recommendedLevel || 0;
+        estimate.roomLevel = skillingContext?.recommendedLevel || pathRoom?.recommendedLevel || 0;
         const anchoredRemaining = ctx.getAnchoredSkillingRemainingSeconds(roomProgress, Date.now());
         estimate.remainingSeconds = Number.isFinite(anchoredRemaining) ? Math.max(0, anchoredRemaining) : NaN;
         estimate.wsAnchored = Boolean(
@@ -27764,7 +27824,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!colCount || x < 0 || y < 0 || x >= colCount || y >= rowCount) {
         return;
       }
-      const roomCells = ctx.findRoomGridCells(rowCount * colCount);
+      const roomCells = ctx.findRoomGridCells(rowCount * colCount, colCount);
       if (!roomCells.length) {
         return;
       }
@@ -27871,7 +27931,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       );
     };
 
-    ctx.getCalculableRoomSnapshot = function getCalculableRoomSnapshot(state) {
+    ctx.getCalculableRoomSnapshot = function getCalculableRoomSnapshot(state, discardedKeys) {
       const roomData = state?.characterLabyrinth?.roomData;
       if (!Array.isArray(roomData) || roomData.length === 0) {
         return {
@@ -27887,6 +27947,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
         for (let x = 0; x < row.length; x += 1) {
           const room = row[x];
+          if (room?.isCleared || discardedKeys?.has(`${x},${y}`)) continue;
           const roomType = String(room?.roomType || "");
           if (roomType !== ctx.LABYRINTH_COMBAT_ROOM_TYPE && roomType !== ctx.LABYRINTH_SKILLING_ROOM_TYPE) {
             continue;
@@ -27921,7 +27982,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     };
 
     ctx.updateAutoRecalcBaseline = function updateAutoRecalcBaseline(state) {
-      const snapshot = ctx.getCalculableRoomSnapshot(state);
+      // A discarded worker result must not suppress the next reveal of the same room.
+      const snapshot = ctx.getCalculableRoomSnapshot(state, ctx.activeFloorRun?.discardedRoomKeys);
       ctx.autoRecalcArmed = true;
       ctx.autoRecalcLabyrinthSignature = ctx.getLabyrinthDisplaySignature(state);
       ctx.lastCalculatedCalculableRoomSignature = snapshot.signature;
@@ -27988,7 +28050,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         for (const roomKey of latestRoomKeys) {
           ctx.pendingAutoRecalcRoomKeys.add(roomKey);
         }
-        const keysToRecalc = Array.from(ctx.pendingAutoRecalcRoomKeys);
+        const keysToRecalc = Array.from(ctx.pendingAutoRecalcRoomKeys).filter(
+          (key) => ctx.isRoomResultDisplayable(latestState, key)
+        );
         ctx.pendingAutoRecalcRoomKeys.clear();
         if (!keysToRecalc.length) {
           return;
@@ -28557,9 +28621,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const loadoutAbilityMap = useCurrentEquippedAbilities
         ? ctx.buildCurrentEquippedAbilityMap(state)
         : loadout?.abilityMap || {};
-      const loadoutTriggerMap = useCurrentEquippedAbilities ? null : loadout?.abilityCombatTriggersMap;
-      const globalTriggerMap = state?.abilityCombatTriggersDict;
-      const loadoutHasTriggerConfig = ctx.hasAnyContainerEntries(loadoutTriggerMap);
+      const triggerMap = useCurrentEquippedAbilities ? state?.abilityCombatTriggersDict : loadout?.abilityCombatTriggersMap;
 
       for (let slot = 1; slot <= ctx.COMBAT_SLOT_COUNT; slot += 1) {
         const abilityHrid = String(loadoutAbilityMap[slot] || loadoutAbilityMap[String(slot)] || "");
@@ -28574,20 +28636,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           continue;
         }
 
-        let abilityTriggers = null;
-        if (loadoutHasTriggerConfig) {
-          if (ctx.hasContainerKey(loadoutTriggerMap, abilityHrid)) {
-            const explicitLoadoutTriggers = ctx.getCombatTriggerList(loadoutTriggerMap, abilityHrid);
-            abilityTriggers = Array.isArray(explicitLoadoutTriggers) ? explicitLoadoutTriggers : [];
-          } else {
-            // When a loadout has its own trigger config, missing ability key means intentionally empty.
-            abilityTriggers = [];
-          }
-        } else {
-          abilityTriggers =
-            ctx.getCombatTriggerList(globalTriggerMap, abilityHrid) ||
-            ctx.getDefaultAbilityTriggers(state, initClientData, abilityHrid);
-        }
+        // A combat loadout with no trigger entry uses an empty list, even when all its lists are empty.
+        const abilityTriggers = ctx.getCombatTriggerList(triggerMap, abilityHrid) ??
+          (useCurrentEquippedAbilities ? ctx.getDefaultAbilityTriggers(state, initClientData, abilityHrid) : []);
 
         abilityDtos.push({
           hrid: abilityHrid,
@@ -29919,6 +29970,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           totalSpentSeconds,
           minElapsedSeconds,
           maxElapsedSeconds,
+          durationM2SecondsSquared: workerResult.durationM2SecondsSquared,
+          durationSuccessComomentSeconds: workerResult.durationSuccessComomentSeconds,
           expectedSecondsPerClearRaw: expectedSecondsPerClear,
           loadoutId: playerData.loadoutInfo.loadoutId || 0,
           loadoutName: playerData.loadoutInfo.loadout?.name || "",
@@ -30671,14 +30724,30 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       };
     }
 
-    function countCompletedLevels(view, maxLevel) {
+    function countCompletedLevels(view, maxLevel, minimum = DEFAULT_BASE_TRIALS) {
       let count = 0;
       for (let lv = 1; lv <= maxLevel; lv++) {
-        if (statsMod.readTrialsAt(view, lv) > 0) count++;
+        if (statsMod.readTrialsAt(view, lv) >= minimum) count++;
       }
       return count;
     }
 
+    function curveCovers(entry, hi, base, target, full) {
+      if (!entry || entry.maxLevel < hi || countCompletedLevels(entry.view, hi, base) !== hi) return false;
+      if (target <= base) return true;
+      return statsMod.selectRefinementLevels(entry.view, hi, target, { forceFull: full }).length === 0;
+    }
+
+    function resolveSeed(seed) {
+      return (Number.isSafeInteger(seed) && (seed >>> 0)) || ctx.DEFAULT_COMBAT_SIM_SEED || DEFAULT_BASE_SEED;
+    }
+
+    // Use a separate sequence for custom seeds. Never append those trials to the default curve.
+    function seededProfile(profile, seed) {
+      if (resolveSeed(seed) === resolveSeed()) return profile;
+      const key = profile.curveKey || `transient:${profile.monsterHrid}:${profile.profileHash}`;
+      return { ...profile, curveKey: `${key}:seed=${resolveSeed(seed)}` };
+    }
     function ensureCurveCapacity(entry, requiredLevel) {
       const needed = Math.max(1, Math.floor(ctx.finiteNumber(requiredLevel, DEFAULT_MAX_LEVEL)));
       if (needed <= entry.maxLevel) return entry;
@@ -30775,14 +30844,15 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
               for (let lv = 1; lv <= limit; lv++) {
                 const diskTrials = statsMod.readTrialsAt(storedView, lv);
                 const memTrials = statsMod.readTrialsAt(entry.view, lv);
-                if (diskTrials > memTrials) {
+                if (diskTrials > memTrials && diskTrials <= (ctx.MAX_COMBAT_SIM_TRIALS || 3000)) {
                   statsMod.writeLevel(entry.view, lv, statsMod.readLevel(storedView, lv));
                 }
               }
               entry.completedLevels = countCompletedLevels(entry.view, entry.maxLevel);
               entry.targetTrials = Math.max(entry.targetTrials, stored.targetTrials || 0);
               entry.fullPrecision = Boolean(stored.fullPrecision);
-              entry.refinedComplete = Boolean(stored.refinedComplete && entry.maxLevel <= stored.maxLevel);
+              entry.refinedComplete = Boolean(stored.refinedComplete && entry.targetTrials > 0 &&
+                curveCovers(entry, entry.maxLevel, DEFAULT_BASE_TRIALS, entry.targetTrials, entry.fullPrecision));
             }
           } catch {
             /* Storage failures degrade gracefully to in-memory curves. */
@@ -30922,8 +30992,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     ) {
       if (!profile || !statsMod) return null;
       const lv = Math.max(1, Math.floor(ctx.finiteNumber(roomLevel, 1)));
-      const goal = Math.max(1, Math.min(3000, Math.floor(ctx.finiteNumber(targetTrials, DEFAULT_BASE_TRIALS))));
-      const entry = await hydrateCombatCurve(profile, lv);
+      const goal = Math.max(1, Math.min(ctx.MAX_COMBAT_SIM_TRIALS || 3000,
+        Math.floor(ctx.finiteNumber(targetTrials, DEFAULT_BASE_TRIALS))));
+      seed = resolveSeed(seed);
+      const entry = await hydrateCombatCurve(seededProfile(profile, seed), lv);
       if (isRunStale?.() || ctx.destroyed) return null;
 
       const existing = statsMod.readLevel(entry.view, lv);
@@ -30965,8 +31037,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           },
           progressTracker
         );
-        if (!deltaStats || ctx.destroyed) return statsMod.readLevel(entry.view, lv);
-        if (statsMod.readTrialsAt(entry.view, lv) !== startIndex) return statsMod.readLevel(entry.view, lv);
+        if (ctx.destroyed || !deltaStats || deltaStats.trials !== goal - startIndex) return null;
+        if (statsMod.readTrialsAt(entry.view, lv) !== startIndex) return null;
         const merged = statsMod.mergeIntoLevel(entry.view, lv, deltaStats);
         persistCurveEntry(entry);
         return merged;
@@ -30998,7 +31070,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const minAcceptableTrials = options.allowBaseCurveHit ? Math.min(trials, DEFAULT_BASE_TRIALS) : trials;
 
       // Fast synchronous O(1) curve hit when memory table already has enough samples.
-      const syncStats = ctx.lookupCombatLevelSync(profile, roomLevel, minAcceptableTrials);
+      const seed = resolveSeed(options.seed);
+      const syncStats = ctx.lookupCombatLevelSync(seededProfile(profile, seed), roomLevel, minAcceptableTrials);
       if (syncStats && (!options.combatUpgrades || options.deferUpgradesToHover)) {
         progressTracker?.add(trials);
         return ctx.buildCombatResultFromCurveStats(syncStats, profile, room, roomKey, { source: "curve" });
@@ -31007,7 +31080,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const stats = await ctx.ensureCombatLevelStats(profile, roomLevel, {
         targetTrials: minAcceptableTrials,
         priority: options.priority ?? 0,
-        seed: options.seed ?? ctx.DEFAULT_COMBAT_SIM_SEED ?? DEFAULT_BASE_SEED,
+        seed,
         progressTracker,
         isRunStale: options.isRunStale
       });
@@ -31021,8 +31094,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             monsterHrid: profile.monsterHrid,
             mazeDifficulty: roomLevel,
             mazeCrateItemHrids: profile.mazeCrateItemHrids,
-            trials,
-            seed: options.seed ?? ctx.DEFAULT_COMBAT_SIM_SEED ?? DEFAULT_BASE_SEED,
+            trials: stats.trials,
+            seed,
             reuseSimulation: true,
             parallel: true
           },
@@ -31063,31 +31136,51 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!profile) return null;
 
       const roomLevel = Math.max(1, Math.floor(ctx.positiveNumber(room.recommendedLevel, 1)));
-      const trials = ctx.normalizeCombatSimTrials(options.trials ?? ctx.getSelectedCombatSimTrials());
-      const cacheKey = `${profile.curveKey}:${roomLevel}:${trials}`;
+      const seed = resolveSeed(options.seed);
+      const stored = options.roomKey && ctx.getSavedRoomResult?.(state, options.roomKey)?.combatPreview;
+      const prior = stored?.profileHash === profile.profileHash ? stored?.liveCombatBaseline?.trials : 0;
+      const requested = ctx.normalizeCombatSimTrials(Math.min(
+        ctx.MAX_COMBAT_SIM_TRIALS || 3000,
+        Math.max(options.trials ?? ctx.getSelectedCombatSimTrials(), Number(prior) || 0)
+      ));
+      const baseStats = await ctx.ensureCombatLevelStats(profile, roomLevel, {
+        targetTrials: requested, priority: 0, seed
+      });
+      if (!baseStats || ctx.destroyed || baseStats.trials < requested) return null;
+      const trials = baseStats.trials;
+      const sequence = seededProfile(profile, seed);
+      const cacheKey = JSON.stringify([sequence.curveKey, profile.monsterHrid, profile.profileHash, roomLevel, seed, trials]);
 
+      // A shared simulation can serve several cells. Keep the caller's own coordinate.
+      const copyForRoom = (value) => {
+        if (ctx.destroyed) return null;
+        // Background refinement may have overtaken this hover. Never regress the badge.
+        if (ctx.lookupCombatLevelSync(sequence, roomLevel, trials + 1)) {
+          if (options.retried) return null;
+          return ctx.ensureCombatUpgradeImpactOnHover(state, initClientData, room, { ...options, retried: true });
+        }
+        const copy = structuredClone(value);
+        const meta = copy?.baseResult?.combatMeta;
+        if (meta) {
+          meta.roomKey = options.roomKey || "";
+          if (meta.combatInputSnapshot) meta.combatInputSnapshot.roomKey = meta.roomKey;
+        }
+        return copy;
+      };
       const hit = upgradeImpactCache.get(cacheKey);
       if (hit) {
         upgradeImpactCache.delete(cacheKey);
         upgradeImpactCache.set(cacheKey, hit);
-        return structuredClone(hit);
+        return copyForRoom(hit);
       }
       if (upgradeInFlight.has(cacheKey)) {
-        return structuredClone(await upgradeInFlight.get(cacheKey));
+        return copyForRoom(await upgradeInFlight.get(cacheKey));
       }
 
       const pending = (async () => {
         const upgradeImpact = {};
         const failedUpgrades = [];
-        const basePromise = ctx
-          .ensureCombatLevelStats(profile, roomLevel, {
-            targetTrials: trials,
-            priority: 0,
-            seed: options.seed ?? ctx.DEFAULT_COMBAT_SIM_SEED ?? DEFAULT_BASE_SEED
-          })
-          .catch(() => null);
         await Promise.all([
-          basePromise,
           ...combatUpgrades.map(async ({ key, buff, level, cost }) => {
             if (cost === null) {
               upgradeImpact[key] = { level, cost: null, clearChance: null, experiencePerHour: null };
@@ -31105,11 +31198,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                 mazeCrateItemHrids: profile.mazeCrateItemHrids,
                 existingTrials: 0,
                 trials,
-                seed: options.seed ?? ctx.DEFAULT_COMBAT_SIM_SEED ?? DEFAULT_BASE_SEED,
+                seed,
                 parallel: true,
                 priority: 0
               });
-              if (!upgradedStats) throw new Error("升级模拟返回空统计");
+              if (upgradedStats?.trials !== trials) throw new Error("升级模拟场数不完整");
               const workerResult = statsMod.toWorkerResult(upgradedStats);
               const xp = root.MwiLabyrinthCombatExperience.summarize(workerResult, ctx.ROOM_ENTRY_SECONDS);
               upgradeImpact[key] = {
@@ -31125,10 +31218,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           })
         ]);
 
-        const baseStats = await basePromise;
-        const baseResult = baseStats
-          ? ctx.buildCombatResultFromCurveStats(baseStats, profile, room, options.roomKey || "", { source: "curve" })
-          : null;
+        const baseResult = ctx.buildCombatResultFromCurveStats(baseStats, profile, room, options.roomKey || "", {
+          source: "curve"
+        });
         const outcome = {
           upgradeImpact,
           failedUpgrades,
@@ -31148,7 +31240,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       });
 
       upgradeInFlight.set(cacheKey, pending);
-      return structuredClone(await pending);
+      return copyForRoom(await pending);
     };
 
     // Two-stage adaptive builder for a single monster's 1..maxLevel curve:
@@ -31173,9 +31265,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!profile || !statsMod) return null;
       const hi = Math.max(DEFAULT_MAX_LEVEL, Math.floor(ctx.finiteNumber(maxLevel, DEFAULT_MAX_LEVEL)));
       const lo = Math.max(1, Math.min(hi, Math.floor(ctx.finiteNumber(minLevel, 1))));
-      const baseN = Math.max(50, Math.min(3000, Math.floor(ctx.finiteNumber(baseTrials, DEFAULT_BASE_TRIALS))));
-      const targetN = Math.max(baseN, Math.min(3000, Math.floor(ctx.finiteNumber(targetTrials, 2500))));
-      const entry = await hydrateCombatCurve(profile, hi);
+      const ceiling = ctx.MAX_COMBAT_SIM_TRIALS || 3000;
+      const baseN = Math.max(50, Math.min(ceiling, Math.floor(ctx.finiteNumber(baseTrials, DEFAULT_BASE_TRIALS))));
+      const targetN = Math.max(baseN, Math.min(ceiling, Math.floor(ctx.finiteNumber(targetTrials, 2500))));
+      seed = resolveSeed(seed);
+      const entry = await hydrateCombatCurve(seededProfile(profile, seed), hi);
       if (cancelled() || ctx.destroyed) return entry;
 
       const sleepMs = (ms) =>
@@ -31218,9 +31312,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                 for (const job of batch) {
                   let expected = expectedTrials.get(job.level);
                   if (expected === undefined) expected = statsMod.readTrialsAt(entry.view, job.level);
-                  if (job.startIndex === expected) {
-                    runnable.push(job);
-                    expectedTrials.set(job.level, expected + job.trials);
+                  // A foreground query may already have filled part of this chunk.
+                  // Rebase under the per-level lock and keep a contiguous trial prefix.
+                  const end = job.startIndex + job.trials;
+                  if (expected < end) {
+                    runnable.push({ ...job, startIndex: expected, trials: end - expected });
+                    expectedTrials.set(job.level, end);
                   }
                 }
                 if (!runnable.length) continue;
@@ -31233,13 +31330,15 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                   priority: wavePriority
                 });
                 if (ctx.destroyed) return;
+                if (rows?.length !== runnable.length) throw new Error("战斗曲线批次不完整");
                 for (let rIdx = 0; rIdx < rows.length; rIdx++) {
                   const row = rows[rIdx];
                   const job = runnable[rIdx];
-                  if (row?.stats && job && statsMod.readTrialsAt(entry.view, row.level) === job.startIndex) {
-                    statsMod.mergeIntoLevel(entry.view, row.level, row.stats);
-                    mergedAny = true;
-                  }
+                  if (row?.level !== job.level || row.stats?.trials !== job.trials ||
+                      statsMod.readTrialsAt(entry.view, job.level) !== job.startIndex)
+                    throw new Error("战斗曲线样本范围不匹配");
+                  statsMod.mergeIntoLevel(entry.view, job.level, row.stats);
+                  mergedAny = true;
                 }
               } finally {
                 releaseLock();
@@ -31294,11 +31393,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (cancelled() || ctx.destroyed) return entry;
 
       // Stage 2: refine transition levels +/-15 buffer & anomaly points (or all levels in fullPrecision mode).
-      if (targetN > baseN) {
+      while (targetN > baseN && !cancelled() && !ctx.destroyed) {
         const refineLevels = statsMod.selectRefinementLevels(entry.view, hi, targetN, {
           minLevel: lo,
           forceFull: Boolean(fullPrecision)
         });
+        // Refined samples can move the transition boundary. Only fill newly uncovered levels.
+        if (!refineLevels.length) break;
         const stage2Jobs = [];
         for (const lv of refineLevels) {
           const have = statsMod.readTrialsAt(entry.view, lv);
@@ -31317,10 +31418,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       }
 
       if (!cancelled() && !ctx.destroyed) {
-        entry.baseTrials = Math.max(entry.baseTrials, baseN);
-        entry.targetTrials = Math.max(entry.targetTrials, targetN);
+        entry.baseTrials = baseN;
+        entry.targetTrials = targetN;
         entry.fullPrecision = Boolean(fullPrecision);
-        entry.refinedComplete = true;
+        entry.completedLevels = countCompletedLevels(entry.view, entry.maxLevel, baseN);
+        entry.refinedComplete = curveCovers(entry, hi, baseN, targetN, entry.fullPrecision);
         persistCurveEntry(entry);
       }
       return entry;
@@ -31464,7 +31566,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           e.completedLevels >= defaultMaxLevel &&
           e.refinedComplete &&
           e.targetTrials >= targetTrials &&
-          (!fullPrecision || e.fullPrecision)
+          (!fullPrecision || e.fullPrecision) &&
+          curveCovers(e, defaultMaxLevel, DEFAULT_BASE_TRIALS, targetTrials, fullPrecision)
         );
       });
       if (allReady) {
@@ -31534,7 +31637,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             const entry = hydratedEntries[i];
             const needsStage1 = entry.completedLevels < defaultMaxLevel;
             const needsStage2 =
-              !entry.refinedComplete || entry.targetTrials < targetTrials || (fullPrecision && !entry.fullPrecision);
+              !entry.refinedComplete || entry.targetTrials < targetTrials || (fullPrecision && !entry.fullPrecision) ||
+              !curveCovers(entry, defaultMaxLevel, DEFAULT_BASE_TRIALS, targetTrials, fullPrecision);
             if (!needsStage1 && !needsStage2) continue;
 
             const hotList = [];
@@ -31567,7 +31671,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           if (!isCancelled()) {
             recount();
             backgroundProgress.currentMonster = "";
-            backgroundProgress.stage = "ready";
+            backgroundProgress.stage = backgroundProgress.refinedMonsters === profiles.length &&
+              hydratedEntries.every((e) => curveCovers(e, defaultMaxLevel, DEFAULT_BASE_TRIALS, targetTrials, fullPrecision))
+              ? "ready" : "idle";
             void curveStore?.flush?.();
           }
         } catch {
@@ -31643,7 +31749,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         return [];
       }
       if (!Array.isArray(roomKeys) || roomKeys.length === 0) {
-        return Array.from({ length: totalCount }, (_unused, index) => index);
+        const indexes = [];
+        for (let i = 0; i < totalCount; i++) {
+          if (!flatRooms[i]?.isCleared || !ctx.isCalculableRoom(flatRooms[i])) indexes.push(i);
+        }
+        return indexes;
       }
       const indexes = new Set();
       for (const roomKey of roomKeys) {
@@ -31651,7 +31761,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         if (index < 0) {
           continue;
         }
-        if (!ctx.isCalculableRoom(flatRooms[index])) {
+        if (!ctx.isCalculableRoom(flatRooms[index]) || flatRooms[index].isCleared) {
           continue;
         }
         indexes.add(index);
@@ -31772,7 +31882,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             const changedMonsterSet = new Set(diff.changedMonsters);
             const affectedCombatKeys = [];
             const colCount = Array.isArray(roomRows[0]) ? roomRows[0].length : 0;
-            const roomCells = colCount > 0 ? ctx.findRoomGridCells(flatRooms.length) : [];
+            const roomCells = colCount > 0 ? ctx.findRoomGridCells(flatRooms.length, colCount) : [];
             for (let idx = 0; idx < flatRooms.length; idx += 1) {
               const room = flatRooms[idx];
               if (!room) continue;
@@ -31797,6 +31907,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                 const cell = roomCells[idx];
                 if (cell && ctx.isRoomResultDisplayable(state, roomKey, cell)) {
                   ctx.clearCellCombatPreview?.(cell);
+                  ctx.removeBadge?.(cell);
+                  ctx.clearRoomEstimate?.(roomKey);
                   affectedCombatKeys.push(roomKey);
                 }
               }
@@ -31866,7 +31978,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         return ctx.destroyed || Boolean(runSignature && latestSignature !== runSignature);
       }
 
-      const roomCells = ctx.findRoomGridCells(flatRooms.length);
+      const roomCells = ctx.findRoomGridCells(flatRooms.length, colCount);
       if (roomCells.length !== flatRooms.length) {
         ctx.setControlStatus({
           running: false,
@@ -32012,6 +32124,27 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
       }
 
+      // A room can change while a worker runs, without changing the floor signature.
+      function canApplyRoom(room, cell, roomKey, result) {
+        const live = ctx.getRoomAtKey(ctx.getGameState(), roomKey);
+        const meta = result?.combatMeta;
+        const latestHash = meta && ctx.getLatestCombatProfileHash?.(room.monsterHrid);
+        if ((meta && ((latestHash && latestHash !== meta.profileHash) ||
+            meta.trials < (ctx.getRoomCombatTrialTarget?.() ?? 1))) ||
+          (ctx.isCalculableRoom(live) && live.isCleared) || ctx.getRoomKeyFromCell(cell) !== roomKey ||
+            live?.roomType !== room?.roomType ||
+            live?.skillHrid !== room?.skillHrid || live?.monsterHrid !== room?.monsterHrid ||
+            Number(live?.recommendedLevel || 0) !== Number(room?.recommendedLevel || 0)) {
+          if (options.snapshot) (options.snapshot.discardedRoomKeys ??= new Set()).add(roomKey);
+          if (ctx.isCalculableRoom(live) && !live.isCleared) ctx.pendingAutoRecalcRoomKeys.add(roomKey);
+          return false;
+        }
+        const shown = meta && ctx.combatPreviewByCell.get(cell);
+        if (shown?.profileHash === meta?.profileHash && shown?.liveCombatBaseline?.trials > meta?.trials &&
+          ctx.matchesRoomPreview(live, roomKey, shown)) return false;
+        return true;
+      }
+
       function applyRoomResult(room, cell, roomKey, result) {
         if (!result) {
           clearRoomDisplay(room, cell, roomKey);
@@ -32073,7 +32206,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             });
             progressTracker.add(1, roomProgressMessage);
           } catch (error) {
-            if (isRunStale()) return;
+            if (isRunStale() || !canApplyRoom(room, cell, roomKey)) return;
             console.error("[Lab Clear Rate] room calculation failed:", roomKey, error);
             progressTracker.add(1, roomProgressMessage);
             clearRoomDisplay(room, cell, roomKey);
@@ -32122,7 +32255,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
               }
             );
           } catch (error) {
-            if (isRunStale()) return;
+            if (isRunStale() || !canApplyRoom(room, cell, roomKey)) return;
             console.error("[Lab Clear Rate] room calculation failed:", roomKey, error);
             roomTracker.complete();
             if (deferCombatUpgrades)
@@ -32143,7 +32276,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           }
         }
 
-        if (isRunStale()) return;
+        if (isRunStale() || !canApplyRoom(room, cell, roomKey, result)) return;
 
         applyRoomResult(room, cell, roomKey, result);
         if (deferCombatUpgrades && result && room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE) {
@@ -32193,7 +32326,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                   entry.room,
                   maxEnhancementByItem,
                   upgradeTracker,
-                  combatTrials,
+                  entry.result.combatMeta?.trials || combatTrials,
                   entry.roomKey,
                   {
                     labyrinthUpgradeLevels,
@@ -32205,6 +32338,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
                 );
                 if (isRunStale()) return;
                 upgradeTracker.complete();
+                if (!canApplyRoom(entry.room, entry.cell, entry.roomKey, entry.result)) continue;
                 if (outcome?.upgradeImpact) {
                   entry.result.upgradeImpact = outcome.upgradeImpact;
                   if (ctx.isRoomResultDisplayable(ctx.getGameState(), entry.roomKey, entry.cell)) {
@@ -33629,6 +33763,28 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     return clamp(meanSpentSeconds, Math.max(0.5, minElapsedSeconds || 0.5), duration);
   }
 
+  // Native death, timeout or victory overrides any pending simulation and its entire distribution.
+  function resolveCombatOutcome(remainingHpRatio, playerHpRatio, remainingSeconds, fallback = Infinity, restartSeconds = Infinity) {
+    const won = remainingHpRatio <= 0;
+    const died = !won && playerHpRatio <= 0;
+    if (!won && !died && !(Number.isFinite(remainingSeconds) && remainingSeconds <= 0)) return null;
+    return {
+      decision: won ? "done" : "ended",
+      liveChance: won ? 1 : 0,
+      deathRate: died ? 1 : 0,
+      timeoutRate: won || died ? 0 : 1,
+      meanRemainingSpentSeconds: 0,
+      expectedRemainingSeconds: 0,
+      continueSeconds: won ? 0 : fallback,
+      commitSeconds: won ? 0 : fallback,
+      restartSeconds,
+      saving: 0,
+      pessimisticSaving: 0,
+      qualifiesRestart: false,
+      staysRestart: false,
+      suppressedReason: ""
+    };
+  }
   // WASM 局中续算精确更新理论决策（含 8s 宽限期、低先验样本抑制、Wilson <1%、保守置信界与迟滞）
   function evaluateResumedCombatState(rawBaselineStats, resumeResult, options = {}) {
     if (!resumeResult || typeof resumeResult !== "object") return null;
@@ -33706,37 +33862,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       confidenceLevel
     };
 
-    if (remainingHpRatio <= 0) {
-      return {
-        ...baseOut,
-        decision: "done",
-        liveChance: 1,
-        continueSeconds: 0,
-        commitSeconds: 0,
-        restartSeconds,
-        saving: 0,
-        pessimisticSaving: 0,
-        qualifiesRestart: false,
-        staysRestart: false,
-        suppressedReason: ""
-      };
-    }
-
-    if (playerHpRatio <= 0) {
-      return {
-        ...baseOut,
-        decision: "ended",
-        liveChance: 0,
-        continueSeconds: Number.isFinite(fresh) ? retry + fresh : Infinity,
-        commitSeconds: Number.isFinite(fresh) ? retry + fresh : Infinity,
-        restartSeconds,
-        saving: 0,
-        pessimisticSaving: 0,
-        qualifiesRestart: false,
-        staysRestart: false,
-        suppressedReason: ""
-      };
-    }
+    const outcome = resolveCombatOutcome(remainingHpRatio, playerHpRatio, remainingSeconds, retry + fresh, restartSeconds);
+    if (outcome) return { ...baseOut, ...outcome };
 
     if (
       !extracted ||
@@ -33888,36 +34015,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       confidenceLevel: "low"
     };
 
-    if (remainingHpRatio <= 0) {
-      return {
-        ...baseOut,
-        decision: "done",
-        liveChance: 1,
-        continueSeconds: 0,
-        commitSeconds: 0,
-        restartSeconds,
-        saving: 0,
-        pessimisticSaving: 0,
-        qualifiesRestart: false,
-        staysRestart: false,
-        suppressedReason: ""
-      };
-    }
-    if (playerHpRatio <= 0) {
-      return {
-        ...baseOut,
-        decision: "ended",
-        liveChance: 0,
-        continueSeconds: Number.isFinite(fresh) ? retry + fresh : Infinity,
-        commitSeconds: Number.isFinite(fresh) ? retry + fresh : Infinity,
-        restartSeconds,
-        saving: 0,
-        pessimisticSaving: 0,
-        qualifiesRestart: false,
-        staysRestart: false,
-        suppressedReason: ""
-      };
-    }
+    const outcome = resolveCombatOutcome(remainingHpRatio, playerHpRatio, remainingSeconds, retry + fresh, restartSeconds);
+    if (outcome) return { ...baseOut, ...outcome };
     if (
       !hasTiming ||
       !Number.isFinite(fresh) ||
@@ -34180,10 +34279,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!unit) continue;
       const hrid = String(unit.combatMonsterHrid || unit.monsterHrid || unit.hrid || "");
       if (hrid && !monsterHrids.includes(hrid)) monsterHrids.push(hrid);
-      const cur = Number(unit.currentHitpoints ?? unit.combatDetails?.currentHitpoints);
+      const rawCur = unit.currentHitpoints ?? unit.combatDetails?.currentHitpoints;
+      const cur = Number(rawCur);
       const max = Number(unit.maxHitpoints ?? unit.combatDetails?.maxHitpoints);
-      if (Number.isFinite(cur)) monsterCur += Math.max(0, cur);
-      if (Number.isFinite(max)) monsterMax += Math.max(0, max);
+      if (rawCur == null || rawCur === "" || !Number.isFinite(cur) || !Number.isFinite(max) || max <= 0) return null;
+      monsterCur += Math.max(0, cur);
+      monsterMax += max;
     }
     if (!(monsterMax > 0)) return null;
 
@@ -34475,6 +34576,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             monsterDetail,
             roomLevel
           );
+          // Per-damage buffs (Shield Bash) use the observed hit, and misses must not refresh an earlier buff.
+          if (rawBuff.isPerDamageDealt) {
+            if (!(oppHpDrop > 0)) continue;
+            s.ratioBoost *= oppHpDrop;
+            s.flatBoost *= oppHpDrop;
+          }
           if (s.uniqueHrid && s.typeHrid && s.durationMs > 0) {
             dest.buffs.set(s.uniqueHrid, {
               uniqueHrid: s.uniqueHrid,
@@ -34670,8 +34777,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
       if (msg.type === "battle_consumable_ability_updated") {
         if (packetBattleId) {
-          tracker.lastWsBattleId = packetBattleId;
           if (tracker.battleId && packetBattleId !== tracker.battleId) return { newBattle: false };
+          tracker.lastWsBattleId = packetBattleId;
           if (!tracker.battleId) tracker.battleId = packetBattleId;
         }
         tracker.lastPacketLocalMs = now;
@@ -35003,6 +35110,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     resetRestartGate,
     wilsonUpper,
     createCombatTracker,
+    resolveCombatOutcome,
     readLiveCombatHpSnapshot,
     calibrateFromStats(rawStats, duration = DEFAULT_DURATION) {
       const stats = extractBaselineCombatStats(rawStats);
@@ -36375,6 +36483,44 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       saveTimer = null;
     const pending = new Map();
     ctx.roomResultsStorageError = false;
+    // Validate against native roomData, not only the character/floor and model version.
+    // Skill previews before roomLevel was recorded are recomputed once, never guessed.
+    ctx.matchesRoomPreview = (room, roomKey, preview) => {
+      if (!room?.roomType || !roomKey || !preview || preview.roomKey !== roomKey) return false;
+      if (preview.type === "reward-only")
+        return room.roomType === preview.roomType &&
+          (room.roomType === ctx.LABYRINTH_TREASURE_ROOM_TYPE || room.roomType === ctx.LABYRINTH_DESCEND_ROOM_TYPE);
+      if (room.isCleared) return false;
+      const level = Number(room.recommendedLevel);
+      if (room.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE)
+        return preview.type === "combat" && !!room.monsterHrid && preview.monsterHrid === room.monsterHrid &&
+          preview.baseCombatLevel === level && preview.combatModelSignature === ctx.COMBAT_MODEL_SIGNATURE;
+      return room.roomType === ctx.LABYRINTH_SKILLING_ROOM_TYPE &&
+        (preview.type === "skilling" || preview.type === "enhancing") && !!room.skillHrid &&
+        preview.skillId === ctx.skillHridToSkillId(room.skillHrid) && preview.roomLevel === level;
+    };
+    // Re-read the persisted floor setting once per revision, never per cell.
+    let trialRevision = -1, targetTrials = 1;
+    ctx.getRoomCombatTrialTarget = () => {
+      if (trialRevision !== (ctx.combatSimTrialsRevision || 0)) {
+        targetTrials = ctx.loadCombatSimTrialsSetting?.() ?? ctx.DEFAULT_COMBAT_SIM_TRIALS ?? 1;
+        trialRevision = ctx.combatSimTrialsRevision || 0;
+      }
+      return targetTrials;
+    };
+    function matchesRecord(entry, room) {
+      if (!entry || (entry.combatPreview && entry.skillingPreview)) return false;
+      const preview = entry.combatPreview || entry.skillingPreview;
+      if (entry.combatPreview) {
+        const hash = ctx.getLatestCombatProfileHash?.(preview.monsterHrid);
+        const n = preview.liveCombatBaseline?.trials;
+        if ((hash && hash !== preview.profileHash) || !Number.isSafeInteger(n) || n < ctx.getRoomCombatTrialTarget())
+          return false;
+      }
+      return ctx.matchesRoomPreview(room, entry.key, preview) &&
+        (preview.type === "combat") === Boolean(entry.combatPreview) &&
+        (preview.type === "reward-only") === !entry.result;
+    }
     function normalizeFloorKey(raw) {
       if (typeof raw !== "string" || !raw) return "";
       try {
@@ -36399,17 +36545,32 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const manualIgnoreSkip = Boolean(state?.characterSetting?.labyrinthManualPathIgnoreSkip);
       const out = {};
 
-      const toEval = (roomKey, clearChance, expectedSecondsPerClear) => {
+      const toEval = (roomKey, clearChance, expectedSecondsPerClear, baseline) => {
         if (!Number.isFinite(clearChance)) return null;
         const p = Math.min(1, Math.max(0, Number(clearChance)));
-        const t_f = 120;
-        let t_s = 120;
-        if (p > 0 && Number.isFinite(expectedSecondsPerClear)) {
-          const derived = expectedSecondsPerClear - ((1 - p) * t_f + 1) / p;
-          t_s = Math.min(120, Math.max(1, derived));
-        }
         const [x, y] = roomKey.split(",").map(Number);
         const room = rows?.[y]?.[x] || null;
+        const duration = ctx.ROOM_DURATION_SECONDS ?? 120;
+        const travel = ctx.ROOM_ENTRY_SECONDS ?? 1;
+        const bounded = (seconds) => Math.min(duration, Math.max(0, seconds));
+        const hasEta = p > 0 && Number.isFinite(expectedSecondsPerClear);
+        let t_f = duration;
+        let t_s = hasEta ? bounded(expectedSecondsPerClear - ((1 - p) * duration + travel) / p) : duration;
+        if (room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE) {
+          const { trials, successes, totalSpentSeconds, durationSuccessComomentSeconds: c } = baseline || {};
+          const valid = trials > 0 && successes / trials === p && Number.isFinite(totalSpentSeconds);
+          // Combat losses may end early. The stored co-moment is sum(win times) - wins * mean.
+          if (valid && Number.isFinite(c)) {
+            const mean = totalSpentSeconds / trials;
+            if (successes > 0) t_s = bounded(mean + c / successes);
+            if (successes < trials) t_f = bounded(mean - c / (trials - successes));
+          } else if (baseline?.failedByDeath !== 0 && (valid || hasEta)) {
+            // Older samples lack separate times. Keep the overall mean so the route matches the badge.
+            const mean = bounded(valid ? totalSpentSeconds / trials : p * expectedSecondsPerClear - travel);
+            if (p > 0) t_s = mean;
+            if (p < 1) t_f = mean;
+          }
+        }
         const lv = Number(room?.recommendedLevel);
         const rawSigma =
           shroudItemHrid && Number.isFinite(lv) ? root.MwiLabyrinthShrouds?.success?.(shroudItemHrid, lv) : null;
@@ -36433,13 +36594,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
       for (const [roomKey, entry] of records.entries()) {
         const r = entry?.result;
-        if (!r || !Number.isFinite(r.clearChance)) continue;
-        const ev = toEval(roomKey, r.clearChance, r.expectedSecondsPerClear);
+        if (!r || !Number.isFinite(r.clearChance) || !matchesRecord(entry, ctx.getRoomAtKey(state, roomKey))) continue;
+        const ev = toEval(roomKey, r.clearChance, r.expectedSecondsPerClear, entry.combatPreview?.liveCombatBaseline);
         if (ev) out[roomKey] = ev;
       }
       if (ctx.latestRoomEstimateByRoomKey instanceof Map) {
         for (const [roomKey, est] of ctx.latestRoomEstimateByRoomKey.entries()) {
-          if (Object.hasOwn(out, roomKey) || !est) continue;
+          if (records.has(roomKey) || !est || !ctx.isRoomResultDisplayable(state, roomKey)) continue;
           const ev = toEval(roomKey, est.clearChance, est.expectedSeconds ?? est.expectedSecondsPerClear);
           if (ev) out[roomKey] = ev;
         }
@@ -36489,6 +36650,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (!next || next === scope) return next;
       ctx.flushRoomResults();
       scope = next;
+      trialRevision = -1;
       records = new Map();
       ctx.roomResultsStorageError = false;
       ctx.clearDisplayedRoomData();
@@ -36514,13 +36676,19 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           )
             continue;
           if (!r && !entry.skillingPreview && !entry.combatPreview) continue;
-          const [x, y] = entry.key.split(",").map(Number);
-          const room = state?.characterLabyrinth?.roomData?.[y]?.[x];
-          if (
-            (entry.combatPreview || room?.roomType === ctx.LABYRINTH_COMBAT_ROOM_TYPE) &&
-            entry.combatPreview?.combatModelSignature !== ctx.COMBAT_MODEL_SIGNATURE
-          )
-            continue;
+          if (entry.combatPreview) {
+            const p = entry.combatPreview, b = p.liveCombatBaseline;
+            // Older hover previews could combine a new estimate with the previous sample set.
+            if (!b || !r || !Number.isSafeInteger(b.successes) || !Number.isFinite(b.totalSpentSeconds) ||
+              b.successes / b.trials !== r.clearChance) continue;
+            const eta = b.successes ? (b.totalSpentSeconds + b.trials * (ctx.ROOM_ENTRY_SECONDS ?? 1)) / b.successes : Infinity;
+            if (r.expectedSecondsPerClear !== eta && !(Math.abs(r.expectedSecondsPerClear - eta) < 1e-6)) continue;
+            delete p.upgradeImpactLoading;
+            delete p.upgradeRetryAfter;
+            if (p.upgradeTrials !== b.trials) delete p.upgradeImpact;
+          } else if (r && entry.skillingPreview?.entrySeconds !== (ctx.ROOM_ENTRY_SECONDS ?? 1)) continue;
+          const rows = state?.characterLabyrinth?.roomData;
+          if (rows?.[0]?.length && !matchesRecord(entry, ctx.getRoomAtKey(state, entry.key))) continue;
           records.set(entry.key, entry);
         }
       } catch {
@@ -36540,11 +36708,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ctx.clearDisplayedRoomData();
     };
     ctx.saveRoomResult = (state, roomKey, result, cell) => {
-      // Do not let an old asynchronous simulation write into a different floor or character.
-      if (!scope || ctx.roomResultScope(state) !== scope || ctx.roomResultScope(ctx.getGameState()) !== scope) return;
       const skillingPreview = ctx.skillingPreviewByCell.get(cell) || null;
       const combatPreview = ctx.combatPreviewByCell.get(cell) || null;
-      if (!result && !skillingPreview && !combatPreview) return;
+      if (!skillingPreview && !combatPreview) return;
+      const live = ctx.getGameState();
+      if (!scope || ctx.roomResultScope(state) !== scope || ctx.roomResultScope(live) !== scope ||
+          ctx.getRoomKeyFromCell(cell) !== roomKey) return;
+      if (!matchesRecord({ key: roomKey, result, skillingPreview, combatPreview }, ctx.getRoomAtKey(live, roomKey)))
+        return;
       const cloneValue = (val) => {
         if (val === null || val === undefined) return null;
         try {
@@ -36567,11 +36738,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         combatPreview: cloneValue(combatPreview)
       };
       records.set(roomKey, entry);
+      markRecordsChanged();
+    };
+    function markRecordsChanged() {
       recordsRevision += 1;
       lastRestoreSig = "";
       dirty = true;
       if (saveTimer === null) saveTimer = ctx.setTimeout(ctx.flushRoomResults, 250);
-    };
+    }
     ctx.isRoomResultDisplayable = (state, roomKey, cell) => {
       const [x, y] = roomKey.split(",").map(Number);
       const room = state?.characterLabyrinth?.roomData?.[y]?.[x];
@@ -36588,27 +36762,18 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       for (const roomKey of roomKeys) {
         if (records.delete(roomKey)) removed = true;
       }
-      if (removed) {
-        recordsRevision += 1;
-        lastRestoreSig = "";
-        dirty = true;
-        if (saveTimer === null) saveTimer = ctx.setTimeout(ctx.flushRoomResults, 250);
-      }
+      if (removed) markRecordsChanged();
     };
     ctx.getSavedRoomResult = (state, roomKey) => {
       if (!roomKey || !scope || ctx.roomResultScope(state) !== scope) return null;
-      return records.get(roomKey) || null;
+      const entry = records.get(roomKey);
+      return entry && matchesRecord(entry, ctx.getRoomAtKey(state, roomKey)) ? entry : null;
     };
     ctx.hasSavedRoomResult = (state, roomKey) => {
-      if (ctx.roomResultScope(state) !== scope || !records.has(roomKey)) return false;
-      const record = records.get(roomKey);
+      if (!records.has(roomKey)) return false;
+      const record = ctx.getSavedRoomResult(state, roomKey);
+      if (!record) return false;
       if (record.combatPreview) {
-        const [rx, ry] = roomKey.split(",").map(Number);
-        const monsterHrid =
-          record.combatPreview.monsterHrid || state?.characterLabyrinth?.roomData?.[ry]?.[rx]?.monsterHrid;
-        if (record.combatPreview.combatModelSignature !== ctx.COMBAT_MODEL_SIGNATURE) return false;
-        const expectedProfileHash = ctx.getLatestCombatProfileHash?.(monsterHrid);
-        if (expectedProfileHash && record.combatPreview.profileHash !== expectedProfileHash) return false;
         const impact = record.combatPreview.upgradeImpact;
         if (impact) {
           if (Object.values(impact).some((item) => item?.cost !== null && !Number.isFinite(item?.experiencePerHour))) {
@@ -36620,10 +36785,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       }
       const preview = record.skillingPreview;
       if (preview && preview.type !== "reward-only") {
-        const [rx, ry] = roomKey.split(",").map(Number);
-        const skillHrid =
-          (preview.skillId ? `/skills/${preview.skillId}` : "") ||
-          state?.characterLabyrinth?.roomData?.[ry]?.[rx]?.skillHrid;
+        const skillHrid = `/skills/${preview.skillId}`;
         const expectedSkillKey = ctx.getLatestSkillProfileKey?.(skillHrid);
         if (expectedSkillKey && preview.profileKey !== expectedSkillKey) return false;
       }
@@ -36631,28 +36793,52 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       return !preview || preview.type === "reward-only" || preview.upgradePreviewVersion === 1;
     };
     ctx.restoreSavedRoomResults = (state) => {
-      ctx.bindFloorExitPreview(state);
-      if (!ctx.roomResultScope(state) || ctx.roomResultScope(state) !== scope) return;
+      if (!scope || ctx.roomResultScope(state) !== scope) return;
       const rows = state.characterLabyrinth.roomData;
       if (!Array.isArray(rows) || !rows.length || !rows[0]?.length) return;
       const width = rows[0].length;
-      const flatRooms = rows.flat();
-      const cells = ctx.findRoomGridCells(flatRooms.length);
-      if (cells.length !== flatRooms.length) return;
-      for (let index = 0; index < flatRooms.length; index++) {
-        const room = flatRooms[index];
+      const count = rows.length * width;
+      const cells = ctx.findRoomGridCells(count, width);
+      if (cells.length !== count) return;
+      ctx.bindFloorExitPreview(state, cells);
+      let staleKeys;
+      for (let index = 0; index < count; index++) {
+        const room = rows[Math.floor(index / width)]?.[index % width];
+        const roomKey = `${index % width},${Math.floor(index / width)}`;
+        const entry = records.get(roomKey);
+        if (entry && !matchesRecord(entry, room)) {
+          const cell = cells[index];
+          ctx.removeBadge(cell);
+          ctx.clearCellSkillingPreview(cell);
+          ctx.clearCellCombatPreview(cell);
+          ctx.clearRoomEstimate(roomKey);
+          records.delete(roomKey);
+          (staleKeys ??= new Set()).add(roomKey);
+          if (ctx.isRoomResultDisplayable(state, roomKey, cell)) ctx.pendingAutoRecalcRoomKeys.add(roomKey);
+        }
         if (
           !room?.roomType ||
           (room.roomType !== ctx.LABYRINTH_TREASURE_ROOM_TYPE && room.roomType !== ctx.LABYRINTH_DESCEND_ROOM_TYPE)
         )
           continue;
-        const roomKey = `${index % width},${Math.floor(index / width)}`;
         if (records.has(roomKey)) continue;
         const preview = ctx.buildRewardOnlyPreview(state, room);
         if (preview) {
           ctx.setCellSkillingPreview(cells[index], preview);
           ctx.saveRoomResult(state, roomKey, null, cells[index]);
         }
+      }
+      if (staleKeys) {
+        markRecordsChanged();
+        // A hidden cell can be revealed again with the very same skill and level.
+        if (ctx.activeFloorRun) {
+          const discarded = ctx.activeFloorRun.discardedRoomKeys ??= new Set();
+          for (const key of staleKeys) discarded.add(key);
+        }
+        for (const prior of ctx.lastCalculatedCalculableRoomEntries) {
+          if (staleKeys.has(prior.split("|", 1)[0])) ctx.lastCalculatedCalculableRoomEntries.delete(prior);
+        }
+        if (ctx.pendingAutoRecalcRoomKeys.size && !ctx.autoRecalcTimerId) ctx.scheduleAutoRecalcIfNeeded(state);
       }
       const sameCells =
         Array.isArray(lastRestoreCells) &&
@@ -39548,7 +39734,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         previous = null;
         return;
       }
-      previous = { run: current, level: current.level, action: current.action, until: now + 2500 };
+      previous = { run: current, level: current.level, action: current.action, until: now + 2500,
+        battleId: current.battleId, timeoutAt: current.timeoutAt };
     }
     // Skill packets contain lifetime totals, not incremental rewards. The same values are
     // visible again in React state, so never lower a high-water mark on delayed packets.
@@ -39596,6 +39783,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const validRun = lab && lab.isActive !== false && Number.isFinite(id) && id > 0 &&
         Number.isInteger(level) && level > 0 && level <= 10000;
       const continuing = validRun && current?.active && current.id === id;
+      // A socket update can advance the floor before React commits its board and progress.
+      if (continuing && level < current.level) return;
       const map = state.characterSkillMap;
       if (previous && now > previous.until) previous = null;
       if (current?.active) {
@@ -39647,7 +39836,18 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
         current.action = state.characterActions?.[0]?.id ?? null;
         current.foreign = !!state.characterActions?.[0] && !live;
-        current.inRoom = !!(state.labyrinthRoomProgress || state.labyrinthBattleMonsters?.length);
+        const board = state.characterLabyrinth;
+        const synced = board === lab || (Number(board?.currentFloor) === level && stamp(board?.startedAt) === id);
+        const tail = previous?.run === current && previous.level !== level ? previous : null;
+        const battleId = String(state.battleId ?? "");
+        const timeoutAt = String(state.labyrinthRoomProgress?.timeoutAt ?? "");
+        const inBattle = state.labyrinthBattleMonsters?.length && (!tail || (battleId && battleId !== tail.battleId));
+        const inSkill = state.labyrinthRoomProgress && (!tail || (timeoutAt && timeoutAt !== tail.timeoutAt));
+        current.inRoom = synced && !!(inBattle || inSkill);
+        if (synced) {
+          current.battleId = battleId;
+          current.timeoutAt = timeoutAt;
+        }
       }
       lastMap = map;
       if (state.lootLog !== lastLog && Array.isArray(state.lootLog)) {
@@ -39711,9 +39911,14 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       const entry = ctx.hasSavedRoomResult(state, key) && ctx.getSavedRoomResult(state, key);
       const data = combat ? entry?.combatPreview : entry?.skillingPreview;
       const live = ctx.latestLiveRoomEstimate;
-      const matching = live?.roomKey === key && (!live.roomLevel || +live.roomLevel === lv) &&
-        Boolean(live.isCombat) === combat && !live.loading && !["stale", "mismatch"].includes(live.dataHealth) &&
-        Number.isFinite(live.clearChance) && ctx.isRoomChallengeRunning(state);
+      const matching = live?.roomKey === key && +live.roomLevel === lv && +live.floor === current.level &&
+        stamp(live.startedAt) === current.id && Boolean(live.isCombat) === combat && !live.loading &&
+        live.dataHealth !== "stale" && live.dataHealth !== "mismatch" && Number.isFinite(live.clearChance) &&
+        (combat ? live.monsterHrid === room.monsterHrid &&
+          (!live.battleMonsterHrid || live.battleMonsterHrid === room.monsterHrid) &&
+          (state.battleId == null || String(state.battleId) === String(live.battleId)) &&
+          (!live.profileHash || !data?.profileHash || live.profileHash === data.profileHash)
+          : live.skillHrid === room.skillHrid) && ctx.isRoomChallengeRunning(state);
       let chance = matching ? live.clearChance : null;
       const reward = empty(), rates = empty();
       let known = false, hasRate = false;
@@ -39725,7 +39930,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         if (!xp) {
           const cache = ctx.liveCombatProfileCache;
           if (cache?.profile && cache.key === [owner, room.monsterHrid, ctx.inputRevision || 0].join("|")) {
-            const stats = ctx.lookupCombatLevelSync?.(cache.profile, lv);
+            const stats = ctx.lookupCombatLevelSync?.(cache.profile, lv, ctx.getRoomCombatTrialTarget?.() ?? 1);
             const worker = stats && root.MwiLabyrinthCombatStats.toWorkerResult(stats, { entrySeconds: ctx.ROOM_ENTRY_SECONDS });
             if (worker) {
               try {
@@ -40266,9 +40471,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       setItem(key, value, identity) {
         try {
           const scoped = storageKey(key, identity);
-          if (scoped) window.localStorage.setItem(scoped, value);
+          if (!scoped) return false;
+          window.localStorage.setItem(scoped, value);
         } catch {
-          /* Keep the current session usable. */
+          return false;
         }
       },
       removeItem(key) {
