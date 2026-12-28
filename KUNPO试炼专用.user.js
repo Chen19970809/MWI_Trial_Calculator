@@ -1070,12 +1070,12 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             font: '600 12px/1 system-ui, sans-serif',
         });
         setBtn.addEventListener('click', () => toggleSettingsForm());
-        // 《DIY插件分享》：与「⚙ 设置」同级的按钮，点击弹出分享窗口。
-        // 分享条目在试炼计算器“DIY分享管理”中维护，窗口按日读取缓存。
+        // 《插件分享》：与「⚙ 设置」同级的按钮，点击弹出分享窗口。
+        // 两组条目在试炼计算器“插件分享管理”中维护，共用每日缓存。
         const diyBtn = document.createElement('button');
         diyBtn.type = 'button';
-        diyBtn.textContent = 'DIY插件分享';
-        diyBtn.title = '查看 DIY 插件下载地址与说明';
+        diyBtn.textContent = '插件分享';
+        diyBtn.title = '查看常用插件和 DIY 插件的下载地址与说明';
         Object.assign(diyBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -1157,7 +1157,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         signupBtn.addEventListener('click', () => runSignupCheck());
         // ── 按钮固定分三行排布 ──
         //   第一行（常驻）：上传配装 / 下载 JSON 备份 / 打开组队文档
-        //   第二行（常驻）：DIY插件分享 / 检查脚本更新 / 设置
+        //   第二行（常驻）：插件分享 / 检查脚本更新 / 设置
         //   第三行（满足条件自动显示）：显示排刀（设置勾选「手动显示排刀」后显示）/
         //     检查报名（职位满足会长/将军自动显示）/ 打开计算器（职位满足会长自动显示）
         const rowCss = 'display:flex;gap:6px;flex-wrap:wrap';
@@ -6071,15 +6071,24 @@ async function uploadLoadoutsToServer() {
     function diyShareDay(now = Date.now()) {
         return new Date(now + 8 * 3600000).toISOString().slice(0, 10);
     }
-    function diyShareValidate(value) {
-        if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 80 || !Array.isArray(value.items) || value.items.length > 100) throw new Error('DIY分享配置格式不正确');
-        const items = value.items.map(item => {
-            if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 120 || typeof item.url !== 'string' || item.url.length > 2000 || typeof item.content !== 'string' || item.content.length > 10000) throw new Error('DIY分享条目格式不正确');
-            let url; try { url = new URL(item.url); } catch (_) { throw new Error('DIY下载地址格式不正确'); }
-            if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('DIY下载地址只支持HTTP或HTTPS');
-            return {name:item.name.trim(),url:url.href,content:item.content};
+    function diyShareValidateItems(items) {
+        if (!Array.isArray(items) || items.length > 100) throw new Error('插件分享列表格式不正确');
+        return items.map(item => {
+            if (!item || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 120 || typeof item.content !== 'string' || item.content.length > 10000) throw new Error('插件分享条目格式不正确');
+            const url = typeof item.url === 'string' ? item.url.trim() : '';
+            if (!url || url.length > 2000 || /[\u0000-\u0020\u007f]/.test(url)) throw new Error('插件下载地址格式不正确');
+            const parsed = new URL(url);
+            if (!['https:', 'http:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) throw new Error('插件下载地址仅支持不含用户名、密码的 HTTP 或 HTTPS 链接');
+            return { name: item.name.trim(), url, content: item.content };
         });
-        return {title:value.title.trim(),items};
+    }
+    function diyShareValidate(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 80) throw new Error('插件分享配置格式不正确');
+        return {
+            title: value.title.trim(),
+            items: diyShareValidateItems(value.items),
+            commonItems: value.commonItems === undefined ? [] : diyShareValidateItems(value.commonItems),
+        };
     }
     function diyShareDefaultConfig() {
         return diyShareValidate({title:'DIY插件分享',items:DIY_SHARE_ITEMS});
@@ -6095,7 +6104,10 @@ async function uploadLoadoutsToServer() {
         try {
             const raw=JSON.parse(localStorage.getItem(key) || 'null');
             if(raw?.version!==1 || typeof raw.day!=='string')return null;
-            const cached={version:1,day:raw.day,checkedAt:Number(raw.checkedAt)||0,config:diyShareValidate(raw.config),notice:String(raw.notice || ''),revision:typeof raw.revision==='string'?raw.revision:null};
+            const config = diyShareValidate(raw.config);
+            // 旧版写缓存时会丢弃 commonItems。首次升级后重新读取，失败仍可回退到原 DIY 条目。
+            const day = raw.config.commonItems === undefined ? '' : raw.day;
+            const cached = {version:1, day, checkedAt:Number(raw.checkedAt)||0, config, notice:String(raw.notice || ''), revision:typeof raw.revision==='string'?raw.revision:null};
             diyShareMemory.set(key,cached);return cached;
         } catch (_) { return null; }
     }
@@ -6109,9 +6121,9 @@ async function uploadLoadoutsToServer() {
             try {
                 const response=await guildCloudClient(cfg).call({action:'diy-share-get'});
                 const config=response.config===null?diyShareDefaultConfig():diyShareValidate(response.config);
-                result={version:1,day,checkedAt:Date.now(),config,revision:response.revision || null,notice:response.config===null?'云端尚未配置，显示内置内容；管理员可在试炼计算器的“DIY分享管理”中保存配置。':'已从云端更新；北京时间今天再次打开将读取缓存。'};
+                result={version:1,day,checkedAt:Date.now(),config,revision:response.revision || null,notice:response.config===null?'云端尚未配置，当前显示内置 DIY 条目。管理员可在试炼计算器的“插件分享管理”中保存配置。':'已从云端更新；北京时间今天再次打开将读取缓存。'};
             } catch (_) {
-                result={version:1,day,checkedAt:Date.now(),config:cached?.config || diyShareDefaultConfig(),revision:cached?.revision || null,notice:cached?'拉取失败，保留上次内容；今天将读取缓存，可点击“重新拉取”重试。':'拉取失败，显示内置内容；请检查云端配置，或部署新版云函数后点击“重新拉取”。'};
+                result={version:1,day,checkedAt:Date.now(),config:cached?.config || diyShareDefaultConfig(),revision:cached?.revision || null,notice:cached?'拉取失败，保留上次内容；今天将读取缓存，可点击“重新拉取”重试。':'拉取失败，当前显示内置 DIY 条目。请稍后点击“重新拉取”。'};
             }
             if(generation!==diyShareGeneration)throw new Error('缓存已清除，请重新打开分享窗口');
             diyShareMemory.set(key,result);
@@ -6127,26 +6139,108 @@ async function uploadLoadoutsToServer() {
         const overlay=document.createElement('div');overlay.id='kunpo-diy-share-modal';
         overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
         const box=document.createElement('div');
-        box.style.cssText='position:relative;width:min(560px,92vw);max-height:80vh;display:flex;flex-direction:column;padding:16px;border-radius:12px;background:linear-gradient(145deg,#152447,#1d3566);color:#eef3ff;border:1px solid #6f9bd8;box-shadow:0 10px 28px rgba(3,10,26,.55);font:12.5px/1.5 system-ui,sans-serif';
-        const title=document.createElement('div');title.textContent='DIY插件分享';title.style.cssText='font-weight:700;font-size:15px;margin:0 28px 10px 0;color:#8fc3ff';
-        const close=document.createElement('button');close.type='button';close.textContent='×';close.style.cssText='position:absolute;top:8px;right:12px;background:none;border:0;color:#dbe6fb;font-size:22px;cursor:pointer';close.onclick=()=>overlay.remove();
-        const tools=document.createElement('div');tools.style.cssText='display:flex;align-items:center;gap:10px;margin-bottom:10px';
-        const refresh=document.createElement('button');refresh.type='button';refresh.textContent='重新拉取';refresh.style.cssText='padding:5px 10px;background:#315180;color:white;border:1px solid #6f9bd8;border-radius:5px;cursor:pointer';
-        const status=document.createElement('div');status.style.cssText='font-size:11px;color:#b8cbe9';tools.append(refresh,status);
-        const list=document.createElement('div');list.style.cssText='overflow:auto;padding-right:4px';
-        const render=config=>{
-            title.textContent=config.title;list.replaceChildren();
-            for(const [index,item] of config.items.entries()){
-                const card=document.createElement('div');card.style.cssText='margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(111,155,216,.35)';
-                const head=document.createElement('div');head.style.cssText='font-size:16px;font-weight:700;line-height:1.4';
-                const number=document.createElement('span');number.textContent=(index+1)+'. ';
-                const link=document.createElement('a');link.textContent=item.name;link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';link.title='点击下载：'+item.url;link.style.cssText='color:#8fc3ff;text-decoration:underline;cursor:pointer';head.append(number,link);
-                const body=document.createElement('div');body.textContent=item.content;body.style.cssText='margin-top:4px;white-space:pre-wrap;word-break:break-word;color:#dbe6fb';card.append(head,body);list.append(card);
+        box.style.cssText='position:relative;box-sizing:border-box;width:min(560px,92vw);max-height:80vh;display:flex;flex-direction:column;padding:12px 16px 16px;border-radius:12px;background:linear-gradient(145deg,#152447,#1d3566);color:#eef3ff;border:1px solid #6f9bd8;box-shadow:0 10px 28px rgba(3,10,26,.55);font:12.5px/1.5 system-ui,sans-serif';
+        const tabs = document.createElement('div');
+        tabs.setAttribute('role', 'tablist');
+        tabs.setAttribute('aria-label', '插件分享');
+        tabs.style.cssText = 'display:flex;flex:none;gap:8px;margin:0 32px 12px 0';
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.textContent = '×';
+        close.setAttribute('aria-label', '关闭');
+        close.style.cssText = 'position:absolute;top:12px;right:8px;width:32px;height:34px;padding:0;background:none;border:0;color:#dbe6fb;font-size:22px;line-height:1;cursor:pointer';
+        close.onclick = () => overlay.remove();
+
+        // 两页共享网格区域，切页时保持弹窗高度和各自的滚动位置。
+        const pages = document.createElement('div');
+        pages.style.cssText = 'display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);min-height:0';
+        const commonPanel = document.createElement('div');
+        const diyPanel = document.createElement('div');
+        const sections = [
+            { key: 'common', label: '常用插件分享', panel: commonPanel },
+            { key: 'diy', label: 'DIY分享', panel: diyPanel },
+        ];
+        function selectTab(key) {
+            for (const section of sections) {
+                const { tab, panel } = section;
+                const active = section.key === key;
+                tab.setAttribute('aria-selected', String(active));
+                tab.tabIndex = active ? 0 : -1;
+                tab.style.background = active ? '#31568d' : 'rgba(255,255,255,.04)';
+                tab.style.borderColor = active ? '#80b6ff' : '#405d8b';
+                tab.style.color = active ? '#fff' : '#b8cbe9';
+                panel.style.visibility = active ? 'visible' : 'hidden';
+                panel.inert = !active;
             }
-            if(!config.items.length)list.textContent='暂无分享内容。';
+        }
+        for (const section of sections) {
+            const { key, label, panel } = section;
+            const tab = document.createElement('button');
+            section.tab = tab;
+            tab.type = 'button';
+            tab.id = 'kunpo-share-tab-' + key;
+            tab.textContent = label;
+            tab.style.cssText = 'flex:1;min-width:0;height:34px;padding:0 4px;border:1px solid;border-radius:7px;font:700 14px/1.3 system-ui,sans-serif;cursor:pointer';
+            panel.id = 'kunpo-share-panel-' + key;
+            panel.style.cssText = 'grid-area:1/1;min-height:0;overflow:auto;padding-right:4px;overflow-wrap:anywhere';
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-controls', panel.id);
+            panel.setAttribute('role', 'tabpanel');
+            panel.setAttribute('aria-labelledby', tab.id);
+            tab.onclick = () => selectTab(key);
+            tabs.append(tab);
+            pages.append(panel);
+        }
+        tabs.onkeydown = event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const other = sections.find(section => section.tab !== event.target);
+            selectTab(other.key);
+            other.tab.focus();
         };
+        selectTab('diy');
+
+        const tools=document.createElement('div');tools.style.cssText='display:flex;flex:none;align-items:center;gap:10px;margin-bottom:10px';
+        const refresh=document.createElement('button');refresh.type='button';refresh.textContent='重新拉取';refresh.style.cssText='flex:none;padding:5px 10px;background:#315180;color:white;border:1px solid #6f9bd8;border-radius:5px;cursor:pointer';
+        const status = document.createElement('div');
+        status.setAttribute('role', 'status');
+        status.style.cssText = 'font-size:11px;color:#b8cbe9';
+        tools.append(refresh, status);
+        function renderList(panel, items, emptyText) {
+            if (!items.length) {
+                const empty = document.createElement('div');
+                empty.style.cssText = 'padding:28px 0;text-align:center;color:#b8cbe9';
+                empty.textContent = emptyText;
+                panel.replaceChildren(empty);
+                return;
+            }
+            const cards = items.map((item, index) => {
+                const card = document.createElement('div');
+                card.style.cssText = 'margin:0 0 10px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(111,155,216,.35)';
+                const head = document.createElement('div');
+                head.style.cssText = 'font-size:16px;font-weight:700;line-height:1.4';
+                const link = document.createElement('a');
+                link.textContent = item.name;
+                link.href = item.url;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.title = '点击下载：' + item.url;
+                link.style.cssText = 'color:#8fc3ff;text-decoration:underline;cursor:pointer';
+                head.append((index + 1) + '. ', link);
+                const body = document.createElement('div');
+                body.textContent = item.content;
+                body.style.cssText = 'margin-top:4px;white-space:pre-wrap;word-break:break-word;color:#dbe6fb';
+                card.append(head, body);
+                return card;
+            });
+            panel.replaceChildren(...cards);
+        }
+        function render(config) {
+            renderList(commonPanel, config.commonItems, '暂无常用插件。');
+            renderList(diyPanel, config.items, '暂无分享内容。');
+        }
         const load=async force=>{
-            refresh.disabled=true;status.textContent='正在读取DIY分享配置…';
+            refresh.disabled=true;status.textContent='正在读取插件分享配置…';
             try{
                 const result=await diyShareLoadConfig(force);
                 if(document.getElementById(overlay.id)!==overlay)return;
@@ -6155,7 +6249,8 @@ async function uploadLoadoutsToServer() {
             finally{refresh.disabled=false;}
         };
         refresh.onclick=()=>{void load(true);};
-        box.append(close,title,tools,list);overlay.append(box);overlay.onclick=event=>{if(event.target===overlay)overlay.remove();};document.body.append(overlay);
+        box.append(tabs, close, tools, pages);
+        overlay.append(box);overlay.onclick=event=>{if(event.target===overlay)overlay.remove();};document.body.append(overlay);
         render(diyShareDefaultConfig());void load(false);
     }
     // END DIY CLOUD SHARE
