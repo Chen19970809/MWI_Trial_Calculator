@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.3
+// @version      0.2.4
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -477,6 +477,7 @@
         static rankSymbols = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿';
         // 同一物品作为独立行或多个配方的原料时，共用按实际缺口估算的单步时长。
         static steps = new WeakMap();
+        static taskBonuses = new Map();
         constructor(details, summary, categoryName) {
             this.details = details;
             this.summary = summary;
@@ -519,13 +520,14 @@
         }
         disable() {
             if (!this.cache) return;
-            for (const entry of this.cache.values()) entry.overlay.remove();
+            for (const entry of this.cache.values()) this.removeEntry(entry);
             this.cache = null;
             this.ordered = [];
             this.queuedActions = null;
             MWI_Calculator_ShortageClock.ranksDirty = true;
             if (![...MWI_Calculator_Calculator.shortageClocks.values()].some(clock => clock.cache)) {
                 MWI_Calculator_ShortageClock.steps = new WeakMap();
+                MWI_Calculator_ShortageClock.taskBonuses.clear();
             }
             this.button.setAttribute('aria-pressed', 'false');
             // 包括暂时没有缺口的行，避免它们再次出现时位置错乱。
@@ -556,6 +558,44 @@
             }
             return queued;
         }
+        // 游戏已把当前装备的任务增益分发到具体行动，两个来源不能叠加。
+        static readTaskSpeed(state, actionHrid) {
+            const buffs = state.skillingActionHridBuffsDict?.[actionHrid] ?? state.equipmentTaskActionBuffs;
+            if (Array.isArray(buffs)) {
+                let speed = 0;
+                for (const buff of buffs) {
+                    if (buff?.typeHrid === '/buff_types/task_action_speed' && Number.isFinite(buff.flatBoost)) speed += buff.flatBoost;
+                }
+                return speed;
+            }
+            // 旧客户端没有增益列表时只查实际佩戴的饰品，不取背包里最高强化的徽章。
+            const worn = state.characterItemByLocationMap?.get?.('/item_locations/trinket');
+            const data = MWI_Calculator.initClientData;
+            const detail = data?.itemDetailMap?.[worn?.itemHrid]?.equipmentDetail;
+            if (!detail || worn.count === 0) return 0;
+            const multiplier = data.enhancementLevelTotalBonusMultiplierTable?.[worn.enhancementLevel] || 0;
+            return (detail.noncombatStats?.taskSpeed || 0) + (detail.noncombatEnhancementBonuses?.taskSpeed || 0) * multiplier;
+        }
+        // 任务由游戏在登录和进度消息时更新，不依赖任务栏。保留未变化任务的引用以复用单步缓存。
+        static syncTaskBonuses() {
+            const state = MWI_Calculator.gameObject?.state;
+            const next = new Map();
+            for (const quest of state?.characterQuestMap?.values?.() || []) {
+                if (quest?.category !== '/quest_category/random_task' || quest.type !== '/quest_type/action'
+                    || quest.status !== '/quest_status/in_progress' || !quest.actionHrid) continue;
+                const { actionHrid, goalCount, currentCount } = quest;
+                const remaining = goalCount - (currentCount ?? 0);
+                if (!Number.isFinite(remaining) || remaining <= (next.get(actionHrid)?.remaining || 0)) continue;
+                const speed = this.readTaskSpeed(state, actionHrid);
+                if (!Number.isFinite(speed) || speed <= 0) continue;
+                const previous = this.taskBonuses.get(actionHrid);
+                next.set(actionHrid, previous?.remaining === remaining && previous.speed === speed
+                    ? previous : { remaining, speed });
+            }
+            if (next.size === this.taskBonuses.size && [...next].every(([id, task]) => task === this.taskBonuses.get(id))) return false;
+            this.taskBonuses = next;
+            return true;
+        }
         // 先收齐本轮所有分类，再统一估时、编号。只折叠某个分类不改变它的开关和排名。
         sync(items, count) {
             this.items = items;
@@ -565,7 +605,8 @@
             const calculator = MWI_Calculator_Calculator;
             const clocks = [...calculator.shortageClocks.values()].filter(clock => clock.cache);
             if (!clocks.some(clock => clock.expanded) || !calculator.isPanelVisible()) return;
-            if (!queueOnly) {
+            const tasksChanged = this.syncTaskBonuses();
+            if (!queueOnly || tasksChanged) {
                 for (const clock of clocks) {
                     if (clock.updateTimes()) this.ranksDirty = true;
                 }
@@ -631,7 +672,8 @@
             }
             const mode = MWI_Calculator_Calculator.materialPlanningMode;
             const cached = this.steps.get(item);
-            if (cached && cached.quantity === item.shortageCount && (!cached.buffered || cached.mode === mode)) return cached;
+            if (cached && cached.quantity === item.shortageCount && (!cached.buffered || cached.mode === mode)
+                && cached.task === this.taskBonuses.get(cached.actionHrid)) return cached;
             const step = { quantity: item.shortageCount, mode, buffered: false };
             try {
                 step.seconds = this.estimateSeconds(item, step);
@@ -656,7 +698,17 @@
             if (seconds == null || !inputs?.length) return seconds;
             const required = MWI_Calculator_Calculator.requiredItemsMap;
             const materials = entry.materials ??= new Map();
-            let total = seconds;
+            // 不同物品可能共用同一个采集动作。每个成品的整条备料路径只分配一次剩余加速周期。
+            let availableCycles;
+            const cost = step => {
+                if (!step.savedSeconds) return step.seconds ?? 0;
+                availableCycles ??= new Map();
+                const left = availableCycles.get(step.actionHrid) ?? step.taskCycles;
+                const used = Math.min(left, step.fastCycles);
+                availableCycles.set(step.actionHrid, left - used);
+                return step.seconds + (step.fastCycles - used) * step.savingPerCycle;
+            };
+            let total = cost(entry.step);
             // 使用整张清单扣除库存后的缺口。同一成品的多个分支共用材料时只加一次。
             const include = list => {
                 for (const { itemHrid, count } of list) {
@@ -665,12 +717,32 @@
                     // 记住已满足的输入，库存不足时才能更新排序；材料分类无需开启时钟。
                     materials.set(itemHrid, step);
                     if (!step) continue;
-                    total += step.seconds ?? 0;
+                    total += cost(step);
                     if (step.inputs?.length) include(step.inputs);
                 }
             };
             include(inputs);
             return total;
+        }
+        // 时长层不捕获鼠标事件，提示挂在现有物品行和跳转按钮上。
+        setTaskHint(entry, step) {
+            const { item } = entry;
+            let hint = '';
+            if (step?.savedSeconds > 0) {
+                const percent = Math.round(step.task.speed * 10000) / 100;
+                const saved = MWI_Calculator_ShortageClock.format(step.savedSeconds);
+                hint = this.zh
+                    ? `任务速度 +${percent}% · 剩余 ${step.task.remaining} 次\n本步加速 ${step.covered}/${step.actions} 次，节省 ${saved}`
+                    : `Task speed +${percent}% · ${step.task.remaining} remaining\n${step.covered}/${step.actions} actions boosted, saving ${saved}`;
+            }
+            if (hint === (entry.taskHint || '')) return;
+            entry.taskHint = hint;
+            item.shortageDisplayElement.title = hint;
+            item.itemJumpButton.title = hint ? hint + '\n' + entry.jumpTitle : entry.jumpTitle;
+        }
+        removeEntry(entry) {
+            this.setTaskHint(entry, null);
+            entry.overlay.remove();
         }
         updateTimes() {
             const Clock = MWI_Calculator_ShortageClock;
@@ -693,11 +765,12 @@
                         const time = document.createElement('time');
                         overlay.append(rank, time);
                         item.shortageDisplayElement.appendChild(overlay);
-                        entry = { overlay, rank, time, item, clock: this };
+                        entry = { overlay, rank, time, item, clock: this, jumpTitle: item.itemJumpButton.title };
                     }
                     entry.step = Clock.stepFor(item);
                     entry.seconds = entry.step.seconds;
                     entry.actionHrid = entry.step.actionHrid;
+                    this.setTaskHint(entry, entry.step);
                     const sortSeconds = Clock.getSortSeconds(entry);
                     if (entry.sortSeconds !== sortSeconds) needsRanking = true;
                     entry.sortSeconds = sortSeconds;
@@ -715,7 +788,7 @@
             if (!needsRanking) return;
             for (const [item, entry] of this.cache) {
                 if (!next.has(item)) {
-                    entry.overlay.remove();
+                    this.removeEntry(entry);
                     Clock.steps.delete(item);
                 }
             }
@@ -759,6 +832,7 @@
             entry.inputs = recipe?.inputs;
             const actionHrid = recipe?.actionHrid || this.findDirectAction(itemHrid);
             entry.actionHrid = actionHrid; // 只匹配这个直接行动，不把输入材料标为已排队。
+            entry.task = this.taskBonuses.get(actionHrid);
             const action = actionHrid && plus.getActionDetail(actionHrid);
             const baseSeconds = action?.baseTimeCost / 1e9;
             if (!Number.isFinite(baseSeconds) || baseSeconds <= 0) return null;
@@ -794,9 +868,21 @@
                 }
             }
             if (!(speed > -1 && efficiency > 0 && actions > 0)) return null;
-            const cycle = Math.max(3, baseSeconds / (1 + speed));
-            const seconds = Math.ceil(actions / efficiency) * cycle;
-            return Number.isFinite(seconds) ? seconds : null;
+            // 先按任务剩余行动数划分加速额度，再换算为周期。总周期只取整一次，尾段不重复进位。
+            const rawCycle = baseSeconds / (1 + speed);
+            const cycle = Math.max(3, rawCycle);
+            const cycles = Math.ceil(actions / efficiency);
+            const seconds = cycles * cycle;
+            if (!Number.isFinite(seconds)) return null;
+            if (!entry.task) return seconds;
+            const taskCycle = Math.max(3, rawCycle / (1 + entry.task.speed));
+            entry.actions = actions;
+            entry.covered = Math.min(actions, entry.task.remaining);
+            entry.taskCycles = Math.ceil(entry.task.remaining / efficiency);
+            entry.fastCycles = Math.min(cycles, entry.taskCycles);
+            entry.savingPerCycle = cycle - taskCycle;
+            entry.savedSeconds = entry.fastCycles * entry.savingPerCycle;
+            return seconds - entry.savedSeconds;
         }
     }
     // 网络剪切板只传计算器配置，不传游戏登录信息、背包或请求凭据。
@@ -1777,7 +1863,7 @@
         }
         static scheduleQueueDisplay() {
             if (![...this.shortageClocks.values()].some(clock => clock.expanded && clock.count)) return;
-            // 等游戏写入新队列后合并刷新。队列变更不重新估时，容量变化才更新编号。
+            // 等游戏写入新队列、任务和装备加成。单纯的队列变化不重新估时。
             clearTimeout(this.queueDisplayTimer);
             this.queueDisplayTimer = setTimeout(() => {
                 MWI_Calculator_ShortageClock.refreshAll({ queueOnly: true });
@@ -4818,17 +4904,22 @@
                 + `（材料 ${Math.round(materialCount * 100) / 100}${hasBase ? ' + 升级基底 1' : ''} = ${Math.round(exact * 100) / 100}，向上取整），拥有 ${owned}`;
             return { owned, need, title };
         }
-        // 卡片定位：从图标 use 元素向上找同时包含图标与名称的最小祖先（即卡片容器）。
-        // 限制爬行层数与祖先文本量，避免在无名称容器（背包格等）上爬到 body 产生大字符串开销。
-        static findCharmCard(useEl, itemName) {
-            let el = useEl.parentElement;
-            for (let depth = 0; el && depth < 12; depth++) {
-                const text = el.textContent || '';
-                if (text.includes(itemName)) return el;
-                if (text.length > 3000) return null;
-                el = el.parentElement;
-            }
-            return null;
+        // 制作页会同时保留各分类网格。仅从当前护符页签的可见网格取直接子卡片。
+        static getCraftCharmCards() {
+            if (MWI_Calculator.gameObject?.state?.navTarget !== 'crafting') return [];
+            const host = document.querySelector('[class*="GatheringProductionSkillPanel_tabsComponentContainer"]');
+            if (!host) return [];
+            // 切换分类可能只改变 TabPanel_hidden，在制作页签内部监听属性即可。
+            this.charmShortageObserver?.observe(host, {
+                subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden']
+            });
+            const key = Object.keys(host).find(k => k.startsWith('__reactProps$'));
+            const tabKey = key && host[key]?.children?.props?.tabKey;
+            if (tabKey && tabKey !== '/action_categories/crafting/charm') return [];
+            const grid = host.querySelector('[class*="TabPanel_tabPanel"]:not([class*="TabPanel_hidden"]) > [class*="SkillActionGrid_skillActionGrid"]');
+            if (!grid || grid.closest('[hidden], [aria-hidden="true"], [class*="TabsComponent_hidden"], [class*="TabPanel_hidden"]')
+                || !grid.getClientRects().length) return [];
+            return grid.querySelectorAll(':scope > [class*="SkillAction_skillAction"]');
         }
         static ensureCharmShortageBadge(card, itemHrid) {
             let badge = card.querySelector(':scope > [data-mwi-craft-shortage]');
@@ -4846,24 +4937,17 @@
         // 扫描制作页护符卡片并维护左下角制作缺口角标；离开护符页签时残留角标一并清理。
         static updateCraftCharmShortageOverlays() {
             const seen = new Set();
-            // 悬浮提示/动作详情弹窗等浮层内的护符图标不注入：其材料行含名称文本，
-            // 会被 findCharmCard 误判为卡片（按 role 与常见浮层类名排除）。
-            // 聊天/交易频道消息同样含名称文本（消息气泡会被误判为卡片），一并排除。
-            const excludeSel = '[role="dialog"], [role="tooltip"], [class*="tooltip" i], [class*="Tooltip" i],'
-                + ' [class^="SkillActionDetail"], [class*="modal" i], [class*="Modal" i],'
-                + ' [class*="popover" i], [class*="Popover" i], [class*="popup" i], [class*="Popup" i],'
-                + ' [class*="chat" i], [class*="message" i]';
-            for (const useEl of document.querySelectorAll('use')) {
-                // 游戏 use href 兼容两种格式：#物品名 / …/items/物品名（参考 KUNPO 动作库存模块）。
-                const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
-                let tail = href.split('#').pop() || '';
-                if (tail.includes('/')) tail = tail.split('/').pop() || '';
-                const itemHrid = `/items/${tail}`;
+            for (const card of this.getCraftCharmCards()) {
+                // 仅匹配卡片产物图标，按游戏配方分类复核，不依赖界面语言或附近的物品文字。
+                const use = card.querySelector(':scope > [class*="SkillAction_iconContainer"] [class*="SkillAction_icon_"] svg use');
+                if (!use) continue;
+                const href = use.getAttribute('href') || use.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+                    || use.getAttribute('xlink:href') || '';
+                const id = href.split(/[#/]/).pop();
+                const itemHrid = '/items/' + id;
                 if (!this.isCombatCharmItemHrid(itemHrid)) continue;
-                if (useEl.closest(excludeSel)) continue;
-                // 页面限定依赖卡片内含名称文本：背包格等无名称容器爬不到卡片，天然排除。
-                const card = this.findCharmCard(useEl, MWI_Calculator_I18n.getItemName(itemHrid));
-                if (!card) continue;
+                const action = MWI_Calculator.initClientData?.actionDetailMap?.['/actions/crafting/' + id];
+                if (action?.category !== '/action_categories/crafting/charm') continue;
                 const shortage = this.getCharmCraftShortage(itemHrid);
                 if (!shortage) continue;
                 const badge = this.ensureCharmShortageBadge(card, itemHrid);
@@ -7261,9 +7345,11 @@
                 }
                 return;
             }
-            // 纯队列变更通常不带背包增量，不解析载荷，也不触发缺口重算。
+            // 任务更新和换徽章可能不带物品增量，等游戏提交新状态后与队列一起刷新。
             if (!suspended && (message.includes('"actions_updated"') || message.includes('"action_completed"')
-                || message.includes('"actionQueueCap"'))) {
+                || message.includes('"actionQueueCap"') || message.includes('"quests_updated"')
+                || message.includes('"endCharacterQuests"') || message.includes('"equipment_buffs_updated"')
+                || message.includes('"equipmentTaskActionBuffs"'))) {
                 MWI_Calculator_Calculator.scheduleQueueDisplay();
             }
             if (!isInit && !message.includes('endCharacterItems')) return;
