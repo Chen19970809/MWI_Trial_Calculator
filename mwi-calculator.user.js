@@ -5207,18 +5207,16 @@
         }
         // 特殊规则命中后即结束；没有宝箱也不回退到市场或制作。
         static navigateShortageItem(item, onNavigate = null) {
-            clearTimeout(this.dragonZoneTimer);
+            clearTimeout(this.shortageNavTimer);
             if (onNavigate) return onNavigate();
             if (item.navigationKind === 'inherit' || item.navigationKind === 'missing-chest') return false;
             if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid, item.sourceItemHrid);
             if (item.navigationKind === 'downgrade') return this.gotoDowngradeEnhancing(item.navigationItem);
             if (this.getTokenChestPair(item.itemHrid)) return this.gotoTokenChestInventory(item.itemHrid);
-            if (item.itemHrid === '/items/dragon_hide' && this.houseAcquisitionMode !== 'buy') {
-                return this.gotoDragonPlanet();
-            }
-            return this.houseAcquisitionMode === 'buy'
-                ? this.TryGotoMarketplaceByRequiredItem(item)
-                : this.TryGotoActionDetailByRequiredItem(item);
+            if (this.houseAcquisitionMode === 'buy') return this.TryGotoMarketplaceByRequiredItem(item);
+            if (item.itemHrid === '/items/explorers_compass') return this.gotoLabyrinthShop();
+            if (item.itemHrid === '/items/dragon_hide') return this.gotoDragonPlanet();
+            return this.TryGotoActionDetailByRequiredItem(item);
         }
         // 待开箱行：按当前缺口和实时库存添加本次需开的数量，重复点击更新，不累加。
         static addPendingChestOpenTarget(chestHrid, sourceItemHrid) {
@@ -5349,6 +5347,41 @@
             });
             return true;
         }
+        // 探索家罗盘只打开迷宫商店，不点击商品或购买按钮。
+        static gotoLabyrinthShop() {
+            const game = MWI_Calculator.gameObject;
+            if (typeof game?.handleChangeNavTarget !== 'function') return false;
+            const generation = this.characterGeneration;
+            const previousPage = game.state?.navTarget;
+            const deadline = Date.now() + 2500;
+            const selectShop = () => {
+                if (game !== MWI_Calculator.gameObject || generation !== this.characterGeneration || Date.now() > deadline) return;
+                const page = game.state?.navTarget;
+                if (page !== 'labyrinth' && page !== previousPage) return;
+                const host = document.querySelector('[class*="LabyrinthPanel_tabsComponentContainer"]');
+                if (host) {
+                    const key = Object.keys(host).find(k => k.startsWith('__reactProps$'));
+                    const tabs = key && host[key]?.children?.props;
+                    const shop = 'labyrinth shop';
+                    if (tabs?.tabKey === shop) return;
+                    if (typeof tabs?.tabChangeHandler === 'function' && tabs.tabsData?.some(tab => tab.key === shop)) {
+                        tabs.tabChangeHandler(shop);
+                        return;
+                    }
+                    // 无法读取组件属性时，只匹配迷宫面板内的商店页签。
+                    const button = [...host.querySelectorAll('[role="tab"]')].find(tab =>
+                        /^(迷宫商店|迷宮商店|Labyrinth Shop)$/i.test(tab.textContent.trim()));
+                    if (button) {
+                        if (button.getAttribute('aria-selected') !== 'true') button.click();
+                        return;
+                    }
+                }
+                this.shortageNavTimer = setTimeout(selectShop, 50);
+            };
+            game.handleChangeNavTarget('labyrinth');
+            this.shortageNavTimer = setTimeout(selectShop, 0);
+            return true;
+        }
         // 龙皮只定位战斗分区。选怪会打开战斗弹窗，因此不调用 handleGoToMonster。
         static gotoDragonPlanet() {
             const game = MWI_Calculator.gameObject;
@@ -5385,10 +5418,10 @@
                         return;
                     }
                 }
-                this.dragonZoneTimer = setTimeout(selectZone, 50);
+                this.shortageNavTimer = setTimeout(selectZone, 50);
             };
             game.handleGoToAction(action);
-            this.dragonZoneTimer = setTimeout(selectZone, 0);
+            this.shortageNavTimer = setTimeout(selectZone, 0);
             return true;
         }
         // 熊按钮：跳转到 战斗-熊熊星球-软糖熊
