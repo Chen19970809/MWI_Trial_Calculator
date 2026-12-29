@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI-Importer-改配装导出
 // @namespace    http://tampermonkey.net/
-// @version      2.6.1
+// @version      2.6.3
 // @description  脚本基于Mooneycalc-Importer v5.3，支持 shykai Test 版腰带、符石、组队导出及单人配装对比；队伍页可自动获取全员资料和配装。
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -5402,15 +5402,16 @@
         }));
     }
     function runeDummySimulator(players,settings,weapon){
-        const {evasion,resistance,maxHitpoints}=settings;
+        const {evasion,resistance,maxHitpoints,maxSpawnCount}=settings;
+        if(maxSpawnCount!==4&&maxSpawnCount!==5)throw Error('假人每波数量无效');
         if(!Number.isSafeInteger(maxHitpoints)||maxHitpoints<=0)throw Error('假人生命值无效');
         const attack=weapon?.defensive?settings.attack:'none';
         if(!['none','melee','ranged','magic'].includes(attack))throw Error('假人攻击设置无效');
 
         class Dummy extends CombatUnit {
-            constructor(){
+            constructor(slot){
                 super();
-                this.hrid='/monsters/training_dummy';
+                this.hrid='/monsters/training_dummy_'+(slot+1);
                 this.isPlayer=false;
                 this.enrageTime=Infinity;
                 this.attackLevel=this.meleeLevel=this.rangedLevel=this.magicLevel=100;
@@ -5467,9 +5468,13 @@
                 return super.tryUseAbility(unit,spell);
             }
         }
-        // 普通战斗在击杀 3 秒后重新取怪，保留玩家的过量伤害池。
+        // 清场 3 秒后由引擎重新取怪。使用每波的配对随机数，保证同轮各方案遇到相同数量。
         const zone={hrid:'dummy',isDungeon:false,difficultyTier:0,buffs:[],
-            getRandomEncounter:()=>[new Dummy()],
+            getRandomEncounter(){
+                const minSpawnCount=3;
+                const count=minSpawnCount+Math.floor(Math.random()*(maxSpawnCount-minSpawnCount+1));
+                return Array.from({length:count},(_,slot)=>new Dummy(slot));
+            },
             failWave(){} // 同归于尽后引擎会调用此方法，假人没有副本波次需要回退。
         };
         return new DummySimulator(players,zone,null);
@@ -6125,10 +6130,18 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
         const zone=RUNE_ZONES.find(z=>z[0]===ref.zone);
         return (zone?.[1]||ref.name)+' T'+ref.tier;
     }
+    // 低、中闪避搭配低、中、高防御时最多 5 只。高闪避或极高防御时最多 4 只。
+    function runeDummyWaveMax(ev,res){
+        return ev<2&&res<3?5:4;
+    }
+    function runeDummyWaveLabel(ev,res){
+        return '每波随机 3～'+runeDummyWaveMax(ev,res)+' 只';
+    }
     function runeDummySnapshot(profile,choice){
         // 在分析开始前锁定所有数值，整轮诊断、替换、复测共用。只在界面上四舍五入。
         return Object.freeze({
             attack:profile.shield?choice.attack:'none',
+            maxSpawnCount:runeDummyWaveMax(choice.ev,choice.res),
             maxHitpoints:profile.references[choice.ev][choice.res].maxHitpoints,
             evasion:Object.freeze({...profile.otherEvasion,[profile.style]:profile.evasions[choice.ev]}),
             resistance:Object.freeze({...profile.otherResistance,[profile.defense]:profile.resistances[choice.res]})
@@ -6276,7 +6289,7 @@ details p{margin:6px 0}b{font-weight:600} [hidden]{display:none!important}
 <p>读取当前配装时，按配装 ID 匹配迷宫自动化设置。优先选择当前路径上的怪物，同一配装的其他怪物可在战斗地图切换。默认怪物等级为迷宫增益后的战斗等级加上该怪物的跳过阈值。缺少数据时使用本层已知房间等级，可手动调整。迷宫用当前探索或自动化设置中的咖啡箱和食物箱，计入五项迷宫升级，禁用普通吃喝。</p>
 <p>假人仅测个人输出。默认中闪避，伤害保留率 75%。按原配装常驻精准、穿透反推假人面板，其他攻击方式按中闪避计算，其他伤害类型按 75% 保留率计算。原配装、诊断、候选与复测使用同一组数值。目标命中率按主武器普攻计算，伤害保留率按非暴击直伤计算。技能、临时增益、减益及暴击可使战斗结果偏离目标。</p>
 <p>按原配装计算你对各难度普通怪物的命中率和伤害保留率，对比这两项与目标值的差距，权重相同。假人取两项综合最接近的普通怪物作为血量参考，闪避和防御仍按所选档位计算。不同档位可能匹配到同一只怪物，血量也可能随换档大幅变化。</p>
-<p>假人每波一只，按普通战斗的规则，清场 3 秒后出现下一波同档满血假人。等待时间计入个人输出，普攻和施法另计时间。过量伤害可带到下一只，半血效果按实际剩余生命判定。假人不会激怒。重盾可选假人攻击方式，假人攻击、近战、远程和魔法等级暂定为 100，普攻基础间隔 3 秒，魔法按 50 级技能循环施放。</p>
+<p>低或中闪避搭配低、中、高护甲或抗性时，每波随机 3～5 只假人。高闪避或极高护甲、抗性时，每波随机 3～4 只。各数量等概率，面板生命为单只生命。清场 3 秒后出现下一波同档满血假人。等待时间计入个人输出，普攻和施法另计时间。过量伤害可带到下一只，半血效果按实际剩余生命判定。假人不会激怒。重盾可选假人攻击方式，假人攻击、近战、远程和魔法等级暂定为 100，普攻基础间隔 3 秒，魔法按 50 级技能循环施放。</p>
 <p>迷宫逐次挑战同一只怪物，获胜、阵亡或超时后重新开始，每场限时 120 秒。胜率按每轮击杀数除以尝试次数后取平均，最后一次未结束的尝试也计入分母。胜率变化以百分点表示。</p>
 <p>原配装保留全部已装词条。诊断和候选只测试与所选成员主手或双手武器匹配的精准度，空手按近战计算。战斗掉落率和战斗稀有发现仅在预期净收益模式下测试。</p>
 <p>伤害及物理、元素增幅候选按武器类型筛选，重盾保留近战和防御伤害。个人输出、通关效率、迷宫胜率不测试经验类候选。</p>
@@ -6291,7 +6304,7 @@ details p{margin:6px 0}b{font-weight:600} [hidden]{display:none!important}
 <div id="dummyScale" aria-live="polite" aria-atomic="true">
 <div><div>目标命中率 <strong id="dummyHit"></strong></div><span id="dummyEvLabel"></span> <b id="dummyEvValue"></b></div>
 <div><div>伤害保留率 <strong id="dummyKeep"></strong></div><span id="dummyResLabel"></span> <b id="dummyResValue"></b></div>
-<div id="dummyReference"><div><span>参考怪物 <b id="dummyMonster"></b></span><span>生命 <strong id="dummyHP"></strong></span></div><span id="dummyMonsterStats"></span></div>
+<div id="dummyReference"><div><span>参考怪物 <b id="dummyMonster"></b></span><span>单只生命 <strong id="dummyHP"></strong></span></div><span id="dummyMonsterStats"></span></div>
 </div>
 <div id="dummyGrid" role="group" aria-label="闪避与防御组合"></div>
 <div id="dummyAttackSection" hidden>
@@ -6357,7 +6370,7 @@ details p{margin:6px 0}b{font-weight:600} [hidden]{display:none!important}
             const ref=kind.references[v.ev][v.res];
             return '目标命中率 '+kind.hitRates[v.ev]+'%（'+kind.evasionName+' '+number(kind.evasions[v.ev])+
                 '） · 伤害保留率 '+kind.retentionRates[v.res]+'%（'+kind.resistanceName+' '+number(kind.resistances[v.res])+'） · '+
-                '生命 '+number(ref.maxHitpoints)+'（参考 '+runeDummyReferenceName(ref)+'） · '+dummyAttackName[v.attack];
+                runeDummyWaveLabel(v.ev,v.res)+' · 单只生命 '+number(ref.maxHitpoints)+'（参考 '+runeDummyReferenceName(ref)+'） · '+dummyAttackName[v.attack];
         };
         async function prepareDummy(){
             const current=source;
@@ -6395,8 +6408,9 @@ details p{margin:6px 0}b{font-weight:600} [hidden]{display:none!important}
                 by('dummyMonsterStats').textContent='怪物'+kind.evasionName+' '+number(ref.evasion)+' · '+kind.resistanceName+' '+number(ref.resistance)+' · 仅采用生命值';
                 for(const b of grid.children)b.setAttribute('aria-pressed',String(Number(b.dataset.ev)===draft.ev&&Number(b.dataset.res)===draft.res));
                 for(const b of by('dummyAttack').children)b.setAttribute('aria-pressed',String(b.dataset.attack===draft.attack));
-                by('dummyInfo').textContent=draft.attack==='magic'?'依次循环施放 50 级火球、缠绕、流水冲击，不穿插普攻。':
-                    draft.attack==='none'?'假人不会攻击或反击，仅测个人输出。':'假人只进行'+dummyAttackName[draft.attack]+'，不释放技能。';
+                const attackInfo=draft.attack==='magic'?'每只假人依次循环施放 50 级火球、缠绕、流水冲击，不穿插普攻。':
+                    draft.attack==='none'?'假人不会攻击或反击，仅测个人输出。':'每只假人只进行'+dummyAttackName[draft.attack]+'，不释放技能。';
+                by('dummyInfo').textContent=runeDummyWaveLabel(draft.ev,draft.res)+'，清场 3 秒后刷新。'+attackInfo;
             }
             grid.replaceChildren();
             const evasionLevels=['低','中','高'];
@@ -6408,7 +6422,8 @@ details p{margin:6px 0}b{font-weight:600} [hidden]{display:none!important}
                 const b=el('button',ev+kind.evasionName+'\n'+defenseLevels[j]+defenseLabel+'\n'+hp);
                 b.dataset.ev=i;b.dataset.res=j;
                 b.title='命中 '+kind.hitRates[i]+'% · '+kind.evasionName+' '+number(kind.evasions[i])+'\n'+
-                    '保留 '+keep+'% · '+kind.resistanceName+' '+number(kind.resistances[j])+'\n'+hp+' · '+runeDummyReferenceName(ref)+' · 清场 3 秒后出现下一波';
+                    '保留 '+keep+'% · '+kind.resistanceName+' '+number(kind.resistances[j])+'\n'+hp+' · '+runeDummyReferenceName(ref)+'\n'+
+                    runeDummyWaveLabel(i,j)+' · 清场 3 秒后出现下一波';
                 b.onclick=()=>{draft.ev=i;draft.res=j;paint();};
                 grid.appendChild(b);
             }
