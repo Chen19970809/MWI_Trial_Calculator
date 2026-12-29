@@ -2,7 +2,7 @@
 // @name         迷宫助手-同屏版
 // @description  银河奶牛迷宫助手：规划迷宫路线，估算房间胜率与通关耗时，提供推荐等级。
 // @namespace    https://www.milkywayidle.com/
-// @version      0.0.2
+// @version      0.0.3
 // @author       dakonglong, 柆雨
 // @license      MIT
 // @match        https://www.milkywayidle.com/*
@@ -12848,12 +12848,19 @@ button.mwi-lab-mobile-fold{display:none!important;}
   "use strict";
   // The game keeps the other tabs mounted. Only expose them while the map tab is selected.
   const overview = '[data-mwi-lab-overview]:has(> [class*="TabPanel_tabPanel"]:not([class*="TabPanel_hidden"]) > [class*="LabyrinthPanel_labyrinthTab"])';
-  const roomTab = '> [class*="TabPanel_hidden"]:has(> [class*="LabyrinthPanel_roomTab"] :is([class*="BattlePanel_battleArea"],[class*="SkillingInstancePanel_battleArea"]))';
+  const battleArea = ':is([class*="BattlePanel_battleArea"],[class*="SkillingInstancePanel_battleArea"])';
+  const roomTab = `> [class*="TabPanel_hidden"]:has(> [class*="LabyrinthPanel_roomTab"] ${battleArea})`;
   const autoTab = '> [class*="TabPanel_hidden"]:has(> div[class*="LabyrinthPanel_automationTab"])';
   const room = `${overview} ${roomTab}`;
   const settings = `${overview} ${autoTab}`;
   const wide = `${overview}[data-mwi-lab-overview="wide"]`;
+  const wideRoom = `${wide} ${roomTab}`;
   const compact = `${overview}[data-mwi-lab-overview="compact"]`;
+  // The negated :has() is expensive on unrelated skill lists, even with no map mounted.
+  const overviewHits = `
+:where(${wideRoom}, ${wideRoom} :has(${battleArea})) > :where(:not(${battleArea}, :has(${battleArea}))){
+  pointer-events:auto;
+}`;
   const css = `
 /* Map overview: the real room widgets and threshold editors keep receiving game updates. */
 #mwi-labyrinth-planner button.mwi-lab-overview-toggle{
@@ -12863,10 +12870,10 @@ button.mwi-lab-mobile-fold{display:none!important;}
 #mwi-labyrinth-planner button.mwi-lab-overview-toggle[aria-pressed="true"]{background:#43c4ad;border-color:#43c4ad;color:#10201f;}
 ${overview}{position:relative;}
 ${room},${settings}{display:flex!important;box-sizing:border-box;min-height:0;padding:0;flex-direction:column;justify-content:safe center;}
-${wide} ${roomTab},${wide} ${autoTab}{
+${wideRoom},${wide} ${autoTab}{
   position:absolute;top:var(--mwi-overview-top);height:var(--mwi-overview-height);overflow:hidden;
 }
-${wide} ${roomTab}{inset-inline:var(--mwi-overview-side);width:auto;pointer-events:none;}
+${wideRoom}{inset-inline:var(--mwi-overview-side);width:auto;pointer-events:none;}
 ${wide} ${autoTab}{right:8px;width:18.5rem;}
 ${wide} .mwi-labyrinth-map-group:has(> #mwi-labyrinth-planner){position:relative;}
 ${wide} .mwi-labyrinth-map-group::after{content:none!important;}
@@ -12876,11 +12883,11 @@ ${wide} .mwi-labyrinth-map-group > #mwi-labyrinth-planner{
 }
 ${wide} .mwi-labyrinth-map-group > #mwi-labyrinth-planner .mwi-lab-content{min-height:0;overflow:auto;}
 ${room} :is([class*="BattlePanel_infoArea"],[class*="SkillingInstancePanel_infoArea"]){display:none!important;}
-${room} :is([class*="BattlePanel_battleArea"],[class*="SkillingInstancePanel_battleArea"]){
+${room} ${battleArea}{
   min-height:0;column-gap:var(--mwi-overview-gap,8px);
 }
-${room} :is([class*="BattlePanel_battleArea"],[class*="SkillingInstancePanel_battleArea"])::after{display:none;}
-${room} :is([class*="BattlePanel_battleArea"],[class*="SkillingInstancePanel_battleArea"]) > div{
+${room} ${battleArea}::after{display:none;}
+${room} ${battleArea} > div{
   pointer-events:auto;scrollbar-width:thin;
 }
 ${room} :is([class*="SkillingInstancePanel_playerArea"],[class*="SkillingInstancePanel_challengeArea"]){
@@ -13192,6 +13199,12 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
     panel.append(launcher, content);
 
     const win = document.defaultView;
+    // Only the wide layout needs click-through gaps and interactive native dialogs.
+    const hitStyle = document.createElement("style");
+    hitStyle.id = "mwi-labyrinth-overview-hits";
+    hitStyle.textContent = typeof win.CSSScopeRule === "function"
+      ? `@scope ([data-mwi-lab-overview="wide"]) { ${overviewHits} }`
+      : overviewHits;
 
     const panelLayout = root.MwiLabyrinthPanelLayout.create(document, {
       panel,
@@ -13201,6 +13214,7 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
       closePopover: () => companionLauncher?.close?.()
     });
     function clearOverview() {
+      hitStyle.remove();
       if (!overviewHost) return;
       delete overviewHost.dataset.mwiLabOverview;
       for (const key of ["top", "height", "side", "gap"]) overviewHost.style.removeProperty(`--mwi-overview-${key}`);
@@ -13217,9 +13231,11 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
       const mode = host.clientWidth >= gap + 2 * (side + 8 * rem) ? "wide" : "compact";
       if (host.dataset.mwiLabOverview !== mode) host.dataset.mwiLabOverview = mode;
       if (mode === "compact") {
+        hitStyle.remove();
         host.style.removeProperty("--mwi-overview-gap");
         return;
       }
+      if (!hitStyle.isConnected) document.head.append(hitStyle);
       // Align the cards with the visible grid area, excluding the ticket row and bottom actions.
       const gridBox = layoutHost.getBoundingClientRect();
       const run = layoutHost.parentElement.getBoundingClientRect();
@@ -13813,7 +13829,6 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
 
   function create({ document, pageWindow, t, getEnabled = () => true, setEnabled = () => true }) {
     const controls = new Map();
-    let mountObserver = null;
     let enabled = getEnabled() !== false;
     let pending = null;
     let active = false;
@@ -13837,14 +13852,16 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
     function isEnabled(table) {
       return existingToggle(table)?.checked ?? enabled;
     }
-    function refreshControls() {
+    function refreshControls(tables = document.querySelectorAll(TABLE)) {
+      if (!active) return;
       for (const [table, label] of controls) {
-        if (!table.isConnected || !label.isConnected) {
+        if (!table.isConnected || !label.isConnected || table.parentElement !== label.parentElement) {
           label.remove();
           controls.delete(table);
         }
       }
-      for (const table of document.querySelectorAll(TABLE)) {
+      for (const table of tables) {
+        if (!table.matches(TABLE)) continue;
         if (existingToggle(table)) {
           controls.get(table)?.remove();
           controls.delete(table);
@@ -13918,35 +13935,18 @@ ${compact} ${roomTab},${compact} ${autoTab}{flex:1 1 19rem;min-width:0;height:18
       if (pending?.row.contains(event.target)) cancel();
     }
     return {
-      start() {
+      refreshControls,
+      start(tables) {
         if (active) return;
         active = true;
         enabled = getEnabled() !== false;
-        refreshControls();
-        mountObserver = new pageWindow.MutationObserver((mutations) => {
-          // Ignore ordinary game updates; only reconcile table mounts/removals
-          // and React replacing our local control.
-          if (
-            [...controls].some(([table, label]) => !table.isConnected || !label.isConnected) ||
-            mutations.some((mutation) =>
-              [...mutation.addedNodes].some(
-                (node) =>
-                  node.nodeType === 1 &&
-                  (node.matches(`${TABLE},label,input[type="checkbox"]`) ||
-                    node.querySelector(`${TABLE},label,input[type="checkbox"]`))
-              )
-            )
-          )
-            refreshControls();
-        });
-        mountObserver.observe(document, { childList: true, subtree: true });
+        // The calculator owns the document observer. The edit observer stays local to its row.
+        refreshControls(tables);
         document.addEventListener("click", onClick, true);
         document.addEventListener("input", onInput, true);
       },
       dispose() {
         active = false;
-        mountObserver?.disconnect();
-        mountObserver = null;
         for (const label of controls.values()) label.remove();
         controls.clear();
         cancel();
@@ -37818,7 +37818,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
           }
         }
       });
-      ctx.recommendationPrefill.start();
+      ctx.recommendationPrefill.start([]);
     };
   };
 })(globalThis);
@@ -39162,16 +39162,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       } catch (error) {
         console.warn("[迷宫助手] 无法记录发出的迷宫操作，仍记录房间状态：", error.message);
       }
-      ctx.setInterval(() => {
-        // Recording continues in background tabs and on other game pages.
-        const state = ctx.getGameState();
-        ctx.observeXpState(state);
-        ctx.observeArchiveState(state);
+      ctx.retryArchiveWrites = () => {
         if (store.status().error) {
           showStatus(store.status());
           void store.flush();
         }
-      }, 1000);
+      };
       ctx.listen(window, "pagehide", () => {
         void store.flush();
       });
@@ -39315,7 +39311,8 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
 
     function syncHostObserver() {
       if (!catalogObserver) return;
-      const host = document.querySelector('[class*="LabyrinthPanel_labyrinthPanel"]');
+      const host = ctx.getLabyrinthPanel ? ctx.getLabyrinthPanel() :
+        document.querySelector('[class*="LabyrinthPanel_labyrinthPanel"]');
       if (catalogHost !== host) {
         catalogObserver.disconnect();
         catalogHost = host;
@@ -39334,7 +39331,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     function render() {
       if (!view || ctx.destroyed || document.hidden) return;
       syncHostObserver();
-      view.mount(Boolean(currentOwner));
+      view.mount(Boolean(currentOwner && (catalogHost || !ctx.getLabyrinthPanel)));
       view.setOwner?.(currentOwner);
       if (!currentOwner || !view.isVisible()) return;
       const s = session(currentOwner);
@@ -39497,9 +39494,9 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       }
     };
 
-    ctx.refreshTokens = () => {
+    ctx.refreshTokens = (state = ctx.getGameState()) => {
       if (!store || ctx.destroyed) return;
-      currentState = ctx.getGameState();
+      currentState = state;
       currentOwner = identity(currentState);
       if (currentOwner) {
         const s = session(currentOwner);
@@ -39539,7 +39536,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         }
       });
       ctx.refreshTokens();
-      ctx.setInterval(ctx.refreshTokens, 1000);
       ctx.listen(window, "focus", () => {
         if (currentOwner) {
           const s = session(currentOwner);
@@ -39883,6 +39879,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (dialog?.open || (castEnabled && castGrid)) render(state);
     }
     ctx.observeXpState = observe;
+    ctx.needsXpPoll = () => Boolean(current?.active || previous || dialog?.open || (castEnabled && castGrid));
     function afterGameUpdate() {
       if (settling) return;
       settling = ctx.setTimeout(() => {
@@ -39893,6 +39890,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     ctx.observeXpMessage = (raw) => {
       if (ctx.destroyed || typeof raw !== "string" || !raw.startsWith("{")) return;
       const type = /"type"\s*:\s*"([^"]+)"/.exec(raw.slice(0, 240))?.[1];
+      if (type === "init_character_data" || type === "labyrinth_updated" || type === "labyrinth_room_progress") ctx.wakeLabyrinthPoll?.();
       if (type === "init_character_data") lastMap = null;
       if (type === "actions_updated" && !current?.active) return;
       if (type === "init_character_data" || type === "actions_updated" || type === "loot_log_updated") {
@@ -40400,6 +40398,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       floorChoice = 0;
       floorKey = "";
       dialog.show();
+      ctx.wakeLabyrinthPoll?.();
       dialog.querySelector(".xp-scroll").scrollTop = 0;
       dialog.querySelector(".xp-scroll").scrollLeft = 0;
       render(state);
@@ -40625,6 +40624,11 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ctx.startXp();
       const placementSelector = '[class*="LabyrinthPanel_roomGrid"], [class*="LabyrinthPanel_automationTable"]';
       const owned = '[id^="mwi-labyrinth-"], .mwi-lab-route, [class^="mwi-labyrinth-calc-"]';
+      const autoTable = 'table[class*="LabyrinthPanel_automationTable"]';
+      const nativePanel = '[class*="LabyrinthPanel_labyrinthPanel"]';
+      const shopTab = '[class*="LabyrinthPanel_labyrinthShopTab"]';
+      const mountSelector = `${placementSelector}, ${nativePanel}, ${shopTab}`;
+      const idleObservation = { childList: true, subtree: true };
       const observation = {
         childList: true,
         subtree: true,
@@ -40635,15 +40639,26 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         anchors = [],
         pendingChildList = false,
         pendingHeaderSync = false;
-      const visiblePlacements = () => {
+      let panel = null, watchingAttributes = false;
+      ctx.getLabyrinthPanel = () => panel?.isConnected ? panel : null;
+      const observePage = () => {
+        watchingAttributes = anchors.length > 0;
+        observer.observe(document.body, watchingAttributes ? observation : idleObservation);
+      };
+      const visiblePlacements = (syncControls = true) => {
         // Retain hidden anchors too: an ancestor outside the labyrinth can be
         // hidden and shown without adding/removing the map or table itself.
-        anchors = [...document.querySelectorAll(placementSelector)];
+        const mounts = [...document.querySelectorAll(mountSelector)];
+        const host = mounts.find((node) => node.matches(nativePanel)) || mounts.find((node) => node.matches(shopTab)) || null;
+        if (host && host !== panel) ctx.wakeLabyrinthPoll?.();
+        panel = host;
+        anchors = mounts.filter((node) => node.matches(placementSelector));
+        if (syncControls) ctx.recommendationPrefill?.refreshControls?.(anchors);
+        if (watchingAttributes !== Boolean(anchors.length)) observePage();
         const visible = anchors.filter((node) => node.getClientRects().length);
         ctx.syncXpEntry(anchors, visible);
         return visible;
       };
-      const nativePanel = '[class*="LabyrinthPanel_labyrinthPanel"]';
       const headerSelector = 'div[class*="Header_actionName"]';
       const isLiveHeaderDetached = () => {
         const host = ctx.getLiveActionRateHost?.();
@@ -40663,27 +40678,35 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       };
       const isHeaderMutation = (record) => {
         if (record.type !== "childList") return false;
-        if (!ctx.latestLiveRoomEstimate && !ctx.hasActiveQuickRestartSession?.()) return false;
         const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
         if (!target || target.closest(owned)) return false;
         return Boolean(target.closest(headerSelector));
       };
+      const hasMount = (node) => node.nodeType === 1 &&
+        (node.matches(mountSelector) || (node.firstElementChild && node.querySelector(mountSelector)));
       const relevantMutation = (record) => {
+        // Off the maze page only a newly mounted native panel can need layout work.
+        if (!anchors.length && !panel) {
+          for (const node of record.addedNodes) if (hasMount(node)) return true;
+          return false;
+        }
         const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        if (!target || target.closest(owned)) return false;
-        // Visibility changes only matter on the grid/table or their ancestors. Damage ticks
-        // and action bars in the adjacent room must not schedule a full panel refresh.
+        if (!target) return false;
         if (record.type === "attributes") return anchors.some((node) => target.contains(node));
-        if (target.closest('[class*="LabyrinthPanel_roomTab"]')) return false;
+        if ((panel && !panel.isConnected) || anchors.some((node) => !node.isConnected)) return true;
+        if (target.closest(owned) || target.closest('[class*="LabyrinthPanel_roomTab"]')) return false;
         const changed = [...record.addedNodes, ...record.removedNodes];
+        // React can replace just the checkbox, leaving the same (possibly hidden) table in place.
+        if (anchors.length && (target.closest('[class*="LabyrinthPanel_automationSection"]') ||
+            anchors.some((node) => node.parentElement === target && node.matches(autoTable)))) {
+          const control = 'label, input[type="checkbox"]';
+          if (changed.some((node) => node.nodeType === 1 && (node.matches(control) ||
+              (node.firstElementChild && node.querySelector(control))))) return true;
+        }
         if (changed.every((node) => node.nodeType === 1 && node.matches(owned))) return false;
         if (placements.some((node) => node.contains(target))) return true;
-        return changed.some(
-          (node) =>
-            node.nodeType === 1 &&
-            (node.matches(`${placementSelector}, ${nativePanel}`) ||
-              node.querySelector(`${placementSelector}, ${nativePanel}`))
-        );
+        for (const node of record.addedNodes) if (hasMount(node)) return true;
+        return false;
       };
       const flushMutations = () => {
         observerFrame = null;
@@ -40695,7 +40718,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         if (needHeaderSync && isLiveHeaderDetached()) {
           ctx.refreshLiveActionRateDisplay?.(ctx.getGameState?.());
         }
-        const next = visiblePlacements();
+        const next = visiblePlacements(sawChildList);
         if (next.length === placements.length && next.every((node, i) => node === placements[i])) {
           // Attribute observation is only for opening/closing. Keep data refreshes on the existing child-list path.
           if ((next.length || ctx.manualUpdateRunning || ctx.automationEstimateRunning) && sawChildList)
@@ -40708,14 +40731,15 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         try {
           ctx.refreshControlPanelPlacement();
         } finally {
-          if (!ctx.destroyed) observer.observe(document.body, observation);
+          if (!ctx.destroyed) observePage();
         }
         // Tab switches can preserve the grid's size. Do not wait for ResizeObserver to restore the panel.
         if (!ctx.destroyed) ctx.options.onPlacementChange?.();
       };
       observer = new MutationObserver((records) => {
         if (document.hidden) return;
-        const headerDetached = records.some(isHeaderMutation) && isLiveHeaderDetached();
+        const headerDetached = (ctx.latestLiveRoomEstimate || ctx.hasActiveQuickRestartSession?.()) &&
+          records.some(isHeaderMutation) && isLiveHeaderDetached();
         let hasRelevant = false;
         for (const record of records) {
           if (!relevantMutation(record)) continue;
@@ -40733,17 +40757,49 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             ? window.requestAnimationFrame(flushMutations)
             : ctx.setTimeout(flushMutations, 16);
       });
-      observer.observe(document.body, observation);
-      ctx.setInterval(() => {
-        if (document.hidden) return;
-        if (placements.length || ctx.manualUpdateRunning || ctx.automationEstimateRunning) {
-          ctx.schedulePanelRefresh();
-        } else if (ctx.isLiveLabyrinthChallengeActive?.() || ctx.hasActiveQuickRestartSession?.()) {
-          ctx.refreshLiveActionRateDisplay(ctx.getGameState?.());
+      observePage();
+
+      // Share a single snapshot. Background recording continues even when the UI is hidden.
+      const activeMs = ctx.PANEL_REFRESH_POLL_MS, idleMs = 3000;
+      let pollTimer = 0, sleeping = false;
+      const runTask = (fn, state) => {
+        try { fn?.(state); } catch (error) { console.warn("[MWI Labyrinth]", error); }
+      };
+      function poll() {
+        sleeping = false;
+        let idle = false;
+        try {
+          const state = ctx.getGameState();
+          runTask(ctx.observeXpState, state);
+          runTask(ctx.observeArchiveState, state);
+          runTask(ctx.retryArchiveWrites);
+          runTask(ctx.refreshTokens, state);
+          const surface = placements.length || ctx.manualUpdateRunning || ctx.automationEstimateRunning;
+          const live = (state && ctx.isLiveLabyrinthChallengeActive?.(state)) || ctx.hasActiveQuickRestartSession?.();
+          const lab = state?.characterLabyrinth;
+          idle = !panel && !anchors.length && !surface && !live && !ctx.needsXpPoll?.() &&
+            !(lab?.startedAt && lab.isActive !== false) && !state?.labyrinthRoomProgress &&
+            !state?.labyrinthBattleMonsters?.length && state?.characterActions?.[0]?.actionHrid !== "/actions/labyrinth/explore";
+          if (!document.hidden) {
+            if (surface) ctx.schedulePanelRefresh();
+            else if (live) ctx.refreshLiveActionRateDisplay(state);
+          }
+        } finally {
+          sleeping = idle;
+          pollTimer = ctx.setTimeout(poll, idle ? idleMs : activeMs);
         }
-      }, ctx.PANEL_REFRESH_POLL_MS);
+      }
+      ctx.wakeLabyrinthPoll = () => {
+        if (!sleeping || ctx.destroyed) return;
+        sleeping = false;
+        ctx.clearTimeout(pollTimer);
+        pollTimer = ctx.setTimeout(poll, 100);
+      };
+      pollTimer = ctx.setTimeout(poll, activeMs);
+      ctx.listen(window, "focus", ctx.wakeLabyrinthPoll);
       ctx.listen(document, "visibilitychange", () => {
         if (!document.hidden) {
+          ctx.wakeLabyrinthPoll();
           ctx.options.onPlacementChange?.();
           placements = visiblePlacements();
           ctx.schedulePanelRefresh();
@@ -43036,7 +43092,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     });
   }
   const instance = Object.freeze({
-    version: "0.0.2",
+    version: "0.0.3",
     status: "ready",
     plan: core?.plan,
     destroy() {
