@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.4
+// @version      0.2.5
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -7286,6 +7286,169 @@
     MWI_Calculator_ItemsMap.map = new Map();
     MWI_Calculator_ItemsMap.itemsUpdatedCallbacks = [];
     //#endregion
+    // 图书馆升级用书保护。只读取当前角色和游戏配方，不依赖计算器目标或物品名称。
+    class MWI_Calculator_LibraryBooks {
+        static menuSelector = 'div[class*="Item_actionMenu__"]';
+        static itemSelector = 'div[class*="Item_item__"]';
+        static unlocked = new WeakMap();
+        static reserve(itemHrid, state) {
+            const room = '/house_rooms/library';
+            const costs = MWI_Calculator.initClientData?.houseRoomDetailMap?.[room]?.upgradeCostsMap;
+            if (!costs || !state?.characterHouseRoomDict) return 0;
+            const level = Number(state.characterHouseRoomDict[room]?.level ?? 0);
+            let total = 0;
+            for (const [target, materials] of Object.entries(costs)) {
+                if (!(Number(target) > level) || !Array.isArray(materials)) continue;
+                for (const material of materials) {
+                    if (material?.itemHrid === itemHrid && material.count > 0) total += Number(material.count);
+                }
+            }
+            return Math.ceil(total);
+        }
+        // 菜单通过 React Portal 显示。沿组件树找到它对应的库存堆叠，避免把 1K 等缩写当作精确库存。
+        static bookInfo(element) {
+            const key = Reflect.ownKeys(element).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
+            for (let fiber = key && element[key]; fiber; fiber = fiber.return) {
+                const item = fiber.stateNode;
+                if (typeof item?.props?.learnAbilityBookHandler !== 'function' || typeof item.actionAmountChanged !== 'function') continue;
+                const { itemHrid, itemLocationHrid, count } = item.props;
+                if (itemLocationHrid && itemLocationHrid !== '/item_locations/inventory') return null;
+                const state = MWI_Calculator.gameObject?.state;
+                const reserve = this.reserve(itemHrid, state);
+                if (!reserve || !Number.isFinite(count)) return null;
+                const available = Math.max(0, count - reserve);
+                const identity = [state.character?.id, itemHrid, MWI_Calculator_Calculator.characterGeneration].join(':');
+                return { item, reserve, available, identity };
+            }
+            return null;
+        }
+        static learnButton(menu, info) {
+            const label = info.item.props.t?.('item.learn');
+            return [...menu.querySelectorAll(':scope > button')].find(button => {
+                const text = button.textContent.trim();
+                return (label && text.startsWith(label)) || /^(学习|學習|Learn\b)/i.test(text);
+            });
+        }
+        static blocked(menu, info) {
+            if (!info || this.unlocked.get(menu) === info.identity) return false;
+            const input = menu.querySelector('[class*="Item_amountInputContainer"] input');
+            return info.available === 0 || Number(info.item.state.actionAmount) > info.available
+                || Number(input?.value) > info.available;
+        }
+        // 防手滑可能运行在独立的脚本环境中，属性不可见时按它的放行提示和所在行识别。
+        static otherUnlock(menu, learn) {
+            if (learn._unlockBtn?.isConnected) return learn._unlockBtn;
+            if (!learn.disabled) return null;
+            return [...menu.querySelectorAll(':scope > button[title]')].find(button =>
+                /^(临时恢复此按钮|Temporarily restore this button)/.test(button.title)
+                && Math.abs(button.offsetTop - learn.offsetTop) < 3);
+        }
+        static sync(menu) {
+            const info = this.bookInfo(menu);
+            const learn = info && this.learnButton(menu, info);
+            const previous = menu.querySelector('[data-mwi-library-locked]');
+            let unlock = menu.querySelector('[data-mwi-library-unlock]');
+            // 若同时启用了防手滑的全局学习锁，复用它的放行按钮。
+            if (learn) this.observer.observe(menu, { childList: true });
+            const lock = learn && this.blocked(menu, info) && !this.otherUnlock(menu, learn);
+            if (previous && (!lock || previous !== learn)) {
+                previous.removeAttribute('data-mwi-library-locked');
+                previous.removeAttribute('inert');
+                previous.style.removeProperty('--mwi-book-gap');
+            }
+            if (!lock) {
+                unlock?.remove();
+                return;
+            }
+            const h = learn.offsetHeight || 30;
+            if (!unlock) {
+                unlock = document.createElement('button');
+                unlock.type = 'button';
+                unlock.dataset.mwiLibraryUnlock = '';
+                unlock.innerHTML = '<svg width="60%" height="60%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+                menu.appendChild(unlock);
+            }
+            // 用 inert 隔离点击和键盘操作，保留游戏原有的等级、战斗和数量限制。
+            learn.setAttribute('data-mwi-library-locked', '');
+            learn.setAttribute('inert', '');
+            learn.style.setProperty('--mwi-book-gap', (h + 4) + 'px');
+            const title = MWI_Calculator_I18n.isChinese()
+                ? `图书馆升级需预留 ${info.reserve} 本，可学习 ${info.available} 本。点击临时解锁，关闭菜单后恢复。`
+                : `Reserve ${info.reserve} for the Library. ${info.available} available. Unlock until this menu closes.`;
+            unlock.title = title;
+            unlock.setAttribute('aria-label', title);
+            Object.assign(unlock.style, { width: h + 'px', height: h + 'px', top: learn.offsetTop + 'px', right: getComputedStyle(menu).paddingRight });
+        }
+        static onClick(event) {
+            const menu = event.target.closest?.(this.menuSelector);
+            if (!menu) {
+                if (event.target.closest?.(this.itemSelector)) this.schedule();
+                return;
+            }
+            const button = event.target.closest('button');
+            if (!button) return;
+            const info = this.bookInfo(menu);
+            if (!info) return;
+            const learn = this.learnButton(menu, info);
+            if (!learn) return;
+            const ownUnlock = button.hasAttribute('data-mwi-library-unlock');
+            if (ownUnlock || button === this.otherUnlock(menu, learn)) {
+                this.unlocked.set(menu, info.identity);
+                if (Number(info.item.state.actionAmount) === 0) info.item.actionAmountChanged({ target: { value: '1' } });
+                this.sync(menu);
+                if (!ownUnlock) return;
+            } else if (button.closest('[class*="Item_amountInputContainer"]')) {
+                const text = button.textContent.trim();
+                if (text !== info.item.props.t?.('item.all') && !/^(全部|All)$/i.test(text)) {
+                    this.schedule();
+                    return;
+                }
+                // 游戏的文本输入会把 0 修正为 1。无剩余时显示 0，解锁后再恢复到 1。
+                info.item.setState({ actionAmount: info.available, isConfirmingSell: false });
+            } else if (button !== learn || !this.blocked(menu, info)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            this.schedule();
+        }
+        static schedule() {
+            if (this.frame) return;
+            this.frame = requestAnimationFrame(() => {
+                this.frame = null;
+                const menus = document.querySelectorAll(this.menuSelector);
+                this.menuOpen = menus.length > 0;
+                for (const menu of menus) this.sync(menu);
+            });
+        }
+        static initialize() {
+            const style = document.createElement('style');
+            style.textContent = `
+                div[class*="Item_actionMenu__"]:has(> [data-mwi-library-unlock]) { position:relative; }
+                button[data-mwi-library-locked] { width:calc(100% - var(--mwi-book-gap)) !important; align-self:flex-start; opacity:.5; }
+                button[data-mwi-library-unlock] { position:absolute; box-sizing:border-box; padding:0; display:flex;
+                    align-items:center; justify-content:center; background:#2c2e45; color:#cfd6f5; border:1px solid #4a4c6a;
+                    border-radius:4px; cursor:pointer; z-index:20; }
+            `;
+            document.head.appendChild(style);
+            document.addEventListener('click', event => this.onClick(event), true);
+            const onAmount = event => {
+                if (event.target.closest?.(this.menuSelector)) this.schedule();
+            };
+            document.addEventListener('input', onAmount, true);
+            document.addEventListener('change', onAmount, true);
+            // 库存右键是直接学习一本的快捷操作，不能消耗预留部分。
+            document.addEventListener('contextmenu', event => {
+                const icon = event.target.closest?.(this.itemSelector);
+                if (!icon || this.bookInfo(icon)?.available !== 0) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }, true);
+            // 只观察弹窗的挂载、卸载及当前书本菜单的直接子节点，不遍历整页变更。
+            this.observer = new MutationObserver(() => this.schedule());
+            this.observer.observe(document.body, { childList: true });
+            this.schedule();
+        }
+    }
+
     //#region MWI_Calculator
     class MWI_Calculator {
         // 启动
@@ -7360,6 +7523,10 @@
         static handleWebSocketMessage(message) {
             if (typeof message !== 'string') return;
             const isInit = message.includes('init_character_data');
+            if (MWI_Calculator_LibraryBooks.menuOpen && (isInit || message.includes('"house_rooms_updated"')
+                || message.includes('"endCharacterItems"') || message.includes('"items_updated"'))) {
+                MWI_Calculator_LibraryBooks.schedule();
+            }
             const suspended = !MWI_Calculator_Calculator.calculatorActive || document.hidden;
             const canResync = MWI_Calculator.gameObject?.state?.characterItemMap instanceof Map;
             if (suspended && canResync) {
@@ -7507,6 +7674,7 @@
             MWI_Calculator_Utils.initializeIconSprites();
             MWI_Calculator_Calculator.prepareCharacterSession(MWI_Calculator_Calculator.getSessionCharacterID());
             MWI_Calculator.initialized = true;
+            MWI_Calculator_LibraryBooks.initialize();
             MWI_Calculator_ActionDetailPlus.initialize();
             MWI_Calculator_Calculator.initialize();
             MWI_Calculator.syncCharacterSession();
