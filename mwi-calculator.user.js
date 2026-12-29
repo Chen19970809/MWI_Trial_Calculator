@@ -5208,6 +5208,8 @@
         // 特殊规则命中后即结束；没有宝箱也不回退到市场或制作。
         static navigateShortageItem(item, onNavigate = null) {
             clearTimeout(this.shortageNavTimer);
+            // 制作模式下符文不跳转，也不回退到市场。
+            if (this.houseAcquisitionMode === 'craft' && /^\/items\/[a-z0-9_]+_rune$/.test(item.itemHrid)) return false;
             if (onNavigate) return onNavigate();
             if (item.navigationKind === 'inherit' || item.navigationKind === 'missing-chest') return false;
             if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid, item.sourceItemHrid);
