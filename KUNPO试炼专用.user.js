@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KUNPO试炼专用
 // @namespace    https://www.milkywayidle.com/
-// @version      1.1.9
+// @version      1.1.10
 // @description  上传等级、成就、房屋、迷宫配装、神龛到计算器
 // @author       MonsterFC、MusoAlpha、KUNPO成员测试
 // @license      MIT
@@ -26,12 +26,13 @@
     // BEGIN USER MAINTAINED INFO
     // ══ 手动维护区：版本号、更新内容、DIY 插件分享 ══
     // 发布时请同时修改文件头 @version 和下方 SCRIPT_VERSION。
-    const SCRIPT_VERSION = '1.1.9';
+    const SCRIPT_VERSION = '1.1.10';
     // Performance revision for the 1.1.1 release.
     const PERFORMANCE_REVISION = '2026-09-30.1';
 
     // ── 更新日志：key = 版本号，value = 中文更新内容；发新版本时在顶部加一条即可 ──
     const CHANGELOG = {
+        '1.1.10': '动作页面显示库存新增永恒神圣奶牛、空灵光辉纤维、远古奥秘树，分别显示永恒牛奶、空灵纤维和远古原木的库存。',
         '1.1.9': '移除柆雨仓库上传开关。手动上传配装和周四自动上传时，默认将本角色的仓库数据同步到公会云端。保存设置仅在本机生效。',
         '1.1.8': 'DIY插件分享改为云端配置；按北京时间每日缓存，支持重新拉取；试炼计算器新增分享管理',
         '1.1.7': '周四提醒和强制弹窗改为每周四自动上传一次',
@@ -3843,6 +3844,7 @@ async function uploadLoadoutsToServer() {
         '绛红奶牛': '绛红牛奶', '彩虹奶牛': '彩虹牛奶', '神圣奶牛': '神圣牛奶',
         '树': '原木', '桦树': '白桦原木', '雪松树': '雪松原木', '紫心树': '紫心原木',
         '银杏树': '银杏原木', '红杉树': '红杉原木', '奥秘树': '神秘原木',
+        '永恒神圣奶牛': '永恒牛奶', '空灵光辉纤维': '空灵纤维', '远古奥秘树': '远古原木',
     });
     // 物品中文名 → hrid 静态表（插件环境取不到 i18n 时的兜底；i18n 命中时优先用 i18n）。
     // 若某项 hrid 猜错，该动作只是不显示角标（需背包里确有对应物品才显示）。
@@ -3853,6 +3855,7 @@ async function uploadLoadoutsToServer() {
         '原木': '/items/log', '白桦原木': '/items/birch_log', '雪松原木': '/items/cedar_log',
         '紫心原木': '/items/purpleheart_log', '银杏原木': '/items/ginkgo_log',
         '红杉原木': '/items/redwood_log', '神秘原木': '/items/arcane_log',
+        '永恒牛奶': '/items/eternal_milk', '空灵纤维': '/items/ethereal_fiber', '远古原木': '/items/ancient_log',
     });
     let stockItemCountByHrid = {};      // hrid → 强化0数量
     let stockCountByHridEnh = {};       // hrid → { 强化等级: 数量 }（装备多强化档显示用）
