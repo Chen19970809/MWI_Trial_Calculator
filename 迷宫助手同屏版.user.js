@@ -2,7 +2,7 @@
 // @name         迷宫助手-同屏版
 // @description  银河奶牛迷宫助手：规划迷宫路线，估算房间胜率与通关耗时，提供推荐等级。
 // @namespace    https://www.milkywayidle.com/
-// @version      0.0.3
+// @version      0.0.4
 // @author       dakonglong, 柆雨
 // @license      MIT
 // @match        https://www.milkywayidle.com/*
@@ -15735,6 +15735,12 @@ SOFTWARE.
       return ctx.findGamePageInstanceFromFiber(rootFiber)?.state || null;
     };
 
+    // The send hook may inspect a cancellation, without searching the DOM or Fiber tree on ordinary pages.
+    ctx.peekGameState = () => {
+      if (!cachedGamePage?.isConnected || !cachedGamePageFiberKey) return null;
+      const state = cachedGamePage[cachedGamePageFiberKey]?.return?.stateNode?.state;
+      return ctx.isLikelyGameState(state) ? state : null;
+    };
     ctx.getGamePageInstance = function getGamePageInstance() {
       let gamePage = cachedGamePage && cachedGamePage.isConnected ? cachedGamePage : null;
       if (!gamePage) {
@@ -17282,11 +17288,10 @@ SOFTWARE.
       return ctx.activeRoomLogSession;
     };
 
-    ctx.handleRoomLogProgressMessage = function handleRoomLogProgressMessage(roomProgressMessage) {
+    ctx.handleRoomLogProgressMessage = function handleRoomLogProgressMessage(roomProgressMessage, state = ctx.getGameState()) {
       if (!roomProgressMessage || typeof roomProgressMessage !== "object") {
         return;
       }
-      const state = ctx.getGameState();
       const roomContext = ctx.getCurrentSkillingRoomContext(state);
       if (!roomContext) {
         return;
@@ -26663,7 +26668,17 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     }
     ctx.resetLiveCombatGate = resetCombatGate;
 
+    // A retained map can belong to a paused run while the character is doing something else.
+    function exploring(state, lab = state?.characterLabyrinth) {
+      if (!lab || lab.isActive === false) return false;
+      const first = state?.characterActions?.[0];
+      if (first?.actionHrid)
+        return first.actionHrid === "/actions/labyrinth/explore" && !first.isPaused && !first.isDone;
+      return Boolean(state?.labyrinthRoomProgress || state?.labyrinthBattleMonsters?.length);
+    }
+    const combatPackets = [];
     function resetCombatTracking(clearClockOffset = false) {
+      combatPackets.length = 0;
       if (ctx.liveCombatRefreshTimerId) {
         ctx.clearTimeout(ctx.liveCombatRefreshTimerId);
         ctx.liveCombatRefreshTimerId = 0;
@@ -27519,24 +27534,51 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ]);
     };
 
-    ctx.scheduleLiveCombatRefresh = function scheduleLiveCombatRefresh() {
-      if (ctx.destroyed || ctx.liveCombatRefreshTimerId) return;
+    // A new battle can arrive before React switches actions. Use the existing refresh
+    // window to check the committed queue, retaining arrival times and packet order.
+    function queueCombatPacket(type, raw, parsed) {
+      if (type !== "new_battle" && !ctx.liveLabyrinthContextActive && !combatPackets.length) return;
+      // A new fight invalidates pending updates for its predecessor.
+      if (type === "new_battle") {
+        combatPackets.length = 0;
+        ctx.notifyQuickRestartActionPacket?.();
+      }
+      combatPackets.push({ raw, parsed, at: Date.now() });
+      if (ctx.liveCombatRefreshTimerId) return;
       ctx.liveCombatRefreshTimerId = ctx.setTimeout(() => {
         ctx.liveCombatRefreshTimerId = 0;
-        if (ctx.destroyed) return;
-        const state = ctx.getGameState?.();
-        if (state) ctx.refreshLiveActionRateDisplay(state);
+        const batch = combatPackets.splice(0);
+        const state = ctx.getGameState();
+        if (!exploring(state)) {
+          leaveLiveRoom();
+          return;
+        }
+        ctx.liveLabyrinthContextActive = true;
+        for (const packet of batch) {
+          try {
+            const msg = packet.parsed || JSON.parse(packet.raw);
+            ctx.recordLiveCombatPacket(msg, packet.at);
+          } catch { /* One bad packet must not discard the rest of the battle. */ }
+        }
+        ctx.refreshLiveActionRateDisplay(state);
       }, 60);
-    };
+    }
+    function leaveLiveRoom() {
+      if (ctx.liveLabyrinthContextActive || ctx.latestLiveRoomEstimate) {
+        ctx.liveLabyrinthContextActive = false;
+        resetCombatTracking();
+        ctx.clearLiveActionRateDisplay();
+      }
+    }
 
     ctx.refreshLiveActionRateDisplay = function refreshLiveActionRateDisplay(state, roomProgressOverride = null) {
       const resolvedState = state && typeof state === "object" ? state : ctx.getGameState?.() || null;
       ctx.syncQuickRestartOnState?.(resolvedState);
-      if (resolvedState && typeof resolvedState === "object") {
-        ctx.liveLabyrinthContextActive = Boolean(
-          resolvedState.characterLabyrinth || resolvedState.labyrinthRoomProgress
-        );
+      if (!roomProgressOverride && !exploring(resolvedState)) {
+        leaveLiveRoom();
+        return;
       }
+      ctx.liveLabyrinthContextActive = true;
       const stateRoomProgress =
         resolvedState && typeof resolvedState === "object" ? resolvedState.labyrinthRoomProgress || null : null;
       let roomProgress = roomProgressOverride || stateRoomProgress;
@@ -27670,87 +27712,72 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ctx.clearLiveActionRateDisplay();
     };
 
-    ctx.handleLiveActionRateWsMessage = function handleLiveActionRateWsMessage(rawData) {
-      if (typeof rawData !== "string") {
-        return;
+    ctx.syncLiveQueue = (state) => {
+      if (!ctx.liveLabyrinthContextActive && !ctx.latestLiveRoomEstimate) return;
+      if (!exploring(state)) leaveLiveRoom();
+      else if (ctx.latestLiveRoomEstimate && ctx.restartAdviceEnabled) ctx.renderQuickRestartUi?.(state);
+    };
+
+    // Ordinary queue notifications need neither JSON decoding nor a React lookup.
+    // Only take a synchronous snapshot for data that can change when the game commits.
+    ctx.handleLiveActionRateWsMessage = function handleLiveActionRateWsMessage(raw, event) {
+      if (!/^\s*\{/.test(raw)) return;
+      const head = /^\s*\{\s*"type"\s*:\s*"([^"\\]+)"/.exec(raw);
+      if (!head && !/"type"\s*:\s*"(?:actions_updated|init_character_data|loot_log_updated|action_completed|skills_updated|new_battle|battle_updated|battle_consumable_ability_updated|labyrinth_updated|labyrinth_room_progress)"/.test(raw)) return;
+      const parsed = head ? null : JSON.parse(raw);
+      const type = head ? head[1] : parsed?.type;
+      switch (type) {
+        case "actions_updated":
+          if (ctx.hasActiveQuickRestartSession?.()) ctx.notifyQuickRestartActionPacket?.();
+          ctx.observeXpMessage(raw, type);
+          return;
+        case "init_character_data":
+        case "loot_log_updated":
+        case "action_completed":
+        case "skills_updated":
+          ctx.observeXpMessage(raw, type, parsed);
+          return;
+        case "new_battle":
+        case "battle_updated":
+        case "battle_consumable_ability_updated":
+          queueCombatPacket(type, raw, parsed);
+          return;
+        case "labyrinth_updated":
+        case "labyrinth_room_progress":
+          break;
+        default:
+          return;
       }
-      if (rawData.includes('"actions_updated"')) {
-        if (ctx.hasActiveQuickRestartSession?.()) {
-          ctx.notifyQuickRestartActionPacket?.();
-        } else if (ctx.latestLiveRoomEstimate && ctx.restartAdviceEnabled) {
-          ctx.setTimeout(() => {
-            if (!ctx.destroyed && ctx.latestLiveRoomEstimate) {
-              ctx.renderQuickRestartUi?.();
-            }
-          }, 0);
+      const msg = parsed || JSON.parse(raw);
+      const state = ctx.getGameState();
+      const owner = state?.character?.id ?? state?.characterId;
+      if (owner != null && [msg.characterId, msg.labyrinth?.characterId, msg.characterLabyrinth?.characterId]
+          .some((id) => id != null && String(id) !== String(owner))) return;
+      ctx.observeXpMessage(raw, type, msg, state);
+      ctx.observeArchiveMessage(raw, event, msg, state);
+      ctx.notifyQuickRestartActionPacket?.();
+      if (type === "labyrinth_updated") {
+        ctx.observeTokenMessage(raw, event, msg, state);
+        const lab = msg.labyrinth !== undefined ? msg.labyrinth : msg.characterLabyrinth;
+        if (lab !== undefined) {
+          if (!lab || lab.isActive === false) {
+            ctx.liveLabyrinthContextActive = false;
+            resetCombatTracking();
+          } else ctx.liveLabyrinthContextActive = exploring(state, lab);
         }
         return;
       }
-      if (rawData.includes('"labyrinth_updated"')) {
-        try {
-          const msg = JSON.parse(rawData);
-          if (msg && msg.type === "labyrinth_updated") {
-            const hasLabyrinth = Object.prototype.hasOwnProperty.call(msg, "labyrinth");
-            const hasCharLab = Object.prototype.hasOwnProperty.call(msg, "characterLabyrinth");
-            if (hasLabyrinth || hasCharLab) {
-              const labPayload = hasLabyrinth ? msg.labyrinth : msg.characterLabyrinth;
-              ctx.liveLabyrinthContextActive = Boolean(labPayload && labPayload.isActive !== false);
-              if (!ctx.liveLabyrinthContextActive) resetCombatTracking();
-            }
-            ctx.notifyQuickRestartActionPacket?.();
-          }
-        } catch (_error) {
-          // Ignore malformed message payloads.
-        }
-        return;
-      }
-      if (rawData.includes('"labyrinth_room_progress"')) {
-        try {
-          const msg = JSON.parse(rawData);
-          if (!msg || msg.type !== "labyrinth_room_progress") {
-            return;
-          }
-          ctx.recordLiveSkillingPacket(msg, Date.now());
-          ctx.refreshLiveActionRateDisplay(null, msg);
-          ctx.handleRoomLogProgressMessage(msg);
-          ctx.notifyQuickRestartActionPacket?.();
-        } catch (_error) {
-          // Ignore malformed message payloads.
-        }
-        return;
-      }
-      if (rawData.includes('"new_battle"')) {
-        try {
-          const msg = JSON.parse(rawData);
-          if (!msg || msg.type !== "new_battle") return;
-          if (!ctx.liveLabyrinthContextActive) {
-            ctx.liveLabyrinthContextActive = Boolean(ctx.getGameState?.()?.characterLabyrinth);
-          }
-          if (!ctx.liveLabyrinthContextActive) return;
-          ctx.recordLiveCombatPacket(msg, Date.now());
-          ctx.scheduleLiveCombatRefresh();
-          ctx.notifyQuickRestartActionPacket?.();
-        } catch (_error) {
-          // Ignore malformed message payloads.
-        }
-        return;
-      }
-      // Cheap pre-filter: never traverse React fiber via getGameState() on battle_updated ticks.
-      if (!ctx.liveLabyrinthContextActive) {
-        return;
-      }
-      if (rawData.includes('"battle_updated"') || rawData.includes('"battle_consumable_ability_updated"')) {
-        try {
-          const msg = JSON.parse(rawData);
-          if (!msg || (msg.type !== "battle_updated" && msg.type !== "battle_consumable_ability_updated")) {
-            return;
-          }
-          ctx.recordLiveCombatPacket(msg, Date.now());
-          ctx.scheduleLiveCombatRefresh();
-        } catch (_error) {
-          // Ignore malformed message payloads.
-        }
-      }
+      ctx.recordLiveSkillingPacket(msg, Date.now());
+      // Keep the original room for logging. Let the native handler read its data
+      // before doing estimates, client-data decompression or DOM work.
+      queueMicrotask(() => {
+        if (ctx.destroyed) return;
+        try { ctx.handleRoomLogProgressMessage(msg, state); }
+        catch (error) { console.warn("[MWI Labyrinth] room log", error); }
+        if (!ctx.liveLabyrinthContextActive || ctx.liveSkillingHealth.timeoutAt !== String(msg.timeoutAt || "")) return;
+        try { ctx.refreshLiveActionRateDisplay(state, msg); }
+        catch (error) { console.warn("[MWI Labyrinth] progress", error); }
+      });
     };
 
     ctx.installLiveActionRateWsHook = function installLiveActionRateWsHook() {
@@ -27773,10 +27800,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
             !seenMessages.has(this)
           ) {
             seenMessages.add(this);
-            ctx.observeXpMessage(data);
-            ctx.observeArchiveMessage?.(data, this);
-            ctx.observeTokenMessage?.(data, this);
-            ctx.handleLiveActionRateWsMessage(data);
+            try { ctx.handleLiveActionRateWsMessage(data, this); } catch { /* Never block the game's native message handler. */ }
           }
           return data;
         };
@@ -39097,13 +39121,13 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         id
       });
     }
-    ctx.observeArchiveMessage = (raw, event) => {
+    ctx.observeArchiveMessage = (raw, event, packet, snapshot) => {
       if (!store || typeof raw !== "string" || (event && seenMessages.has(event))) return;
-      if (!/^\s*\{/.test(raw) || !/"(?:labyrinth_updated|labyrinth_room_progress)"/.test(raw)) return;
+      if (!packet && !/"(?:labyrinth_updated|labyrinth_room_progress)"/.test(raw)) return;
       if (event) seenMessages.add(event);
       try {
-        const msg = JSON.parse(raw);
-        const state = ctx.getGameState();
+        const msg = packet || JSON.parse(raw);
+        const state = packet ? snapshot : ctx.getGameState();
         const owner = identity(state);
         if (!owner) return;
         // A delayed packet may belong to the character we just left. Check every
@@ -39143,10 +39167,20 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
               data
             )
           ) {
-            const state = ctx.getGameState();
+            // Only a cancel needs the pre-update queue to identify its action.
+            if (data.includes('"new_character_action"') && !data.includes("labyrinth") && !data.includes("\\u")) return result;
+            const msg = JSON.parse(data);
+            const cancel = msg.type === "cancel_character_action";
+            let queueState = null;
+            if (cancel) {
+              queueState = ctx.peekGameState?.();
+              if (!queueState && (active || ctx.liveLabyrinthContextActive)) queueState = ctx.getGameState();
+            }
+            const command = model.command(msg, queueState);
+            if (!command) return result;
+            const state = cancel ? queueState : ctx.getGameState();
             ctx.observeArchiveState(state);
-            const command = model.command(JSON.parse(data), state);
-            if (command && active?.identity === identity(state))
+            if (active?.identity === identity(state))
               append("command", command, "client", `${clientId}:${++commandCounter}`);
           }
         } catch (error) {
@@ -39478,12 +39512,12 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     };
 
     const seen = new WeakSet();
-    ctx.observeTokenMessage = (raw, event) => {
-      if (!store || typeof raw !== "string" || !raw.includes('"labyrinth_updated"') || (event && seen.has(event)))
+    ctx.observeTokenMessage = (raw, event, packet, snapshot) => {
+      if (!store || typeof raw !== "string" || (!packet && !raw.includes('"labyrinth_updated"')) || (event && seen.has(event)))
         return;
       try {
-        const message = JSON.parse(raw),
-          state = ctx.getGameState();
+        const message = packet || JSON.parse(raw),
+          state = packet ? snapshot : ctx.getGameState();
         if (message.type !== "labyrinth_updated" || !message.labyrinth || !identity(state)) return;
         const owner = message.characterId ?? message.labyrinth.characterId;
         if (owner != null && String(owner) !== identity(state)) return;
@@ -39880,19 +39914,29 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     }
     ctx.observeXpState = observe;
     ctx.needsXpPoll = () => Boolean(current?.active || previous || dialog?.open || (castEnabled && castGrid));
+    let queueChanged = false;
     function afterGameUpdate() {
       if (settling) return;
       settling = ctx.setTimeout(() => {
         settling = 0;
-        observe(ctx.getGameState());
+        const state = ctx.getGameState();
+        if (queueChanged) {
+          queueChanged = false;
+          try { ctx.syncLiveQueue?.(state); }
+          catch (error) { console.warn("[MWI Labyrinth] queue display", error); }
+        }
+        observe(state);
       }, 40);
     }
-    ctx.observeXpMessage = (raw) => {
-      if (ctx.destroyed || typeof raw !== "string" || !raw.startsWith("{")) return;
-      const type = /"type"\s*:\s*"([^"]+)"/.exec(raw.slice(0, 240))?.[1];
+    ctx.observeXpMessage = (raw, type, packet, snapshot) => {
+      if (ctx.destroyed || typeof raw !== "string") return;
+      type ||= /"type"\s*:\s*"([^"]+)"/.exec(raw.slice(0, 240))?.[1];
       if (type === "init_character_data" || type === "labyrinth_updated" || type === "labyrinth_room_progress") ctx.wakeLabyrinthPoll?.();
       if (type === "init_character_data") lastMap = null;
-      if (type === "actions_updated" && !current?.active) return;
+      if (type === "actions_updated") {
+        if (!current?.active && !ctx.liveLabyrinthContextActive && !ctx.latestLiveRoomEstimate) return;
+        queueChanged = true;
+      }
       if (type === "init_character_data" || type === "actions_updated" || type === "loot_log_updated") {
         afterGameUpdate();
         return;
@@ -39900,10 +39944,10 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       if (type !== "labyrinth_updated" && type !== "action_completed" && type !== "skills_updated") return;
       if (type !== "labyrinth_updated" && !current?.active && !previous) return;
       try {
-        const state = ctx.getGameState();
+        const state = snapshot === undefined ? ctx.getGameState() : snapshot;
         const who = identity(state);
         if (!who) return;
-        const msg = JSON.parse(raw);
+        const msg = packet || JSON.parse(raw);
         if ([msg.characterId, msg.labyrinth?.characterId, msg.endCharacterAction?.characterId]
           .some((id) => id != null && String(id) !== who)) return;
         if (type === "labyrinth_updated") {
@@ -40078,7 +40122,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
         cast.id = "mwi-labyrinth-calc-xp-cast";
         cast.setAttribute("role", "group");
         cast.setAttribute("aria-label", "当前行为经验");
-        cast.innerHTML = "<div>当前行为<strong></strong></div><div>本房预计<strong></strong></div><div>预计/时<strong></strong></div>";
+        cast.innerHTML = "<div>经验类型<strong></strong></div><div>本房预计<strong></strong></div><div>预计/时<strong></strong></div>";
         castValues = cast.querySelectorAll("strong");
         castResize = new ResizeObserver(scheduleCast);
         castChanges = new MutationObserver(scheduleCast);
@@ -40618,7 +40662,6 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
       ctx.initializeRoomLogState();
       ctx.startRecommendationPrefill();
       ctx.installLiveActionRateWsHook();
-      if (ctx.restartAdviceEnabled) void ctx.loadGameTravelTiming?.();
       ctx.startChallengeArchive();
       ctx.startTokens();
       ctx.startXp();
@@ -43092,7 +43135,7 @@ table[class*="LabyrinthPanel_automationTable"] tbody td:nth-child(3) {
     });
   }
   const instance = Object.freeze({
-    version: "0.0.3",
+    version: "0.0.4",
     status: "ready",
     plan: core?.plan,
     destroy() {
