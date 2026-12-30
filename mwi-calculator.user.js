@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.5
+// @version      0.2.6
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -523,7 +523,7 @@
             for (const entry of this.cache.values()) this.removeEntry(entry);
             this.cache = null;
             this.ordered = [];
-            this.queuedActions = null;
+            this.queuedKeys = null;
             MWI_Calculator_ShortageClock.ranksDirty = true;
             if (![...MWI_Calculator_Calculator.shortageClocks.values()].some(clock => clock.cache)) {
                 MWI_Calculator_ShortageClock.steps = new WeakMap();
@@ -547,13 +547,24 @@
         get expanded() {
             return this.cache && this.details.open && this.details.parentElement?.open;
         }
-        // characterActions 首项为当前行动，其余为等待项。暂停或无限次数的行动也算已添加。
+        static isGathering(actionHrid) {
+            return /^\/actions\/(milking|foraging|woodcutting)\//.test(actionHrid);
+        }
+        // /actions/ 记录直接行动，/items/ 记录三采的常规产物。暂停、无限次数的未完成行动也算已添加。
         static readQueue() {
             const actions = MWI_Calculator.gameObject?.state?.characterActions;
             const queued = new Set();
             if (Array.isArray(actions)) {
                 for (const action of actions) {
-                    if (action?.actionHrid && !action.isDone) queued.add(action.actionHrid);
+                    const hrid = action?.actionHrid;
+                    if (!hrid || action.isDone || queued.has(hrid)) continue;
+                    queued.add(hrid);
+                    if (!this.isGathering(hrid)) continue;
+                    // 混采同时标记多种资源，不扩展稀有掉落、加工茶产物或下游配方。
+                    const drops = MWI_Calculator_ActionDetailPlus.getActionDetail(hrid)?.dropTable;
+                    for (const drop of drops || []) {
+                        if (drop?.itemHrid && drop.dropRate > 0) queued.add(drop.itemHrid);
+                    }
                 }
             }
             return queued;
@@ -649,13 +660,13 @@
             });
         }
         syncQueue(queued, rerank) {
-            if (!rerank && this.queuedActions?.size === queued.size && [...queued].every(hrid => this.queuedActions.has(hrid))) return;
-            this.queuedActions = queued;
+            if (!rerank && this.queuedKeys?.size === queued.size && [...queued].every(hrid => this.queuedKeys.has(hrid))) return;
+            this.queuedKeys = queued;
             // 已入队只在自己的分类中置顶。两个分组内部均保持时长顺序，保留全局名次。
             const first = [], rest = [];
             let moved = rerank;
             for (const entry of this.ordered) {
-                const inQueue = queued.has(entry.actionHrid);
+                const inQueue = queued.has(entry.actionHrid) || queued.has(entry.item.itemHrid);
                 if (entry.queued !== inQueue) {
                     entry.queued = inQueue;
                     entry.overlay.toggleAttribute('data-queued', inQueue);
@@ -811,11 +822,13 @@
                 const outputs = new Map();
                 for (const [hrid, action] of Object.entries(actions)) {
                     if (!action?.baseTimeCost) continue;
-                    const gathering = /^\/actions\/(milking|foraging|woodcutting)\//.test(hrid);
+                    const gathering = this.isGathering(hrid);
                     if (!gathering && !/^\/actions\/(cheesesmithing|crafting|tailoring|cooking|brewing)\//.test(hrid)) continue;
+                    // 单步估时优先同名单采，避免混采在行动表里排在前面时用错产量和任务加速。
+                    const directItemHrid = gathering ? '/items/' + hrid.slice(hrid.lastIndexOf('/') + 1) : null;
                     const products = gathering ? action.dropTable : action.outputItems;
                     for (const output of products || []) {
-                        if (!outputs.has(output.itemHrid) || !gathering) outputs.set(output.itemHrid, hrid);
+                        if (!gathering || output.itemHrid === directItemHrid || !outputs.has(output.itemHrid)) outputs.set(output.itemHrid, hrid);
                     }
                 }
                 this.actionSource = actions;
@@ -831,7 +844,7 @@
             const recipe = plus.tryGetRecipe(itemHrid);
             entry.inputs = recipe?.inputs;
             const actionHrid = recipe?.actionHrid || this.findDirectAction(itemHrid);
-            entry.actionHrid = actionHrid; // 只匹配这个直接行动，不把输入材料标为已排队。
+            entry.actionHrid = actionHrid; // 本步估时和任务加速使用直接行动，混采入队由产物单独匹配。
             entry.task = this.taskBonuses.get(actionHrid);
             const action = actionHrid && plus.getActionDetail(actionHrid);
             const baseSeconds = action?.baseTimeCost / 1e9;
@@ -844,7 +857,7 @@
                 const outputs = plus.calculateActionDetail(actionHrid).outputItems;
                 const amount = outputs.find(output => output.itemHrid === itemHrid)?.count;
                 if (!(amount > 0)) return null;
-                if (/^\/actions\/(milking|foraging|woodcutting)\//.test(actionHrid)) {
+                if (this.isGathering(actionHrid)) {
                     actions = calculator.getRequiredTrials999(amount, shortageCount);
                 } else {
                     const stats = plus.getProductionOutputStats(actionHrid, itemHrid, amount);
