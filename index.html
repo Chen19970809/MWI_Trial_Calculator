@@ -1009,7 +1009,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
 <div class="header">
   <div class="header-left">
     <h1 id="h1-title">MWI 试炼计算器</h1>
-    <span class="app-version" id="app-version">v1.0.2</span>
+    <span class="app-version" id="app-version">v1.0.3</span>
     <span class="connection-status" id="conn-status">离线模式</span>
     <span class="pull-status" id="pull-status" title=""></span>
   </div>
@@ -1382,7 +1382,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
 
 
 // 版本号：发版时改这里即可（显示在标题“MWI 试炼计算器”后面）。
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 
 // === i18n ===
 const I18N = {
@@ -8083,7 +8083,7 @@ window.addEventListener('scroll', function(ev) {
 // 《发布试炼》按钮：构建 plan → 本地保存 → 走统一的上传通道（含大小确认弹窗）。
 async function publishDisplayPlan() {
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
-  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return; }
+  if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
   const input = document.getElementById('display-plan-deadline-input');
   const raw = input ? String(input.value || '').trim() : '';
   const dl = new Date(raw);
@@ -8106,7 +8106,7 @@ async function publishDisplayPlan() {
 async function adjustSkillAura() {
   if(trialFinalDraft()&&!trialFinalDraft().published){alert('回传排刀尚未发布。请核对后使用「发布试炼」。');return;}
   if (!isGuildLeader()) { alert(t('leaderOnly')); return; }
-  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return; }
+  if (!state.isShared || !state.binId) { alert(t('notShared')); return; }
   if (!state.plan || !state.plan.t) { alert(t('adjustNeedPlan')); return; }
   const base = state.plan;
   // 技能配置：按战斗1/战斗2 拆分（s[战斗slug][职业]），仅光环非空的职业
@@ -10796,13 +10796,14 @@ function closeUploadSuccessModal() {
 // 成员时间与数据体积仅供查看，不写入分配或上传内容。
 function memberUpdatedHtml(person) {
   const stamp = Number(person && person._ts);
+  const warning = person?._lifeLoadoutsIncomplete ? '<small class="member-update-overdue">生活配装未同步</small>' : '';
   const date = new Date(stamp);
   const valid = stamp > 0 && Number.isFinite(date.getTime());
   const overdue = valid && Date.now() - stamp > 10 * 24 * 60 * 60 * 1000;
   const pad = n => String(n).padStart(2, '0');
   const full = valid ? date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) : '暂无时间记录';
   const version = typeof person.pluginVersion === 'string' && person.pluginVersion ? '<small class="member-plugin-version" title="'+escHtml('上传插件版本：'+person.pluginVersion)+'">'+escHtml('v'+person.pluginVersion.replace(/^v/i,''))+'</small>' : '';
-  return '<span data-member-update="'+escHtml(person.id)+'">'+version+'<small class="member-updated'+(overdue ? ' member-update-overdue' : '')+'" title="'+escHtml('成员资料最后更新时间：'+full+(overdue ? '（超过10天未更新）' : ''))+'">'+escHtml(full)+'</small></span>';
+  return '<span data-member-update="'+escHtml(person.id)+'">'+warning+version+'<small class="member-updated'+(overdue ? ' member-update-overdue' : '')+'" title="'+escHtml('成员资料最后更新时间：'+full+(overdue ? '（超过10天未更新）' : ''))+'">'+escHtml(full)+'</small></span>';
 }
 function refreshMemberUpdatedTimes() {
   if (!document.querySelectorAll) return;
@@ -11081,13 +11082,13 @@ async function guildWebAdminPassword() {
   throw new Error('请在共享设置中填写管理员密码并保存');
 }
 function rememberSharedConnection() {
-  if (!state.isShared || !state.guild || !state.binId || !state.pwd) return;
+  if (!state.isShared || !state.guild || !state.binId) return;
   try { localStorage.setItem('mwi_shared_connection_v2', JSON.stringify({ guild: state.guild, bin: state.binId, password: state.pwd })); } catch (_) {}
 }
 function readSharedConnection() {
   try {
     const saved = JSON.parse(localStorage.getItem('mwi_shared_connection_v2') || 'null');
-    return saved && typeof saved.guild === 'string' && saved.guild && typeof saved.bin === 'string' && saved.bin && typeof saved.password === 'string' && saved.password ? { guild: saved.guild, bin: saved.bin, password: saved.password } : null;
+    return saved && typeof saved.guild === 'string' && saved.guild && typeof saved.bin === 'string' && saved.bin && typeof saved.password === 'string' ? { guild: saved.guild, bin: saved.bin, password: saved.password } : null;
   } catch (_) { return null; }
 }
 // 生活试炼按配装 ID 合并多个技能。同一套可有多个工具，保留主手/双手的原槽位。
@@ -11125,7 +11126,11 @@ function guildWebRestoreLife(datasets) {
     if (wire?.source !== 'planner-life-v1') continue;
     const snapshot = snapshots.get(key(member));
     const full = wire.entries.map(entry => entry.loadout ? entry : trialLifeFromPlanner(entry, snapshot));
-    if (!snapshot || full.some(row => !row)) throw new Error('成员“' + member.name + '”的生活配装引用无法还原，请刷新后重试');
+    if (!snapshot || full.some(row => !row)) {
+      member._lifeLoadoutsIncomplete = true;
+      member.loadouts = wire.entries.filter(entry => entry.loadout);
+      continue;
+    }
     // 非枚举属性仅供数据大小统计，JSON 备份不会依赖仓库。
     Object.defineProperty(full, '_lifeWire', { value: wire });
     member.loadouts = full;
@@ -11141,8 +11146,8 @@ async function guildWebReadRecord() {
     const readStarted=Date.now();
     let result;
     try {
-      const options = typeof DecompressionStream === 'function' ? {complete:true,acceptCompression:'gzip'} : {};
-      result = await client.read(['trials-all','planner'], { ...options, compactLife:true });
+      const compression = typeof DecompressionStream === 'function' ? {complete:true,acceptCompression:'gzip'} : {};
+      result = await client.read(['trials-all','planner'], { ...compression, compactLife:true });
       guildWebRestoreLife(result.datasets);
     }
     finally { if(typeof recordLoadingTiming==='function')recordLoadingTiming({kind:'cloudFlow',durationMs:Date.now()-readStarted}); }
@@ -11189,6 +11194,7 @@ async function guildWebAdminCalls(data, scope = 'all') {
     const patch = {};
     if (profiles) {
       const profile = Object.fromEntries(allowed.filter(key => member[key] !== undefined).map(key => [key, member[key]]));
+      if (member._lifeLoadoutsIncomplete) delete profile.loadouts;
       const changed = await guildWebChangedFields(profile, member._cloudBaseline?.displayProfile || member._cloudBaseline?.profile);
       if (Object.keys(changed).length) patch.profile = changed;
     }
@@ -11305,7 +11311,6 @@ async function guildWebPutRecord(data, scope = 'all', preparedCalls) {
 async function loadFromCos() {
   state.__cosErr = '';
   try {
-    if (!state.pwd) { state.__cosErr = '请填写共享空间访问密码'; return false; }
     const source = guildWebClient();
     const data = await guildWebReadRecord();
     if (!data || !Array.isArray(data.members)) { state.__cosErr = t('cosNoData'); return false; }
@@ -11333,7 +11338,7 @@ async function loadFromCos() {
 
 // 网页仅允许管理员提交变化字段，成员通过 K 插件提交本人资料。
 async function uploadToServerCos(scope,candidate) {
-  if (!state.isShared || !state.binId || !state.pwd) { alert(t('notShared')); return false; }
+  if (!state.isShared || !state.binId) { alert(t('notShared')); return false; }
   if (!getCosApiBase()) { alert(t('cosNeedApi')); return false; }
   if (!isGuildLeader()) { alert(t('adminRequired')); return false; }
   if (isUploading) return false;
@@ -11620,19 +11625,23 @@ async function saveShareCosConfig() {
   const button = document.getElementById('share-save'); if (button) button.disabled = true;
   try {
     const session = await guildWebCheckAdmin(admin, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
-    await guildWebInitializeSpace(session, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
+    // 登录只校验管理员。旧链接中的共享口令不能在登录时重设 K 插件共用的密码。
+    const locked = document.body.classList.contains('guild-locked');
+    if (!locked && state.pwd) await guildWebInitializeSpace(session, { ...guildWebOptions(), api: apiBase, token, guild: state.guild });
     localStorage.setItem('mwi_cos_api', apiBase); localStorage.setItem('mwi_cos_token', token);
-    guildWebUseAdmin(session); rememberSharedConnection(); saveData();
+    guildWebUseAdmin(session); rememberSharedConnection();
     closeShareDialog();
-    if (document.body.classList.contains('guild-locked')) { location.reload(); return; }
+    if (locked) { location.reload(); return; }
+    saveData();
     syncMemberViewTabs(); renderAll(); updateConnectionStatus();
-    alert('云函数配置已保存，共享空间已初始化，请刷新网页读取数据。');
+    alert(state.pwd ? '云函数配置已保存，共享空间已初始化，请刷新网页读取数据。' : t('cosConfigSaved'));
   } catch (error) { alert(error.message || String(error)); }
   finally { if (button) button.disabled = false; }
 }
 // 顶栏连接状态文本。唯一来源，避免 renderAll 与 updateConnectionStatus 两处写法不一致互相覆盖。
 function connStatusText() {
   if (!state.isShared) return feedbackZh(t('offlineMode'));
+  if (state.__cosErr && !state.hasPulled) return state.__cosErr;
   return feedbackZh(t('connected'))+': '+state.guild;
 }
 function updateConnectionStatus() {
@@ -12088,30 +12097,29 @@ async function init() {
   if (guild && bin) {
     state.guild = guild; state.binId = bin; state.isShared = true;
     document.body.classList.add('guild-locked');
-    let loadedFromShare = false;
-    if (pwd) state.pwd = pwd;
+    state.pwd = pwd || '';
     // 未授权时只展示设置入口，不读取本地公会缓存或接收导入数据。
     if (!guildWebAdminInputValue()) {
       state.__cosErr = t('adminRequired');
       updateConnectionStatus();
-      document.getElementById('conn-status').textContent = state.__cosErr;
       openShareDialog();
       document.getElementById('share-admin-password')?.focus();
       return;
     }
-    loadedFromShare = await loadFromCos();
+    const loadedFromShare = await loadFromCos();
     if (!loadedFromShare) {
       updateConnectionStatus();
-      document.getElementById('conn-status').textContent = state.__cosErr || t('notPulled');
       return;
     }
     document.body.classList.remove('guild-locked');
+    const incomplete = state.members.filter(member => member._lifeLoadoutsIncomplete);
+    if (incomplete.length) alert('以下成员的生活配装与仓库暂未同步，未计入无法确认的装备。请先刷新，若仍有提示请让对应成员重新上传配装。\n' + incomplete.map(m => m.name).join('、'));
     rememberSharedConnection();
     updateConnectionStatus();
     if (!state.trials) state.trials = [{skill:0,max:20,targetLevel:START_LV},{skill:1,max:20,targetLevel:START_LV},{skill:2,max:20,targetLevel:START_LV},{skill:3,max:20,targetLevel:START_LV}];
     state.trials.forEach(t => { if (!t.targetLevel) t.targetLevel = START_LV; });
     measureLoadingSync('render',()=>renderAll());
-    if (loadedFromShare && state.members.length > 0) measureLoadingSync('calculation',()=>updateCalculation());
+    if (state.members.length > 0) measureLoadingSync('calculation',()=>updateCalculation());
   } else {
     loadData();
     if (!state.trials) state.trials = [{skill:0,max:20,targetLevel:START_LV},{skill:1,max:20,targetLevel:START_LV},{skill:2,max:20,targetLevel:START_LV},{skill:3,max:20,targetLevel:START_LV}];

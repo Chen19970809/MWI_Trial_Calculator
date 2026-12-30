@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KUNPO试炼专用极简版
 // @namespace    https://www.milkywayidle.com/
-// @version      0.0.8
+// @version      0.0.9
 // @description  上传等级、成就、房屋、迷宫配装、神龛到计算器（内置功能）
 // @author       MonsterFC、MusoAlpha、KUNPO成员测试
 // @license      MIT
@@ -25,10 +25,12 @@
     // BEGIN USER MAINTAINED INFO
     // ══ 手动维护区：版本号、更新内容 ══
     // 发布时请同时修改文件头 @version 和下方 SCRIPT_VERSION。
-    const SCRIPT_VERSION = '0.0.8';
+    const SCRIPT_VERSION = '0.0.9';
 
     // ── 更新日志：key = 版本号，value = 中文更新内容；发新版本时在顶部加一条即可 ──
     const CHANGELOG = {
+        '0.0.9': '1. 手动上传配装与自动上传使用相同规则，已指定或唯一匹配时同步试炼配装 ID。其余情况先上传资料，再弹窗选择，多套匹配时只列匹配项。\n'
+            + '2. 能从柆雨仓库完整还原的生活配装改用引用。强化或装备有差异时保留原配装，仓库未同步时仍上传完整生活配装。',
         '0.0.8': '1. 「试炼设置」可预览战斗配装、查看出战职业推荐并按改动上传。读取期间防止重复打开。\n'
             + '2. 自动上传优先同步指定配装。未指定时，名称含「试炼」「公会」「工会」且只匹配一套就自动选用。其余情况先上传资料，再弹窗选择，选中即单独上传配装 ID。\n'
             + '3. 柆雨快照新增腰带和符石，迷宫怪物共用战斗配装时按 ID 引用。\n'
@@ -422,6 +424,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         statusPollInterval: null,
         profOpening: null,
         trialChoicePrompt: null,
+        manualUploadId: null,
     };
 
     // ── 右下角 UI：可拖动 K 图标（收起态） + 点击在当前位置展开面板 ──────────
@@ -539,6 +542,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const testing = mode === 'owner-test';
         const notify = text => { if (testing) showAssignmentToast(text, 5500); };
         if (testing && !canUseOwnerTests()) return;
+        if (state.manualUploadId && state.manualUploadId === String(state.character?.id)) return notify('正在手动上传配装');
         if (thursdayAutoState.running) return notify('已有自动上传正在进行');
         const now=Date.now(),day=uploadDayKey(now),key=thursdayAutoKey();
         if (!testing && (new Date(now+8*3600e3).getUTCDay()!==4 || uploadedToday() || thursdayAutoCompleted(key,day) || (thursdayAutoState.retryAt.get(key) || 0)>now)) return;
@@ -900,7 +904,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const sendBtn = document.createElement('button');
         sendBtn.type = 'button';
         sendBtn.textContent = '上传配装';
-        sendBtn.title = '手动和周四自动上传配装时，都会同步当前角色的柆雨模拟器仓库数据。周四自动上传还会同步试炼配装 ID。职业变更请在「试炼设置」中单独上传。';
+        sendBtn.title = '手动和自动上传均同步柆雨仓库及试炼配装 ID。未指定时按名称匹配，无法唯一确定时弹窗选择。职业变更请到「试炼设置」上传。';
         Object.assign(sendBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -910,7 +914,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             cursor: 'pointer',
             font: '600 12px/1 system-ui, sans-serif',
         });
-        sendBtn.addEventListener('click', () => showUploadConfirmModal());
+        sendBtn.addEventListener('click', () => showUploadConfirmModal(sendBtn));
         const jsonBtn = document.createElement('button');
         jsonBtn.type = 'button';
         // 呼吸光圈动画（只注入一次）：绿色高亮引导成员注意下载入口
@@ -1727,10 +1731,10 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         };
     }
     // ── 上传确认弹窗：与《DIY插件分享》/《试炼设置》同款全屏遮罩+居中 ──
-    // 配装和模拟器数据一起提交，职业独立上传。
+    // 配装上传同步仓库和试炼配装 ID，职业列表和出战职业独立提交。
     // 「试炼设置」叠加打开试炼设置弹窗（不关闭本窗口，关闭试炼设置后可继续上传）；
     // 「×」/点遮罩空白 = 取消上传并关闭。
-    function showUploadConfirmModal() {
+    function showUploadConfirmModal(sendBtn) {
         const ownerId = String(state.character?.id || ''), ownerName = currentCharacterName();
         document.getElementById('kunpo-upload-modal')?.remove();
         const overlay = document.createElement('div');
@@ -1749,14 +1753,15 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
         const msg = document.createElement('div');
         msg.style.cssText = 'margin-bottom:12px;white-space:pre-wrap;word-break:break-word;color:#dbe6fb';
         msg.textContent = '将上传「' + (ownerName || '当前角色') + '」的等级、成就、房屋、生活配装、神龛和光环。'
-            + '\n本次上传和周四自动上传都会将柆雨模拟器所需的仓库数据同步到公会云端。'
-            + '\n周四自动上传还会同步试炼配装 ID。职业变更请在「试炼设置」中单独上传。';
+            + '\n本次将同步柆雨仓库和已指定的试炼配装 ID。'
+            + '\n未指定时按名称匹配「试炼」「公会」「工会」。只有一套时自动选用，否则先上传资料，再弹窗选择。'
+            + '\n职业变更请在「试炼设置」中单独上传。';
         const btnRow = document.createElement('div');
         btnRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
         const okBtn = document.createElement('button');
         okBtn.type = 'button';
         okBtn.textContent = '确认上传';
-        okBtn.title = '上传配装并同步仓库数据，不包含职业';
+        okBtn.title = '上传配装、仓库和试炼配装 ID，不提交职业列表或出战职业';
         Object.assign(okBtn.style, {
             border: '0',
             borderRadius: '7px',
@@ -1767,13 +1772,27 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             cursor: 'pointer',
             font: '600 12.5px/1 system-ui, sans-serif',
         });
-        okBtn.addEventListener('click', function () {
+        okBtn.addEventListener('click', async function () {
+            if (okBtn.disabled) return;
+            okBtn.disabled = true;
             overlay.remove();
             if (!ownerId || ownerId !== String(state.character?.id) || ownerName !== currentCharacterName()) {
                 alert('角色已变化，请重新打开上传窗口');
                 return;
             }
-            void uploadLoadoutsToServer();
+            if (state.manualUploadId === ownerId || thursdayAutoState.running) {
+                showAssignmentToast('配装正在上传，请稍候', 3500);
+                return;
+            }
+            state.manualUploadId = ownerId;
+            sendBtn.disabled = true;
+            sendBtn.textContent = '上传中…';
+            try { await uploadLoadoutsToServer(); }
+            finally {
+                if (state.manualUploadId === ownerId) state.manualUploadId = null;
+                sendBtn.disabled = false;
+                sendBtn.textContent = '上传配装';
+            }
         });
         const profBtn = document.createElement('button');
         profBtn.type = 'button';
@@ -2493,7 +2512,7 @@ function createGuildCloudTransport(config) {
             identity: { action: 'member-upload', server: plannerServer(), characterId: Number(id), name: ownName }
         };
     }
-    // 设置页可预览第一个匹配；周四无人确认时只接受唯一匹配。
+    // 设置页可预览首个匹配项，手动和自动上传均只自动采用唯一匹配项。
     function guildTrialMatches(rows) {
         return rows.filter(({row}) => /试炼|公会|工会/.test(row.name || ''));
     }
@@ -2573,7 +2592,7 @@ function createGuildCloudTransport(config) {
             if (!choice.id) {
                 try { showTrialChoicePrompt(reason, choice.matchOnly); }
                 catch (error) {
-                    // 弹窗失败也不能让已成功的自动上传重试。
+                    // 弹窗失败也不能让已成功的资料上传重试。
                     state.trialChoicePrompt?.dismiss();
                     console.warn('试炼配装选择框打开失败', error);
                 }
@@ -2608,6 +2627,50 @@ function createGuildCloudTransport(config) {
         if ('trialLoadoutId' in professions) guildTrialManualRevision++;
         invalidateCloudRecordCache();
     }
+    // 生活试炼按配装 ID 合并多个技能。同一套可有多个工具，保留主手/双手的原槽位。
+    function trialLifeFromPlanner(ref, snapshot) {
+      const rows = snapshot?.labyrinth?.skillingLoadouts;
+      if (!rows || !Number.isSafeInteger(ref?.loadoutId) || ref.loadoutId < 1 ||
+          !Array.isArray(ref.skills) || !ref.skills.length || ref.skills.length > 10 ||
+          new Set(ref.skills).size !== ref.skills.length || typeof ref.actionTypeHrid !== 'string') return null;
+      const wearableItemMap = {}, usedBy = [];
+      let name;
+      for (const skill of ref.skills) {
+        if (typeof skill !== 'string' || !/^[a-z]+$/.test(skill) || !Object.prototype.hasOwnProperty.call(rows, skill)) return null;
+        const row = rows[skill];
+        if (row?.loadoutId !== ref.loadoutId || typeof row.name !== 'string' || !row.equipment ||
+            (name !== undefined && name !== row.name)) return null;
+        name = row.name;
+        const settingSuffix = skill[0].toUpperCase() + skill.slice(1);
+        usedBy.push({ settingKey: 'labyrinthLoadout' + settingSuffix, settingSuffix });
+        for (const [slot, item] of Object.entries(row.equipment)) {
+          const key = '/item_locations/' + (slot === 'weapon' ? (ref.twoHand ? 'two_hand' : 'main_hand') : slot);
+          const prior = wearableItemMap[key];
+          if (!item || (prior && (prior.itemHrid !== item.itemHrid || prior.enhancementLevel !== item.enhancementLevel))) return null;
+          wearableItemMap[key] = { itemHrid: item.itemHrid, enhancementLevel: item.enhancementLevel };
+        }
+      }
+      return { loadoutId: ref.loadoutId, loadout: { id: ref.loadoutId, name, actionTypeHrid: ref.actionTypeHrid, wearableItemMap }, usedBy };
+    }
+
+    // 只替换能无损还原的行。精确强化、缺失工具、额外属性等差异保留原行。
+    function guildCompactLifeLoadouts(original, snapshot) {
+      if (!Array.isArray(original) || !original.length || !snapshot?.labyrinth?.skillingLoadouts) return original;
+      const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object'
+        && Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length
+        && Object.keys(a).every(key => Object.prototype.hasOwnProperty.call(b, key) && same(a[key], b[key])));
+      let changed = false;
+      const entries = original.map(entry => {
+        if (!entry?.loadout?.wearableItemMap || !Array.isArray(entry.usedBy)) return entry;
+        const ref = { loadoutId: entry.loadoutId, skills: entry.usedBy.map(u => String(u?.settingSuffix || '').toLowerCase()),
+          actionTypeHrid: entry.loadout.actionTypeHrid };
+        if (entry.loadout.wearableItemMap['/item_locations/two_hand']) ref.twoHand = true;
+        if (!same(entry, trialLifeFromPlanner(ref, snapshot))) return entry;
+        changed = true;
+        return ref;
+      });
+      return changed ? { source: 'planner-life-v1', entries } : original;
+    }
     async function guildV2Upload(profile, options = {}) {
         const me = { ...state.character };
         const { client, identity } = guildMemberUploadTarget(me.id, me.name);
@@ -2615,12 +2678,12 @@ function createGuildCloudTransport(config) {
         const { name, ...personal } = member, patch = { profile: personal };
         if (String(name).trim() !== identity.name) throw new Error('配装与当前角色不匹配，请刷新后重试');
         personal.pluginVersion = SCRIPT_VERSION;
-        const trial = options.automatic ? await guildAutoTrialChoice(me) : null;
-        if (trial) {
-            guildCloudAssertCurrent(me.id);
-            trial.revision = guildTrialManualRevision;
-            try { trial.cacheKey = guildPluginCacheKey('plugin-profs'); } catch (_) {}
-        }
+        // 两个入口共用配装选择流程。手动上传不写入周四任务的完成标记。
+        if (!options.automatic) setStatus('正在核对试炼配装…', 'idle');
+        const trial = await guildAutoTrialChoice(me);
+        guildCloudAssertCurrent(me.id);
+        trial.revision = guildTrialManualRevision;
+        try { trial.cacheKey = guildPluginCacheKey('plugin-profs'); } catch (_) {}
         let snapshot = null, warning = '';
         try { snapshot = await buildPlannerSnapshot(); }
         catch (error) { warning = error.message || '仓库尚未就绪'; }
@@ -2629,8 +2692,12 @@ function createGuildCloudTransport(config) {
             (snapshot && (snapshot.characterId !== identity.characterId || snapshot.server !== identity.server))) {
             throw new Error('当前登录角色变化，请重新操作');
         }
-        if (snapshot) patch.planner = snapshot;
-        if (trial?.id && trial.revision === guildTrialManualRevision && !guildProfUploads.has(me.id)) {
+        const originalLoadouts = personal.loadouts;
+        if (snapshot) {
+            patch.planner = snapshot;
+            if (originalLoadouts?.length) personal.loadouts = guildCompactLifeLoadouts(originalLoadouts, snapshot);
+        }
+        if (trial.id && trial.revision === guildTrialManualRevision && !guildProfUploads.has(me.id)) {
             patch.professions = {trialLoadoutId:trial.id};
         }
         const body = { ...identity, observedAt: snapshot?.observedAt || Date.now(), patch, plannerConsent: !!snapshot };
@@ -2644,7 +2711,11 @@ function createGuildCloudTransport(config) {
                     // 旧云函数尚未支持配装 ID 时，保留资料和仓库的原有上传。
                     delete patch.professions;
                     trial.reason = '云端暂不支持试炼配装 ID';
+                } else if (snapshot && error.status === 400 && personal.loadouts !== originalLoadouts) {
+                    // 旧云函数只接受数组，先恢复完整配装并保留仓库重试。
+                    personal.loadouts = originalLoadouts;
                 } else if (snapshot && [400, 413].includes(error.status)) {
+                    if (personal.loadouts !== originalLoadouts) personal.loadouts = originalLoadouts;
                     warning = error.message; snapshot = null; delete patch.planner; body.plannerConsent = false;
                 } else throw error;
                 guildCloudAssertCurrent(me.id);
@@ -2652,11 +2723,13 @@ function createGuildCloudTransport(config) {
         }
         invalidateCloudRecordCache(); if (typeof resetAuraServerCache === 'function') resetAuraServerCache();
         recordSuccessfulUpload(identity.name);
-        if (trial && (patch.professions || trial.reason)) guildFinishAutoTrial(me, trial, result);
+        if (patch.professions || trial.reason) guildFinishAutoTrial(me, trial, result);
         updateIntroLine();
-        const text = warning ? '本人资料已上传；仓库未同步：' + warning : snapshot ? '本人资料与仓库快照均已上传' : '本人资料已上传，已由云函数合并';
+        const synced = patch.professions && result?.accepted?.professions?.includes('trialLoadoutId');
+        const text = (warning ? '本人资料已上传，仓库未同步，' + warning : snapshot ? '本人资料与仓库快照均已上传' : '本人资料已上传，已由云函数合并')
+            + (synced ? '，试炼配装 ID 已同步' : '');
         setStatus(text, warning ? 'error' : 'good');
-        if (!options.automatic || (options.ownerTest && String(state.character?.id) === String(me.id) && !guildTrialReminder())) {
+        if ((!options.automatic || options.ownerTest) && String(state.character?.id) === String(me.id) && !guildTrialReminder() && !state.trialChoicePrompt) {
             showAssignmentToast(text, warning ? 8000 : 3500);
         }
     }
@@ -2762,7 +2835,7 @@ async function uploadLoadoutsToServer() {
 
 
     // ═══════════════════════════════════════════════════════════════════════
-    // 职业变更需手动提交；试炼配装 ID 也可由周四自动上传同步。
+    // 职业变更需手动提交。手动和自动上传配装均同步试炼配装 ID。
     // ═══════════════════════════════════════════════════════════════════════
     const K_PROFS_CACHE = 'kunpo_profs_cache';
     function normalizeProfs(raw) {
@@ -3378,7 +3451,7 @@ async function uploadLoadoutsToServer() {
 
         const hint = document.createElement('div');
         hint.style.cssText = 'margin-top:6px;color:#a6b9db;font-size:11px;line-height:1.6';
-        hint.textContent = '双击职业切换出战。预览不会换装。周四自动同步已选配装 ID，未选择时仅在名称匹配唯一时同步。职业改动需手动上传。';
+        hint.textContent = '双击职业切换出战。预览不会换装。手动和自动上传配装都会同步已选 ID。未指定时优先匹配唯一项，否则弹窗选择。职业改动需点「上传修改」。';
         const upload = document.createElement('button');
         upload.type = 'button';
         upload.textContent = '上传修改';
@@ -3691,7 +3764,17 @@ async function uploadLoadoutsToServer() {
         const plan = assignmentState.doc;
         const name = String((state.character && state.character.name) || '').trim();
         if (!plan || !plan.m || !name) return null;
-        return { name, entry: plan.m[name] || null };
+        const entry = plan.m[name] || null;
+        // 本期指定的配装仅用于显示，按当前角色的战斗配装 ID 查名，不改动「试炼设置」。
+        const id = entry?.[3];
+        let loadoutText = '';
+        if (entry?.[1] && Number.isSafeInteger(id) && id > 0) {
+            const ownerId = state.character.id;
+            const row = ownerId && trialCombatLoadouts(ownerId).rows.find(item => item.id === id)?.row;
+            const label = String(row?.name || '').trim();
+            loadoutText = '本期配装 · ' + (label ? label + ' #' + id : '#' + id + '（本地名称不可用）');
+        }
+        return { name, entry, loadoutText };
     }
     function maskToSlugs(mask) {
         const m = Number(mask) || 0;
@@ -3763,6 +3846,7 @@ async function uploadLoadoutsToServer() {
             '.kunpo-skill-panel-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:9px}' +
             '.kunpo-skill-panel-heading strong{color:#ff737b;font-size:16px}' +
             '.kunpo-skill-panel-heading span{color:#c9cedd;font-size:11px}' +
+            '.kunpo-assignment-loadout{margin:0 0 8px;color:#8ddcff;font-weight:700;overflow-wrap:anywhere}' +
             '.kunpo-skill-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}' +
             '.kunpo-skill-chip{display:flex;min-width:0;flex-direction:column;align-items:center;gap:2px;padding:7px 3px;border:1px solid #59647d;border-radius:7px;background:#252b3a;color:#f5f7ff;text-align:center}' +
             '.kunpo-skill-icon{width:34px;height:34px;object-fit:contain;display:block;flex:0 0 34px}' +
@@ -3785,6 +3869,11 @@ async function uploadLoadoutsToServer() {
     function buildSkillChip(slug, slot, label) {
         const chip = document.createElement('span');
         chip.className = 'kunpo-skill-chip';
+        if (!slug) {
+            chip.textContent = label + '·空槽';
+            chip.style.cssText = 'justify-content:center;color:#a3afc3;border-style:dashed';
+            return chip;
+        }
         if (slot === 'aura') chip.dataset.slot = 'aura';
         const icon = document.createElement('img');
         icon.className = 'kunpo-skill-icon';
@@ -3820,21 +3909,30 @@ async function uploadLoadoutsToServer() {
         const value = assignmentState.doc?.tips?.[key];
         return typeof value === 'string' ? value.trim().split('{职业}').join(prof || '未知') : '';
     }
-    function renderSkillPanel(anchorCard, prof, skills, fixedAuraSlug) {
+    function renderSkillPanel(anchorCard, prof, skills, fixedAuraSlug, loadoutText, personalSlots) {
+        const hasSkills = personalSlots || skills.a || skills.s1 || skills.s2 || skills.s3 || skills.s4;
+        if (!hasSkills && !loadoutText) return false;
         const anchor = anchorCard && anchorCard.parentElement;
         const host = anchor && anchor.parentElement;
         if (!host || !anchor) return false;
         const panel = document.createElement('section');
         panel.className = 'kunpo-skill-panel';
-        panel.setAttribute('aria-label', '本周战斗技能');
+        const headingText = hasSkills ? '本周战斗技能' : '本周战斗安排';
+        panel.setAttribute('aria-label', headingText);
         const heading = document.createElement('div');
         heading.className = 'kunpo-skill-panel-heading';
         const title = document.createElement('strong');
-        title.textContent = '本周战斗技能';
+        title.textContent = headingText;
         const sub = document.createElement('span');
-        sub.textContent = prof ? ('职业：' + prof + ' · 按从左到右顺序携带') : '按从左到右顺序携带';
+        sub.textContent = [prof && '职业：' + prof, hasSkills && '按从左到右顺序携带'].filter(Boolean).join(' · ');
         heading.append(title, sub);
         panel.append(heading);
+        if (loadoutText) {
+            const note = document.createElement('div');
+            note.className = 'kunpo-assignment-loadout';
+            note.textContent = loadoutText;
+            panel.appendChild(note);
+        }
         function appendTip(key, className) {
             const text = assignmentTipText(key, prof);
             if (!text) return;
@@ -3845,13 +3943,15 @@ async function uploadLoadoutsToServer() {
         }
         if (fixedAuraSlug) appendTip('auraHolder', 'kunpo-aura-holder-note');
         if (skills.a === 'insanity') appendTip('insanity', 'kunpo-aura-insanity-note');
-        const grid = document.createElement('div');
-        grid.className = 'kunpo-skill-grid';
-        if (skills.a) grid.appendChild(buildSkillChip(skills.a, 'aura', '光环'));
-        ['s1', 's2', 's3', 's4'].forEach(function (k) {
-            if (skills[k]) grid.appendChild(buildSkillChip(skills[k], k, k.toUpperCase().replace('S', '技能')));
-        });
-        panel.appendChild(grid);
+        if (hasSkills) {
+            const grid = document.createElement('div');
+            grid.className = 'kunpo-skill-grid';
+            if (personalSlots || skills.a) grid.appendChild(buildSkillChip(skills.a, 'aura', '光环'));
+            ['s1', 's2', 's3', 's4'].forEach(function (k) {
+                if (personalSlots || skills[k]) grid.appendChild(buildSkillChip(skills[k], k, k.toUpperCase().replace('S', '技能')));
+            });
+            panel.appendChild(grid);
+        }
         host.insertAdjacentElement('afterend', panel);
         return true;
     }
@@ -3933,31 +4033,34 @@ async function uploadLoadoutsToServer() {
                     if (!lifeCard) lifeCard = card;
                 }
             });
-            // 技能面板：按「战斗掩码 slug + 职业」联合查询技能配置（s[战斗试炼slug][职业]），
-            // 与网页端按战斗1/战斗2 分别配置一致；兼容旧格式（s[职业] 未按战斗拆分）。
-            let skills = null;
-            if (assignmentState.doc && assignmentState.doc.s && prof) {
-                for (let si = 0; si < slugs.length; si++) {
-                    const byProf = assignmentState.doc.s[slugs[si]];
-                    if (byProf && byProf[prof]) { skills = byProf[prof]; break; }
+            // 本期个人技能保留全部五个位置，包括空槽。旧排刀回退到分战斗或通用职业模板。
+            const slots = me.entry[4];
+            const personalSlots = Array.isArray(slots) && slots.length === 5 &&
+                slots.every(v => typeof v === 'string' && /^(?:[a-z][a-z0-9_]*)?$/.test(v));
+            const templates = assignmentState.doc.s;
+            let skills;
+            if (personalSlots) {
+                const [a, s1, s2, s3, s4] = slots;
+                skills = {a, s1, s2, s3, s4};
+            } else if (templates && prof) {
+                for (const slug of slugs) {
+                    skills = templates[slug]?.[prof];
+                    if (skills) break;
                 }
-                if (!skills && assignmentState.doc.s[prof]) skills = assignmentState.doc.s[prof];
+                if (!skills) skills = templates[prof];
             }
-            // 光环设置：检测到当前 name 有单独的光环设置 → 光环技能固定为光环设置中的光环（覆盖职业技能配置）
-            const myAura = (assignmentState.doc && assignmentState.doc.au) ? assignmentState.doc.au[me.name] : null;
-            if (myAura) {
-                skills = Object.assign({}, skills || {});
-                skills.a = myAura;
-            }
+            // 会长指定的光环最后覆盖特殊槽，原排刀和职业模板保持不变。
+            const myAura = assignmentState.doc.au?.[me.name];
+            if (myAura) skills = {...skills, a: myAura};
             // 生活试炼已分配、但战斗试炼未分派 → 在技能配置位置显示提示，不渲染战斗技能面板。
             const lifeAssigned = Number.isInteger(lifeIdx) && lifeIdx >= 0;
             if (slugs.length === 0 && lifeAssigned) {
                 const anchorCard = firstCard || lifeCard || cards[0];
                 renderNoBattleNotice(anchorCard, prof);
-            } else if (firstCard && skills && (skills.a || skills.s1 || skills.s2 || skills.s3 || skills.s4)) {
-                renderSkillPanel(firstCard, prof, skills, myAura);
+            } else if (firstCard) {
+                renderSkillPanel(firstCard, prof, skills || {}, myAura, me.loadoutText, personalSlots);
             }
-            announceAssignment('已高亮排刀：' + (slugs.length ? slugs.map(battleTrialName).join('、') : '无战斗') + ' / ' + lifeName + (lifeMatched ? '' : '（未匹配到生活卡片）') + (expired ? '（排刀已过期，仍按最近一次排刀显示）' : ''), announce);
+            announceAssignment('已高亮排刀：' + (slugs.length ? slugs.map(battleTrialName).join('、') : '无战斗') + ' / ' + lifeName + (lifeMatched ? '' : '（未匹配到生活卡片）') + (me.loadoutText ? '\n' + me.loadoutText : '') + (expired ? '（排刀已过期，仍按最近一次排刀显示）' : ''), announce);
         } finally {
             assignmentState.rendering = false;
         }
@@ -4025,8 +4128,11 @@ async function uploadLoadoutsToServer() {
     }
     function installAssignmentObserver() {
         if (assignmentState.observer || !document.body) return;
-        assignmentState.observer = new MutationObserver(function () {
+        assignmentState.observer = new MutationObserver(function (records) {
             if (assignmentState.rendering) return;
+            // 角标和面板的插入会在渲染结束后回调，避免反复查配装并重绘。游戏移除节点时仍重新匹配。
+            if (records.some(r => r.addedNodes.length) && records.every(r =>
+                [...r.addedNodes, ...r.removedNodes].every(n => n.matches?.('.kunpo-assignment-badge,.kunpo-skill-panel')))) return;
             // 「进入试炼界面」的检测必须放在 doc 判定之前：
             // 否则首次进入时还没有排刀数据（doc 为空）会被直接忽略，永远不触发拉取。
             const present = trialCardsPresent();
