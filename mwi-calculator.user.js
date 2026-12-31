@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.6
+// @version      0.2.7
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -39,7 +39,7 @@
         onAction: '#FFFFFF'
     });
     const MWI_Calculator_UIStyles = Object.freeze({
-        // 房屋等级、大类数量与目标条目数量统一宽度，避免 flex 挤压造成不一致。
+        // 房屋等级与目标条目数量统一宽度，避免 flex 挤压造成不一致。
         quantityInput: Object.freeze({ width: '60px', flex: '0 0 60px' }),
         // 公用物品行：上下无外边距、无圆角，背景连续；保留左右及行内留白。
         itemRow: Object.freeze({ border: 'none', borderRadius: '0', padding: '1px',
@@ -250,7 +250,7 @@
             '/items/attunement_orb',
             '/items/binding_orb',
         ]);
-        // 目标、缺口、详情和按分类批量添加共用同一套规则。
+        // 目标、缺口和详情共用同一套分类规则。
         static getCategoryHrid(itemHrid) {
             if (DisplayItem.talismanItems.has(itemHrid)) return '/item_categories/talisman';
             if (itemHrid.endsWith('_refinement_shard')) return '/item_categories/refinement';
@@ -2243,14 +2243,37 @@
                     #mwi-calculator-panel .mwi-planning-selector { padding:2px !important; }
                     #mwi-calculator-panel .mwi-planning-selector button { padding:3px 1px !important; margin:1px !important; }
                 }
-                /* 仅大类数量框隐藏原生步进按钮，保留 number 校验与键盘步进。 */
-                #mwi-calculator-panel input.mwi-category-quantity {
-                    -moz-appearance:textfield; appearance:textfield;
+                /* 炼金预测独立于计算器页签，限制列表高度，保留原生配装和操作区。 */
+                [class^="SkillActionDetail_maxActionCountInput"]:has(> .mwi-alchemy-time) { flex-wrap:wrap; }
+                .mwi-alchemy-time { margin-left:7px; font-size:11px; font-weight:600; color:#ffb443;
+                    line-height:22px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+                .mwi-alchemy-outputs { align-self:stretch; min-width:0; flex:none; max-height:108px;
+                    overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+                .mwi-alchemy-output { display:flex; align-items:center; gap:4px; min-height:27px; }
+                .mwi-alchemy-output label { flex:0 0 31px; display:flex; align-items:center;
+                    justify-content:space-between; font-size:12px; color:#a9bbe8; cursor:text; }
+                .mwi-alchemy-output input { flex:0 1 68px; min-width:52px; width:68px; height:23px; padding:2px 4px;
+                    box-sizing:border-box; border:0; border-radius:3px; background:#dce3f7; color:#111521;
+                    font:13px/19px system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+                .mwi-alchemy-output input[aria-invalid=true] { outline:2px solid #f47965; }
+                .mwi-alchemy-output button { background:#405ba8; color:white; cursor:pointer; border:0;
+                    border-radius:3px; height:23px; padding:0 4px; min-width:25px; font:bold 13px/23px Arial,sans-serif; }
+                .mwi-alchemy-output button:hover { background:#5877ce; }
+                .mwi-alchemy-output span { flex:1 1 0; min-width:0; overflow:hidden; white-space:nowrap;
+                    text-overflow:ellipsis; color:#bdc9e9; font-size:12px; }
+                #mwi-calculator-panel .mwi-labyrinth-loadout {
+                    display:flex; align-items:center; justify-content:space-between; gap:6px; align-self:stretch;
+                    margin:2px; padding:7px 9px; border:0; border-radius:4px; min-width:0; cursor:pointer;
+                    background:${MWI_Calculator_UITheme.surface}; color:#fff; font:inherit; text-align:left;
                 }
-                #mwi-calculator-panel input.mwi-category-quantity::-webkit-inner-spin-button,
-                #mwi-calculator-panel input.mwi-category-quantity::-webkit-outer-spin-button {
-                    -webkit-appearance:none; margin:0;
+                #mwi-calculator-panel .mwi-labyrinth-loadout::after {
+                    content:""; flex:0 0 32px; height:18px; border-radius:9px;
+                    background:radial-gradient(circle at 9px center,#fff 6px,transparent 7px) #636c86;
                 }
+                #mwi-calculator-panel .mwi-labyrinth-loadout[aria-checked=true]::after {
+                    background:radial-gradient(circle at 23px center,#fff 6px,transparent 7px) #27965b;
+                }
+                #mwi-calculator-panel .mwi-labyrinth-loadout:hover { background:#394360; }
                 #mwi-calculator-panel .mwi-downgrade-section {
                     background:rgb(207,149,62); border-radius:4px; padding:2px;
                 }
@@ -2521,8 +2544,7 @@
             leftDiv.style.width = '60%';
             leftDiv.style.padding = '0px 2px';
             leftDiv.appendChild(MWI_Calculator_Calculator.createHouseRoomSelectionComponent());
-            leftDiv.appendChild(MWI_Calculator_Calculator.createCategoryAddComponent());
-            // 预设选择区域：与「选择房屋」「选择大类」添加行同级
+            leftDiv.appendChild(MWI_Calculator_LabyrinthLoadout.createButton());
             leftDiv.appendChild(MWI_Calculator_Calculator.createPresetSelectionComponent());
             leftDiv.appendChild(MWI_Calculator_Calculator.createItemSearchComponent());
             MWI_Calculator_Calculator.createItemDetailsMap(leftDiv, MWI_Calculator_Calculator.targetItemDetailsMap);
@@ -2631,8 +2653,7 @@
             houseSection.style.width = '100%';
             houseSection.appendChild(MWI_Calculator_Calculator.createHouseRoomSelectionComponent());
             addItemSection.appendChild(houseSection);
-            addItemSection.appendChild(MWI_Calculator_Calculator.createCategoryAddComponent());
-            // 预设选择区域：与「选择房屋」「选择大类」添加行同级
+            addItemSection.appendChild(MWI_Calculator_LabyrinthLoadout.createButton());
             addItemSection.appendChild(MWI_Calculator_Calculator.createPresetSelectionComponent());
             // 物品搜索区域
             const itemSection = document.createElement('div');
@@ -2642,7 +2663,7 @@
             addItemSection.appendChild(itemSection);
             return addItemSection;
         }
-        // 创建预设选择组件：与「选择房屋」「选择大类」同级。
+        // 创建预设选择组件。
         // 保留原「选择预设」折叠/展开交互（无管理模式切换）：展开后列表顶部即
         // 「新增/退出」按钮；行点击 = 启用预设（已启用的行点击无效），行尾红色垃圾桶 = 删除预设。
         static createPresetSelectionComponent() {
@@ -3933,7 +3954,6 @@
             buttonRow.style.marginTop = 'auto';
             nameInput.focus();
         }
-        // 创建大类添加框：选择物品大类后一次性加入该类全部物品
         // 与物品添加栏使用相同的自然行高、4px 内边距和 2px 外边距。
         static compactSelectionControls(controls) {
             Object.assign(controls.style, {
@@ -3954,147 +3974,6 @@
                 height: 'auto', width: 'auto', flex: '0 0 auto',
                 whiteSpace: 'nowrap', padding: '4px', margin: '2px'
             });
-        }
-        static createCategoryAddComponent() {
-            const section = document.createElement('div');
-            section.style.background = MWI_Calculator_UITheme.surface;
-            section.style.border = 'none';
-            section.style.borderRadius = '4px';
-            section.style.padding = '4px';
-            section.style.margin = '2px';
-            section.style.display = 'flex';
-            section.style.flexDirection = 'column';
-            const controls = document.createElement('div');
-            controls.style.display = 'flex';
-            controls.style.width = '100%';
-            const dropdown = document.createElement('div');
-            dropdown.style.display = 'flex';
-            dropdown.style.minWidth = '20px';
-            dropdown.style.flex = '1';
-            dropdown.style.position = 'relative';
-            const selected = document.createElement('div');
-            selected.style.background = MWI_Calculator_UITheme.heading;
-            selected.style.color = MWI_Calculator_UITheme.onAction;
-            selected.style.borderRadius = '4px';
-            selected.style.paddingLeft = '4px';
-            selected.style.margin = '2px';
-            selected.style.minWidth = '40px';
-            selected.style.flex = '1';
-            selected.style.cursor = 'pointer';
-            selected.style.display = 'flex';
-            selected.style.alignItems = 'center';
-            selected.style.whiteSpace = 'nowrap';
-            selected.textContent = MWI_Calculator_I18n.isChinese() ? '选择大类' : 'Select item category';
-            const list = document.createElement('div');
-            list.style.background = MWI_Calculator_UITheme.surface;
-            list.style.borderRadius = '4px';
-            list.style.padding = '4px';
-            list.style.margin = '2px';
-            list.style.width = '150px';
-            list.style.maxHeight = '335px';
-            list.style.overflowY = 'auto';
-            list.style.zIndex = '1000';
-            list.style.display = 'none';
-            list.style.position = 'absolute';
-            list.style.left = '0px';
-            list.style.top = '32px';
-            const hiddenCategoryOptions = new Set([
-                '/item_categories/house_rooms',
-                '/item_categories/ability_book',
-                '/item_categories/equipment',
-                '/item_categories/materials',
-                '/item_categories/resource',
-                '/item_categories/loot',
-                '/item_categories/currency',
-                '/item_categories/key',
-                '/item_categories/drink'
-            ]);
-            const categoryOptions = MWI_Calculator_Calculator.itemCategoryList
-                .filter(categoryHrid => !hiddenCategoryOptions.has(categoryHrid))
-                .map(categoryHrid => {
-                    const option = document.createElement('div');
-                    option.style.borderBottom = '1px solid #98a7e9';
-                    option.style.borderRadius = '4px';
-                    option.style.padding = '4px';
-                    option.style.alignItems = 'center';
-                    option.style.display = 'flex';
-                    option.style.cursor = 'pointer';
-                    option.textContent = MWI_Calculator_I18n.getName(categoryHrid, 'itemCategoryNames') || categoryHrid;
-                    option.dataset.categoryHrid = categoryHrid;
-                    option.addEventListener('mouseenter', () => { option.style.background = '#4a4c6a'; });
-                    option.addEventListener('mouseleave', () => { option.style.background = 'transparent'; });
-                    option.addEventListener('click', (event) => {
-                        event.stopPropagation();
-                        selected.textContent = option.textContent;
-                        dropdown.dataset.categoryHrid = categoryHrid;
-                        list.style.display = 'none';
-                    });
-                    return option;
-                });
-            categoryOptions.forEach(option => list.appendChild(option));
-            selected.addEventListener('click', (event) => {
-                event.stopPropagation();
-                MWI_Calculator_Calculator.toggleCalculatorDropdown(list);
-            });
-            MWI_Calculator_Calculator.registerCalculatorDropdown(dropdown, list);
-            dropdown.appendChild(selected);
-            dropdown.appendChild(list);
-            const countInput = document.createElement('input');
-            countInput.type = 'number';
-            countInput.min = '0';
-            countInput.step = '1';
-            countInput.value = '0';
-            countInput.title = MWI_Calculator_I18n.isChinese() ? '每个物品添加数量' : 'Quantity per item';
-            countInput.classList.add('mwi-category-quantity');
-            countInput.style.background = '#dde2f8';
-            countInput.style.color = '#000000';
-            countInput.style.border = 'none';
-            countInput.style.borderRadius = '4px';
-            countInput.style.padding = '4px';
-            countInput.style.margin = '2px';
-            Object.assign(countInput.style, MWI_Calculator_UIStyles.quantityInput);
-            const addButton = document.createElement('button');
-            addButton.type = 'button';
-            addButton.textContent = MWI_Calculator_I18n.isChinese() ? '添加' : 'Add';
-            addButton.style.background = '#4CAF50';
-            addButton.style.color = MWI_Calculator_UITheme.onAction;
-            addButton.style.border = 'none';
-            addButton.style.borderRadius = '4px';
-            addButton.style.padding = '4px';
-            addButton.style.margin = '2px';
-            addButton.style.cursor = 'pointer';
-            addButton.addEventListener('click', () => {
-                const count = Math.max(0, parseInt(countInput.value, 10) || 0);
-                MWI_Calculator_Calculator.addAllItemsByCategory(dropdown.dataset.categoryHrid, count);
-            });
-            addButton.style.width = '35px';
-            controls.appendChild(dropdown);
-            controls.appendChild(countInput);
-            controls.appendChild(addButton);
-            MWI_Calculator_Calculator.compactSelectionControls(controls);
-            section.appendChild(controls);
-            return section;
-        }
-        static addAllItemsByCategory(categoryHrid, count = 1) {
-            if (!this.canUseCharacterData()) return;
-            if (!categoryHrid) return;
-            const itemDetailMap = MWI_Calculator.initClientData?.itemDetailMap;
-            if (!itemDetailMap) return;
-            let addedCount = 0;
-            Object.keys(itemDetailMap).forEach(itemHrid => {
-                if (!itemHrid.startsWith('/items/')) return;
-                if (DisplayItem.getCategoryHrid(itemHrid) !== categoryHrid) return;
-                const item = MWI_Calculator_Calculator.targetItemsMap.get(itemHrid);
-                if (item) {
-                    item.count += count;
-                    item.updateDisplayElement();
-                }
-                else {
-                    MWI_Calculator_Calculator.targetItemsMap.set(itemHrid, new TargetItem(itemHrid, count));
-                }
-                addedCount++;
-            });
-            if (addedCount > 0) MWI_Calculator_Calculator.saveAndScheduleRender();
         }
         // 「开箱-X宝箱」虚拟物品检索候选（缓存，语言切换时重建）。
         // 返回 [{hrid, chestHrid, name}]；仅列出当前服务器已有的宝箱。
@@ -6000,6 +5879,309 @@
     MWI_Calculator_Calculator.marketAutoFillObserver = null;
     MWI_Calculator_Calculator.marketAutoFillTimer = null;
     //#endregion
+    // 只预选生活行动的配装，不修改默认配装、迷宫设置或行动队列。
+    class MWI_Calculator_LabyrinthLoadout {
+        static skills = new Set([
+            'milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting',
+            'tailoring', 'cooking', 'brewing', 'alchemy', 'enhancing'
+        ]);
+        static handled = new WeakMap();
+        static enabled = false;
+        static bindCharacter(id) {
+            this.characterID = id;
+            this.storageKey = 'MWI_Calculator_Calculator_LabyrinthLoadout_' + id;
+            this.enabled = false;
+            try { this.enabled = GM_getValue(this.storageKey, false) === true; }
+            catch (error) { console.warn('[MWI_Calculator] 读取迷宫配装开关失败', error); }
+            this.paint();
+            this.sync();
+        }
+        static paint() {
+            this.button?.setAttribute('aria-checked', String(this.enabled));
+        }
+        static createButton() {
+            const zh = MWI_Calculator_I18n.isChinese();
+            const button = this.button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'mwi-labyrinth-loadout';
+            button.setAttribute('role', 'switch');
+            button.textContent = zh ? '迷宫默认配装' : 'Labyrinth loadout';
+            button.title = zh ? '生活行动没有默认配装时，预选迷宫自动化中对应的配装。可手动改选。'
+                : 'Use the Labyrinth automation loadout for a skilling action with no default. You can still change it.';
+            this.paint();
+            button.addEventListener('click', () => {
+                const c = MWI_Calculator_Calculator;
+                if (!c.canUseCharacterData() || this.characterID !== c.activeCharacterID) return;
+                const next = !this.enabled;
+                try { GM_setValue(this.storageKey, next); }
+                catch (error) { console.warn('[MWI_Calculator] 保存迷宫配装开关失败', error); return; }
+                this.enabled = next;
+                this.paint();
+                this.sync();
+            });
+            return button;
+        }
+        static sync() {
+            if (!this.enabled || document.hidden) return;
+            const c = MWI_Calculator_Calculator;
+            if (this.characterID !== c.getSessionCharacterID() || this.characterID !== c.getLiveCharacterID()) return;
+            for (const node of document.querySelectorAll('[class^="SkillActionDetail_loadoutDropdown"]')) {
+                const key = Reflect.ownKeys(node).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
+                for (let fiber = key && node[key]; fiber; fiber = fiber.return) {
+                    const panel = fiber.stateNode;
+                    if (typeof panel?.loadoutSelected !== 'function' || !panel.props?.actionDetail) continue;
+                    this.select(panel);
+                    break;
+                }
+            }
+        }
+        static select(panel) {
+            const { props, state } = panel;
+            const action = props.actionDetail;
+            if (props.showCurrentAction || !action.hrid || state?.actionDetail?.hrid !== action.hrid
+                || String(props.characterInfo?.characterID) !== this.characterID) return;
+            const skill = action.type?.split('/').pop();
+            if (!this.skills.has(skill) || action.type !== '/action_types/' + skill) return;
+            // 同一面板可能复用于多个行动。手动切回「无配装」后，本次不再替用户选择。
+            const identity = this.characterID + ':' + action.hrid;
+            if (this.handled.get(panel) === identity || !Array.isArray(state.loadoutOptions) || !state.loadoutOptions.length) return;
+            if (Number(state.selectedCharacterLoadoutId) !== 0) {
+                this.handled.set(panel, identity);
+                return;
+            }
+            const field = 'labyrinthLoadout' + skill[0].toUpperCase() + skill.slice(1);
+            const id = Number(props.characterSetting?.[field]);
+            if (!Number.isSafeInteger(id) || id <= 0) return;
+            const option = state.loadoutOptions.find(o => Number(o?.value) === id);
+            if (!option) return;
+            const compatible = loadout => loadout?.actionTypeHrid === '' || loadout?.actionTypeHrid === action.type;
+            const loadouts = props.characterLoadoutDict;
+            if (!compatible(loadouts?.[id])) return;
+            this.handled.set(panel, identity);
+            if (Object.values(loadouts).some(l => compatible(l) && l.isDefault)) return;
+            try { panel.loadoutSelected({ target: { value: option.value } }); }
+            catch (error) { console.warn('[MWI_Calculator] 预选迷宫配装失败', error); }
+        }
+    }
+    // 炼金的「重复」是尝试次数。成功率影响期望产量，效率只缩短所需周期。
+    class MWI_Calculator_AlchemyForecast {
+        static outputs(hrid, item) {
+            const detail = MWI_Calculator.initClientData?.itemDetailMap?.[item?.itemHrid];
+            const recipe = detail?.alchemyDetail;
+            if (!recipe) return null;
+            const bulk = recipe.bulkMultiplier ?? 1;
+            const amounts = new Map();
+            const add = (id, count) => {
+                const amount = count * bulk;
+                if (id && amount > 0 && Number.isFinite(amount)) amounts.set(id, (amounts.get(id) || 0) + amount);
+            };
+            let baseRate;
+            switch (hrid) {
+                case '/actions/alchemy/coinify':
+                    baseRate = 0.7;
+                    if (recipe.isCoinifiable) add('/items/coin', 5 * detail.sellPrice);
+                    break;
+                case '/actions/alchemy/decompose': {
+                    if (!recipe.decomposeItems?.length) return null;
+                    baseRate = 0.6;
+                    for (const part of recipe.decomposeItems) add(part.itemHrid, part.count);
+                    const level = item.enhancementLevel || 0;
+                    if (level > 0) {
+                        const essence = Math.round(2 * (0.5 + 0.1 * 1.05 ** (detail.itemLevel || 0)) * 2 ** level);
+                        add('/items/enhancing_essence', essence);
+                    }
+                    break;
+                }
+                case '/actions/alchemy/transmute': {
+                    baseRate = recipe.transmuteSuccessRate;
+                    const drops = recipe.transmuteDropTable || [];
+                    const weight = drops.reduce((sum, d) => sum + d.dropRate, 0);
+                    if (!(weight > 0)) return null;
+                    for (const d of drops) add(d.itemHrid, (d.minCount + d.maxCount) / 2 * d.dropRate / weight);
+                    break;
+                }
+                default: return null;
+            }
+            return amounts.size && baseRate > 0 ? { amounts, baseRate } : null;
+        }
+        // 消除权重归一化后的浮点误差，例如 3 / 0.15 不应多算一次。
+        static ceil(value) {
+            return Math.ceil(value - Math.abs(value) * Number.EPSILON * 8);
+        }
+        static quantity(value) {
+            if (value === 0) return '0';
+            return String(Number(value < 0.1 ? value.toPrecision(2) : value.toFixed(2)));
+        }
+        static stats(panel, baseRate) {
+            // 原生 getBuffs 已算入技能等级、物品等级和当前催化剂。
+            let success = 1, efficiency = 1, speed = 1, taskSpeed = 1;
+            for (const buff of panel.getBuffs() || []) {
+                switch (buff?.typeHrid) {
+                    case '/buff_types/alchemy_success': success += buff.ratioBoost || 0; break;
+                    case '/buff_types/efficiency': efficiency += buff.flatBoost || 0; break;
+                    case '/buff_types/action_speed': speed += buff.flatBoost || 0; break;
+                    case '/buff_types/task_action_speed': taskSpeed += buff.flatBoost || 0; break;
+                }
+            }
+            const cycle = Math.max(3, panel.props.actionDetail.baseTimeCost / 1e9 / speed / taskSpeed);
+            return { chance: Math.max(0, Math.min(1, baseRate * success)), efficiency, cycle };
+        }
+        static duration(attempts, stats) {
+            if (attempts === Infinity) return '∞';
+            if (!(attempts > 0 && stats.efficiency > 0 && Number.isFinite(stats.cycle))) return '—';
+            const seconds = this.ceil(this.ceil(attempts / stats.efficiency) * stats.cycle);
+            return Math.floor(seconds / 3600) + 'h ' + Math.floor(seconds / 60) % 60 + 'm ' + seconds % 60 + 's';
+        }
+        static owner(node) {
+            const key = Reflect.ownKeys(node).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
+            for (let fiber = key && node[key]; fiber; fiber = fiber.return) {
+                const panel = fiber.stateNode;
+                if (typeof panel?.maxActionCountChanged === 'function' && typeof panel.getBuffs === 'function') return panel;
+            }
+            return null;
+        }
+        static identity(panel) {
+            const action = panel?.props?.actionDetail;
+            const item = panel?.state?.primaryItem;
+            if (!item || !action?.hrid || panel.props.showCurrentAction || action.hrid !== panel.state.actionDetail?.hrid) return null;
+            return [panel.props.characterInfo?.characterID, action.hrid, item.itemHrid, item.enhancementLevel].join('|');
+        }
+        static schedule() {
+            if (this.frame || document.hidden) return;
+            this.frame = requestAnimationFrame(() => {
+                this.frame = null;
+                this.sync();
+            });
+        }
+        static sync() {
+            if (document.hidden) return;
+            const nav = MWI_Calculator.gameObject?.state?.navTarget;
+            if (!this.view && nav && nav !== 'alchemy') return;
+            try {
+                const root = document.querySelector('[class^="SkillActionDetail_alchemyComponent"]');
+                const repeat = root?.querySelector('[class^="SkillActionDetail_maxActionCountInput"]');
+                const panel = repeat && this.owner(repeat);
+                const key = this.identity(panel);
+                const current = this.view;
+                if (current && (current.repeat !== repeat || current.panel !== panel || current.key !== key
+                    || !current.list.isConnected || !current.time.isConnected)) {
+                    current.destroy();
+                    this.view = null;
+                }
+                if (!key) return;
+                if (!this.view) {
+                    const model = this.outputs(panel.props.actionDetail.hrid, panel.state.primaryItem);
+                    if (!model) return;
+                    this.view = new MWI_Calculator_AlchemyForecast(root, repeat, panel, key, model);
+                }
+                this.view.refresh();
+            } catch (error) {
+                console.warn('[MWI_Calculator] 炼金产量预测暂不可用', error);
+            }
+        }
+        constructor(root, repeat, panel, key, model) {
+            this.repeat = repeat;
+            this.panel = panel;
+            this.key = key;
+            this.baseRate = model.baseRate;
+            this.zh = MWI_Calculator_I18n.isChinese();
+            this.time = document.createElement('span');
+            this.time.className = 'mwi-alchemy-time';
+            this.list = document.createElement('div');
+            this.list.className = 'mwi-alchemy-outputs';
+            this.rows = Array.from(model.amounts, ([id, amount]) => this.createRow(id, amount));
+            repeat.appendChild(this.time);
+            repeat.after(this.list);
+            // 原生 1、∞ 只改 React 状态，切换催化剂还可能仅改变文本节点。
+            this.schedule = () => MWI_Calculator_AlchemyForecast.schedule();
+            for (const event of ['input', 'change', 'click']) repeat.addEventListener(event, this.schedule, true);
+            this.observer = new MutationObserver(this.schedule);
+            this.observer.observe(root, { characterData: true, subtree: true });
+        }
+        destroy() {
+            this.observer.disconnect();
+            for (const event of ['input', 'change', 'click']) this.repeat.removeEventListener(event, this.schedule, true);
+            this.list.remove();
+            this.time.remove();
+        }
+        createRow(id, amount) {
+            const utils = MWI_Calculator_Utils;
+            const name = MWI_Calculator_I18n.getItemName(id);
+            const row = document.createElement('div');
+            row.className = 'mwi-alchemy-output';
+            const label = document.createElement('label');
+            label.append(utils.createIconSvg(utils.getIconHrefByItemHrid(id)), '≈');
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.inputMode = 'decimal';
+            input.autocomplete = 'off';
+            input.setAttribute('aria-label', name + (this.zh ? '预计产量' : ' expected output'));
+            label.addEventListener('click', () => input.focus());
+            input.addEventListener('focus', () => input.select());
+            input.addEventListener('input', () => this.setTarget(input, amount));
+            input.addEventListener('blur', () => {
+                input.removeAttribute('aria-invalid');
+                this.schedule();
+            });
+            input.addEventListener('keydown', event => {
+                event.stopPropagation();
+                if (event.key === 'Enter' && !event.isComposing) {
+                    event.preventDefault();
+                    input.blur();
+                }
+            });
+            row.append(label, input);
+            for (const k of [1, 2, 5]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = k + 'k';
+                button.addEventListener('click', () => {
+                    input.value = String(k * 1000);
+                    this.setTarget(input, amount);
+                });
+                row.appendChild(button);
+            }
+            const text = document.createElement('span');
+            text.textContent = name;
+            row.appendChild(text);
+            this.list.appendChild(row);
+            return { row, input, name, amount };
+        }
+        setTarget(input, amount) {
+            const forecast = MWI_Calculator_AlchemyForecast;
+            if (forecast.view !== this || !this.repeat.isConnected || this.key !== forecast.identity(this.panel)) return;
+            const text = input.value.trim();
+            input.removeAttribute('aria-invalid');
+            if (!text) return;
+            const target = Number(text);
+            const stats = forecast.stats(this.panel, this.baseRate);
+            const count = forecast.ceil(target / (amount * stats.chance));
+            if (!Number.isFinite(count) || count < 1 || count > 9999999999) {
+                input.setAttribute('aria-invalid', 'true');
+                return;
+            }
+            // 只更新原生重复次数，不触发开始、入队或切换配装。
+            this.panel.maxActionCountChanged({ target: { value: String(count) } });
+            this.schedule();
+        }
+        refresh() {
+            const forecast = MWI_Calculator_AlchemyForecast;
+            const state = this.panel.state;
+            const count = state.hasMaxCount ? state.maxActionCount : Infinity;
+            const stats = forecast.stats(this.panel, this.baseRate);
+            const time = (this.zh ? '耗时 ' : 'Time ') + forecast.duration(count, stats);
+            if (this.time.textContent !== time) this.time.textContent = time;
+            for (const { row, input, name, amount } of this.rows) {
+                const rate = amount * stats.chance;
+                const title = name + (this.zh ? ' · 每次预计 ' : ' · Expected per attempt ') + forecast.quantity(rate)
+                    + (this.zh ? '，输入目标产量反推重复次数。实际产量会有波动。' : '. Edit to estimate attempts. Actual results vary.');
+                if (row.title !== title) row.title = title;
+                if (document.activeElement === input) continue;
+                const value = count === Infinity ? '∞' : count > 0 ? forecast.quantity(rate * count) : '';
+                if (input.value !== value) input.value = value;
+            }
+        }
+    }
     //#region ActionDetailPlus
     class UpgradeItemComponent {
     }
@@ -6019,6 +6201,8 @@
                 if (frame) return;
                 frame = requestAnimationFrame(() => {
                 frame = null;
+                MWI_Calculator_LabyrinthLoadout.sync();
+                MWI_Calculator_AlchemyForecast.sync();
                 const panel = document.querySelector('[class^="SkillActionDetail_regularComponent"]');
                 if (panel && panel !== lastPanel) {
                     lastPanel = panel;
@@ -6029,6 +6213,11 @@
                 });
             });
             observer.observe(document.body, { childList: true, subtree: true });
+            document.addEventListener('visibilitychange', () => {
+                MWI_Calculator_LabyrinthLoadout.sync();
+                MWI_Calculator_AlchemyForecast.schedule();
+            });
+            MWI_Calculator_AlchemyForecast.schedule();
         }
         // 增强技能动作详情面板
         static enhanceSkillActionDetail() {
@@ -7641,6 +7830,7 @@
             const game = MWI_Calculator.getGameObject();
             if (game) MWI_Calculator.gameObject = game;
             if (calculator.pendingCharacterID === calculator.getLiveCharacterID()) {
+                MWI_Calculator_LabyrinthLoadout.bindCharacter(calculator.pendingCharacterID);
                 calculator.initializeCalculatorUI();
                 calculator.tryLoadActiveCharacter();
                 calculator.scheduleRender();
