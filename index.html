@@ -1461,7 +1461,7 @@ const I18N = {
     docImportTip:'点击选择 xlsx 表格（如 试炼汇总.xlsx），自动读取所有「职业_」列的值并去重，显示在《所有职业》下拉列表中。',
     profNone:'(未导入)', docImportOk:'导入成功：读取到 {n} 个职业', docImportFail:'导入失败：{err}', docImportNoCol:'未找到「职业」开头的列',
     noAssign:'(暂无分配)', noMembers:'暂无成员数据，请添加成员或导入 JSON',
-    loadoutCol:'配装', loadoutSuffix:'配装', noLoadout:'空配装', trialNotSet:'未指定试炼配装', trialNoSnapshot:'暂无战斗快照', trialNotFound:'未找到指定配装',
+    loadoutCol:'配装', loadoutSuffix:'配装', noLoadout:'空配装', trialNotSet:'未指定试炼配装', trialNoSnapshot:'暂无战斗快照', trialNotFound:'未找到指定配装', trialAutoSave:'修改即上传', trialSaving:'正在上传…', trialUnset:'取消指定试炼配装',
     totalFinalLv:'总最终等级', totalPasses:'总通关', totalTokens:'总代币', tokens:'代币', assigned:'已分配', unassigned:'未分配',
     deleteBtn:'删', selectEquip:'选择装备', searchEquip:'搜索装备...',
     enhanceLevel:'强化等级', clear:'清除', cancel:'取消', confirm:'确认',
@@ -1644,7 +1644,7 @@ const I18N = {
     profNone:'(not imported)', docImportOk:'Imported: {n} professions read', docImportFail:'Import failed: {err}', docImportNoCol:'No column starting with 职业 found',
     docImportOkWithNames:'Imported: {n} professions, {m} characters (name column header must be "name" or 角色名)',
     noAssign:'(None)', noMembers:'No member data. Add members or import JSON.',
-    loadoutCol:'Loadout', loadoutSuffix:' Loadout', noLoadout:'(no loadout)', trialNotSet:'No trial loadout set', trialNoSnapshot:'No combat snapshot', trialNotFound:'Loadout not found',
+    loadoutCol:'Loadout', loadoutSuffix:' Loadout', noLoadout:'(no loadout)', trialNotSet:'No trial loadout set', trialNoSnapshot:'No combat snapshot', trialNotFound:'Loadout not found', trialAutoSave:'Auto-save', trialSaving:'Saving…', trialUnset:'Clear trial loadout',
     totalFinalLv:'Total Final Lv', totalPasses:'Total Passes', totalTokens:'Total Tokens', tokens:'Tokens', assigned:'Assigned', unassigned:'Unassigned',
     deleteBtn:'Del', selectEquip:'Select Equipment', searchEquip:'Search equipment...',
     enhanceLevel:'Enhancement Level', clear:'Clear', cancel:'Cancel', confirm:'Confirm',
@@ -6201,9 +6201,10 @@ function svgIcon(id, w, h) {
 
 // === Rendering ===
 // BEGIN MEMBER LOADOUT VIEW
-// 配装查看数据独立于成员资料，不能作为成员更新上传或改变试炼计算。
+// 配装快照只用于展示。会长在共享模式的试炼配装列只提交该成员选中的战斗配装 ID。
 let memberPlannerLoadoutCache = {signature:'', records:[], status:'empty'};
 const memberLoadoutSelections = new Map();
+const memberTrialSaving = new WeakSet();
 const MEMBER_LABYRINTH_SUFFIXES = ['ShadowArcher','PyreHunter','FrostSniper','Siren','Salamander','Dryad','GiantScorpion','GiantMantis','Cyclops','Mimic'];
 const MEMBER_COMBAT_SUFFIXES = ['GuildTrial', ...MEMBER_LABYRINTH_SUFFIXES];
 function memberTrialLoadoutId(person) {
@@ -6246,6 +6247,12 @@ function memberLoadoutLabel(choice) {
   const labels=I18N[state.lang].extraLoadoutLabels || {};
   return (prefixes.length?'【'+prefixes.map(suffix=>suffix==='GuildTrial'?loadoutSuffixLabel(suffix):labels[suffix] || suffix).join('、')+'】':'')+choice.name;
 }
+function memberCombatId(person,row) {
+  if(!Number.isSafeInteger(row?.id) || row.id<=0)return 0;
+  if(row.actionTypeHrid!=null && row.actionTypeHrid!=='/action_types/combat')return 0;
+  if(row.characterId!=null && row.characterId!==person.characterId || row.server && row.server!==person.server)return 0;
+  return row.id;
+}
 function memberAvailableLoadouts(person) {
   const choices=[], byKey=new Map();
   const add=choice=>{choices.push(choice);byKey.set(choice.key,choice);return choice;};
@@ -6269,9 +6276,11 @@ function memberAvailableLoadouts(person) {
     if(Array.isArray(row.slottedTalismans))choice.slottedTalismans=row.slottedTalismans;
   }
   for(const row of snapshot?.loadouts || []) {
-    const key='combat:'+row.id;
+    const combatId=memberCombatId(person,row);
+    if(!combatId)continue;
+    const key='combat:'+combatId;
     if(byKey.has(key))continue;
-    add({key,name:String(row.name || '#'+row.id),group:'模拟器战斗配装',suffixes:trialId && row.id===trialId?['GuildTrial']:[],
+    add({key,combatId,name:String(row.name || '#'+row.id),group:'模拟器战斗配装',suffixes:trialId && row.id===trialId?['GuildTrial']:[],
       equipment:row.equipment || {},slottedTalismans:row.slottedTalismans,configKey:memberLoadoutConfigKey(row)});
   }
   // 新版只引用本人的顶层战斗配装。同一 ID 对应多个怪物时只增加用途标签。
@@ -6300,8 +6309,9 @@ function memberAvailableLoadouts(person) {
 }
 function selectedMemberLoadout(person, choices=memberAvailableLoadouts(person)) {
   const key=String(state.guild || '')+'|'+memberLoadoutIdentity(person);
-  if(memberLoadoutSelections.has(key))return choices.find(row=>row.key===memberLoadoutSelections.get(key)) || null;
   const selected=currentMemberLoadoutSuffix();
+  if(selected==='GuildTrial' && state.isShared)return choices.find(row=>row.combatId===memberTrialLoadoutId(person)) || null;
+  if(memberLoadoutSelections.has(key))return choices.find(row=>row.key===memberLoadoutSelections.get(key)) || null;
   if(selected==='Equipped')return choices.find(c=>c.key==='equipped') || null;
   const group=MEMBER_COMBAT_SUFFIXES.includes(selected)?'模拟器战斗配装':'试炼资料配装';
   return choices.find(row=>row.group===group && row.suffixes.includes(selected)) || null;
@@ -6313,14 +6323,26 @@ function renderLoadoutSelectHtml() {
   return '<select class="loadout-select" aria-label="统一切换所有成员配装" onchange="updateSelectedLoadoutSuffix(this.value)">'+options.join('')+'</select>';
 }
 function renderMemberLoadoutSelect(person,rowIndex,choices,selected) {
-  let empty=t('noLoadout');
-  if(!selected && currentMemberLoadoutSuffix()==='GuildTrial' && !memberLoadoutSelections.has(String(state.guild || '')+'|'+memberLoadoutIdentity(person))) {
-    if(!memberTrialLoadoutId(person))empty=t('trialNotSet');
+  const trial=currentMemberLoadoutSuffix()==='GuildTrial';
+  const edit=trial && state.isShared;
+  const pending=edit && memberTrialSaving.has(person);
+  const trialId=memberTrialLoadoutId(person);
+  let empty=edit?t('trialNotSet'):t('noLoadout');
+  if(!selected && trial && !memberLoadoutSelections.has(String(state.guild || '')+'|'+memberLoadoutIdentity(person))) {
+    if(!trialId)empty=t('trialNotSet');
     else empty=t(plannerLoadoutSnapshot(person)?'trialNotFound':'trialNoSnapshot');
   }
-  let options='<option value=""'+(!selected?' selected':'')+'>'+escHtml(empty)+'</option>';
+  // 只有表头切到试炼配装时，个人下拉才是写入入口。迷宫旧内联配置没有可提交的战斗配装 ID。
+  if(edit)choices=choices.filter(c=>c.combatId);
+  const missing=edit && !selected && !!trialId && !pending;
+  const disabled=edit && (pending || !isGuildLeader() || !person.server || !Number.isSafeInteger(person.characterId) ||
+    person.characterId<=0 || (!choices.length && !trialId));
+  const hint=pending?t('trialSaving'):(selected?memberLoadoutLabel(selected):empty);
+  let options=missing?'<option value="missing" selected disabled>'+escHtml(empty+' #'+trialId)+'</option>':'';
+  options+='<option value=""'+(!selected&&!missing?' selected':'')+'>'+escHtml(edit&&trialId?t('trialUnset'):empty)+'</option>';
   for(const group of [...new Set(choices.map(row=>row.group))])options+='<optgroup label="'+escHtml(group)+'">'+choices.filter(row=>row.group===group).map(row=>'<option value="'+escHtml(row.key)+'"'+(selected?.key===row.key?' selected':'')+'>'+escHtml(memberLoadoutLabel(row))+'</option>').join('')+'</optgroup>';
-  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(selected?memberLoadoutLabel(selected):empty)+'" onchange="updateMemberLoadoutSelection('+rowIndex+',this.value)">'+options+'</select>';
+  if(pending)options='<option selected>'+escHtml(t('trialSaving'))+'</option>';
+  return '<select class="loadout-select member-loadout-select" aria-label="'+escHtml(person.name+'的配装')+'" title="'+escHtml(hint+(edit&&!pending?' · '+t('trialAutoSave'):''))+'" data-identity="'+escHtml(memberLoadoutIdentity(person))+'" data-trial-edit="'+(edit?'1':'0')+'"'+(disabled?' disabled':'')+(pending?' aria-busy="true"':'')+' onchange="updateMemberLoadoutSelection('+rowIndex+',this.value,this)">'+options+'</select>';
 }
 function memberLoadoutEquipment(choice) {
   if(!choice)return null;
@@ -6337,14 +6359,74 @@ function memberLoadoutEquipment(choice) {
   }
   return out;
 }
-function updateMemberLoadoutSelection(rowIndex,value) {
-  const person=state.members[rowIndex];
-  if(!person || !isGuildLeader())return;
-  const choices=memberAvailableLoadouts(person);
-  if(value && !choices.some(row=>row.key===value))return;
-  memberLoadoutSelections.set(String(state.guild || '')+'|'+memberLoadoutIdentity(person),value);
+function refreshMemberLoadoutRow(person) {
+  const rowIndex=state.members.indexOf(person);
+  if(rowIndex<0)return;
   const row=document.getElementById('member-data-row-'+person.id);
   if(row)row.outerHTML=renderMemberDataRow(person,rowIndex);
+}
+function updateMemberLoadoutSelection(rowIndex,value,select) {
+  const person=state.members[rowIndex];
+  if(!person || !isGuildLeader())return;
+  const edit=currentMemberLoadoutSuffix()==='GuildTrial' && state.isShared;
+  if(select && (select.dataset.identity!==memberLoadoutIdentity(person) || select.dataset.trialEdit!==(edit?'1':'0'))) {
+    refreshMemberLoadoutRow(person);return;
+  }
+  const choice=value?memberAvailableLoadouts(person).find(c=>c.key===value):null;
+  if(edit){
+    if(memberTrialSaving.has(person))return;
+    const id=value===''?0:choice?.combatId;
+    if(id==null || id===memberTrialLoadoutId(person)){refreshMemberLoadoutRow(person);return;}
+    return saveMemberTrialLoadout(person,id,choice?.name);
+  }
+  if(value && !choice)return;
+  memberLoadoutSelections.set(String(state.guild || '')+'|'+memberLoadoutIdentity(person),value);
+  refreshMemberLoadoutRow(person);
+}
+// 会长只提交一个人的试炼配装 ID。云端确认前不改职业记录和发布排刀，失败时重绘原行。
+async function saveMemberTrialLoadout(person,id,label) {
+  if(memberTrialSaving.has(person))return;
+  const {server,characterId}=person, name=String(person.name||'').trim();
+  const snapshot=plannerLoadoutSnapshot(person), bin=state.binId, guild=state.guild;
+  const previous=state.profs?.trialLoadoutId?.[name] ?? null;
+  const savedHash=person._cloudBaseline?.professions?.trialLoadoutId;
+  const session=memberPlannerLoadoutSignature();
+  const active=()=>state.isShared && state.binId===bin && state.guild===guild && isGuildLeader() &&
+    session===memberPlannerLoadoutSignature() && state.members.includes(person) && person.server===server &&
+    person.characterId===characterId && String(person.name||'').trim()===name && snapshot===plannerLoadoutSnapshot(person) &&
+    (state.profs?.trialLoadoutId?.[name] ?? null)===previous && person._cloudBaseline?.professions?.trialLoadoutId===savedHash;
+  memberTrialSaving.add(person);
+  try{
+    if(!bin || !guild || !getCosApiBase() || !active())throw Error('请连接公会并以管理员身份重新读取成员数据。');
+    if(!name || !server || !Number.isSafeInteger(characterId) || characterId<=0 ||
+       state.members.some(p=>p!==person && String(p.name||'').trim()===name))throw Error('成员身份缺失或重名，请刷新名单后重试。');
+    if(!Number.isSafeInteger(id) || id<0 || (id && !snapshot?.loadouts?.some(row=>row.id===id && memberCombatId(person,row)===id)))throw Error('请从本人的战斗配装中选择。');
+    refreshMemberLoadoutRow(person);
+    const secret=await guildWebAdminPassword();
+    const baseline=savedHash || await guildWebHash(previous);
+    const nextHash=await guildWebHash(id);
+    if(!active() || baseline===nextHash)throw Error('成员资料或登录状态已变化，请刷新后重试。');
+    const result=await guildWebClient().call({
+      action:'member-update',server,characterId,observedAt:Date.now(),wantReceipt:true,
+      baseline:{professions:{trialLoadoutId:baseline}},patch:{professions:{trialLoadoutId:id}}
+    },{Authorization:'Bearer '+secret});
+    if(!active())throw Error('上传期间公会或成员数据已变化，请重新读取后核对。');
+    // 另一端已改成同一 ID 时云函数返回 unchanged 和空回执；仍要推进本地基线。
+    if(result.characterId!==characterId || !result.receipt?.memberBaseline ||
+      (result.unchanged!==true && result.receipt.memberBaseline.professions?.trialLoadoutId!==nextHash))
+      throw Error('未收到匹配的配装回执，请刷新后核对。');
+    const profs=profsState();
+    (profs.trialLoadoutId ||= {})[name]=id;
+    ((person._cloudBaseline ||= {}).professions ||= {}).trialLoadoutId=nextHash;
+    persistGuildWebData();
+    showSignupToast(name+(id?' 的试炼配装已上传 · '+label+' #'+id:' 已取消指定试炼配装'));
+  }catch(error){
+    const message=error.status===409?'成员的试炼配装已在云端更改，请刷新后再选。':feedbackZh(error);
+    showSignupToast(name+' 的试炼配装未能确认保存，已恢复原显示。'+message);
+  }finally{
+    memberTrialSaving.delete(person);
+    if(state.guild===guild && state.binId===bin && currentMemberLoadoutSuffix()==='GuildTrial')refreshMemberLoadoutRow(person);
+  }
 }
 function updateSelectedLoadoutSuffix(suffix) {
   state.selectedLoadoutSuffix=String(suffix || 'Milking');
@@ -9163,7 +9245,8 @@ function renderTableHeader() {
   for (let s = 0; s < 10; s++) {
     html += '<th class="skill-col" title="'+skillLabel(s)+'">'+svgIcon(SKILL_KEYS[s],20,20)+'</th>';
   }
-  html += '<th class="loadout-col"><span class="loadout-col-title">'+t('loadoutCol')+'</span>'+renderLoadoutSelectHtml()+'</th>';
+  const editTrial=currentMemberLoadoutSuffix()==='GuildTrial' && state.isShared && isGuildLeader();
+  html += '<th class="loadout-col"><span class="loadout-col-title">'+t('loadoutCol')+(editTrial?' · '+t('trialAutoSave'):'')+'</span>'+renderLoadoutSelectHtml()+'</th>';
   html += '<th class="equip-col">'+t('gearBelt')+'</th><th class="equip-col">'+t('gearStones')+'</th>';
   for (let i = 0; i < EQUIP_TYPES.length; i++) {
     html += '<th class="equip-col">'+equipShortLabel(i)+'</th>';
@@ -10682,7 +10765,11 @@ function tryImportFromHash() {
 
 // === Data Persistence ===
 function getStorageKey() { return 'mwi_trial_'+(state.guild||'default'); }
-// 只负责本地持久化。云端同步不再自动触发，由用户点顶栏"上传"按钮 → uploadToServerAuto()（按通道自动分发）统一提交。
+// 单项提交成功后只更新本地缓存，不改变其他待上传编辑的状态。
+function persistGuildWebData() {
+  try { localStorage.setItem(getStorageKey(),JSON.stringify({guild:state.guild,members:state.members,trials:state.trials,plan:state.plan,profs:state.profs})); } catch(_) {}
+}
+// 普通编辑仅持久化并显示待上传标记。
 function saveData() {
   const fixedLife = refreshLockedLifeResults();
   const data = JSON.stringify({ guild:state.guild, members:state.members, trials:state.trials, plan:(state.plan || null), profs:(state.profs || null) });
@@ -11359,7 +11446,7 @@ async function uploadToServerCos(scope,candidate) {
     if(candidate)state.plan=candidate;
     if (isGuildLeader() && (await guildWebAdminCalls(state,'all')).length) markDirty();
     else clearDirty();
-    try { localStorage.setItem(getStorageKey(),JSON.stringify({guild:state.guild,members:state.members,trials:state.trials,plan:state.plan,profs:state.profs})); } catch(_) {}
+    persistGuildWebData();
     if (result.skippedMembers?.length) alert('已上传；以下角色不在当前公会名单内，未写入：'+result.skippedMembers.join('、'));
     showUploadSuccessModal(t('uploadOk'));
     return true;
