@@ -1170,6 +1170,8 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
   #trial-review-dialog .tr-table{max-height:62vh;overflow:auto;border:1px solid var(--border);border-radius:6px}
   #trial-review-dialog :is(td,th){padding:7px 10px;white-space:nowrap;text-align:left;border-bottom:1px solid var(--border)}
   #trial-review-dialog th{position:sticky;top:0;background:var(--table-header)}
+  #trial-review-dialog .trial-stones summary{cursor:pointer;color:var(--primary)}
+  #trial-review-dialog .trial-stones div{white-space:normal;min-width:190px;max-width:310px;line-height:1.5;padding-top:4px}
   </style>
   <div id="smart-draft-note" hidden style="margin:4px 0;color:var(--primary);font-size:12px"><span></span>　<button class="btn btn-sm" id="auto-trial-result" type="button" hidden>查看成绩</button> <button class="btn btn-sm" id="trial-review" type="button" hidden>核对明细</button> <button class="btn btn-sm" id="smart-draft-cancel" type="button">撤销初排</button></div>
   <!-- 第二行：战斗试炼1（图标单选下拉 + 出战职业多选下拉） -->
@@ -12507,6 +12509,7 @@ function receiveTrialPicks(snapshot,people,picks,T){
       throw Error(name+' 的群体治疗术触发条件无效。');
     const battleLoadout=trialPublishedLoadout(roster.get(name),data,load,skills,aura,healTrigger,levels);
     assigned.set(name,{side,prof,loadoutId:load.virtual?null:id,virtual:!!load.virtual,loadoutName:load.name,skills:skills.slice(),aura,healTrigger,battleLoadout,locked:p.locked===true,
+      beltReview:trialBeltReview(load),
       totalDamage:Number.isFinite(p.totalDamage)&&p.totalDamage>=0?p.totalDamage:null,
       estimated,auraLevel:levels.get(aura)||0,observedAt:data.observedAt});
   }
@@ -12684,6 +12687,24 @@ function attachHealNotice(dialog,final){
     }
   };
 }
+// 记录本轮实际模拟的腰带与词条摘要，核对结果时不重新读取可能已经变更的仓库。
+function trialBeltReview(load){
+  const belt=load.equipment?.belt;
+  const stones=load.slottedTalismans;
+  if(!belt)return {label:load.virtual?'仓库无可用腰带':Array.isArray(stones)?'未配腰带':'未上报腰带',lines:[]};
+  const label=memberBelt({iconId:belt.itemHrid.slice(7),enhance:belt.enhancementLevel});
+  return {label:label.name+' +'+label.level+' · '+(Array.isArray(stones)?stones.length+'/'+label.capacity+' 槽':'符石未上报'),
+    lines:(stones||[]).map(talismanSummary)};
+}
+function trialBeltReviewCell(row){
+  const info=row.beltReview;
+  if(!info)return '<td>—</td>';
+  const title=escHtml(String(info.label));
+  const lines=Array.isArray(info.lines)?info.lines:[];
+  if(!lines.length)return '<td>'+title+'</td>';
+  return '<td><details class="trial-stones"><summary>'+title+'</summary>'+
+    lines.map(s=>'<div>'+escHtml(String(s))+'</div>').join('')+'</details></td>';
+}
 function showTrialReview(cache=null){
   const final=cache?cache.final:trialFinalDraft();
   if(!final)return;
@@ -12701,14 +12722,14 @@ function showTrialReview(cache=null){
     (final.excluded.length?'<p>'+(cache?'本轮排除':'清空战斗分配')+'　'+escHtml(text(final.excluded))+'</p>':'')+
     (final.untested.length?'<p>保留原分配，未参与模拟　'+escHtml(text(final.untested))+'</p>':'')+
     (final.entries.some(r=>r.healTrigger!=null)?'<p>群体治疗术按存活队员合计缺血点数触发。'+(cache?'缓存仅供核对。':'触发条件随个人配装发布，仍需在游戏内应用。')+' <button type="button" data-copy-heals class="btn btn-sm">复制群疗通知</button></p>':'')+
-    '<div class="tr-table"><table><thead><tr><th>成员</th><th>试炼</th><th>本期职业</th>'+damageHeader+'<th>配装</th><th>个人光环</th><th>特殊槽 / 技能 1–4</th></tr></thead><tbody>'+
+    '<div class="tr-table"><table><thead><tr><th>成员</th><th>试炼</th><th>本期职业</th>'+damageHeader+'<th>腰带 / 符石</th><th>配装</th><th>个人光环</th><th>特殊槽 / 技能 1–4</th></tr></thead><tbody>'+
     final.entries.map(r=>{
       const skills=(cache?r.skills:trialAssignedSkills(r,final)).slice();
       if(r.aura)skills[0]=r.aura;
       const old=r.oldIcons[0];
       const boss=(old!==undefined&&old!==r.icon?names[old]+' → ':'')+names[r.icon];
       return '<tr>'+[r.name,boss,(r.before!==r.prof?(r.before||'未选')+' → ':'')+r.prof].map(td).join('')+
-        (damageHeader?trialDamageCell(r.totalDamage):'')+
+        (damageHeader?trialDamageCell(r.totalDamage):'')+trialBeltReviewCell(r)+
         [(r.virtual?'虚拟配装（本人仓库）':(r.loadoutName||'')+' #'+r.loadoutId)+
           (r.battleLoadout?(r.battleLoadout.loadoutId?' · 引用 ID':' · 完整配装'):''),
           label(r.aura),skills.map(k=>r.estimated?.[k]?label(k)+'（估算 Lv.'+r.estimated[k].level+'）':label(k)).join(' / ')+(r.personal?'（个人）':'')+(r.healTrigger!=null?'　群疗触发 ≥ '+r.healTrigger+' 点缺血':'')].map(td).join('')+'</tr>';
@@ -13685,7 +13706,65 @@ function trialReferenceGear(needed) {
   }
   return groups;
 }
-function trialVirtualGear(snapshot,prof,refs,id) {
+// 备选职业的腰带独立从本人库存选择。腰带通用，参考成员的腰带和符石不参与投票。
+function trialVirtualBelt(stock){
+  const rank=item=>{
+    const key=item.itemHrid.slice(7);
+    return MEMBER_BELTS[key]?.[2]||0;
+  };
+  return [...stock.values()].filter(item=>rank(item)>0).sort((a,b)=>
+    rank(b)-rank(a)||b.enhancementLevel-a.enhancementLevel||
+    Number(b.itemHrid.endsWith('_refined'))-Number(a.itemHrid.endsWith('_refined')))[0];
+}
+function trialVirtualStones(snapshot,belt,type,trialId){
+  const capacity=belt && MEMBER_BELTS[belt.itemHrid.slice(7)]?.[2];
+  if(!capacity)return undefined;
+  const valid=s=>s?.talismanTypeHrid==='/talisman_types/combat' && Array.isArray(s.modifiers) && s.modifiers.length &&
+    s.modifiers.every(m=>typeof m?.hrid==='string' && m.hrid.startsWith('/talisman_modifiers/') &&
+      Object.hasOwn(MEMBER_STONE_MODS,m.hrid.slice('/talisman_modifiers/'.length)) &&
+      Number.isInteger(m.grade)&&m.grade>=1&&m.grade<=6);
+  // 优先沿用本人的同类武器预设、指定试炼配装和当前镶嵌。真实配装不调用这里的补位逻辑。
+  const sets=[];
+  const add=(stones,priority)=>{
+    if(Array.isArray(stones))sets.push({stones:stones.filter(valid),priority});
+  };
+  for(const row of snapshot.loadouts||[]){
+    if(!row||row.virtual||row.actionTypeHrid&&row.actionTypeHrid!=='/action_types/combat'||
+      row.characterId!=null&&String(row.characterId)!==String(snapshot.characterId))continue;
+    const same=trialWeapons.get(row.equipment?.weapon?.itemHrid)?.type===type;
+    add(row.slottedTalismans,same?3:row.id===trialId?2:0);
+  }
+  add(snapshot.slottedTalismans,1);
+  sets.sort((a,b)=>b.priority-a.priority||b.stones.length-a.stones.length);
+  const slots=new Map(),used=new Set();
+  function put(stone,slot){
+    if(slots.size===capacity||stone.id&&used.has(stone.id))return;
+    if(!Number.isInteger(slot)||slot<1||slot>capacity||slots.has(slot)){
+      slot=1;while(slots.has(slot))slot++;
+    }
+    if(stone.id)used.add(stone.id);
+    slots.set(slot,{...stone,slotIndex:slot});
+  }
+  if(Array.isArray(snapshot.talismans)){
+    // 完整库存是数量依据。旧槽位没有实例 ID 时，按有效词条和等级逐枚匹配，不重复使用。
+    const pool=snapshot.talismans.filter(valid);
+    const signature=s=>JSON.stringify(s.modifiers.map(m=>[m.hrid,m.grade]).sort());
+    for(const {stones} of sets)for(const stone of stones){
+      if(slots.size===capacity)break;
+      const i=pool.findIndex(x=>stone.id&&x.id?stone.id===x.id:signature(stone)===signature(x));
+      if(i>=0)put(pool.splice(i,1)[0],stone.slotIndex);
+    }
+    const grades=s=>s.modifiers.reduce((n,m)=>n+m.grade,0);
+    for(const stone of pool.sort((a,b)=>grades(b)-grades(a)))put(stone,stone.slotIndex);
+  }else{
+    // 老快照可能在多套预设中反复列出同一枚符石。无完整库存时只沿用一套已确认的组合。
+    if(!sets.length)return undefined;
+    const best=sets.sort((a,b)=>Math.min(capacity,b.stones.length)-Math.min(capacity,a.stones.length))[0];
+    for(const stone of best.stones)put(stone,stone.slotIndex);
+  }
+  return [...slots.values()].sort((a,b)=>a.slotIndex-b.slotIndex);
+}
+function trialVirtualGear(snapshot,prof,refs,id,trialId) {
   const type=trialRoleType(prof);
   if(!type || !refs.length)return {issue:'缺少同名职业的实装参考'};
   const stock=new Map();
@@ -13698,6 +13777,7 @@ function trialVirtualGear(snapshot,prof,refs,id) {
   }
   const votes=new Map();
   for(const {equipment} of refs)for(const [slot,{itemHrid}] of Object.entries(equipment)){
+    if(slot==='belt')continue;
     if(!votes.has(slot))votes.set(slot,new Map());
     const counts=votes.get(slot);
     counts.set(itemHrid,(counts.get(itemHrid)||0)+1);
@@ -13726,10 +13806,11 @@ function trialVirtualGear(snapshot,prof,refs,id) {
   const twoHand=['tank','bow'].includes(trialWeapons.get(weapon)?.type) ||
     /\/(?:gobo_(?:boomstick|slasher|smasher|stabber)|taurus_slasher(?:_refined)?|werewolf_slasher)$/.test(weapon);
   if(twoHand)delete equipment.off_hand;
+  const belt=trialVirtualBelt(stock);
+  if(belt)equipment.belt=belt;
+  const slottedTalismans=trialVirtualStones(snapshot,belt,type,trialId);
   const missing=[...votes.keys()].filter(k=>!equipment[k]&&!(k==='off_hand'&&twoHand));
-  const wornBelt=equipment.belt && snapshot.items.some(item=>item.itemLocationHrid==='/item_locations/belt' &&
-    item.itemHrid===equipment.belt.itemHrid && item.enhancementLevel===equipment.belt.enhancementLevel);
-  const preset=trialCombatPreset({id,name:'虚拟配装 · '+prof,equipment,slottedTalismans:wornBelt?snapshot.slottedTalismans:undefined});
+  const preset=trialCombatPreset({id,name:'虚拟配装 · '+prof,equipment,slottedTalismans});
   return {load:{...preset,virtual:true,missing,referenceCount:refs.length}};
 }
 
@@ -13828,7 +13909,7 @@ function trialExportPeople(snapshot) {
       for(const [index,prof] of professions.entries()){
         if(prof===current)continue;
         const refs=(references.get(trialProfKey(prof))||[]).filter(r=>r.member!==member);
-        const {load,issue}=trialVirtualGear(snapshot,prof,refs,-1-index);
+        const {load,issue}=trialVirtualGear(snapshot,prof,refs,-1-index,trialId);
         if(load)choices.loadouts.push(load);
         choices.roles.push({prof,type:trialRoleType(prof),virtual:true,ids:load?[load.id]:[],issue});
       }
@@ -14142,6 +14223,7 @@ function saveAutoBattle(key,report,final){
   const entries=final.entries.map(r=>({
     name:r.name,side:r.side,icon:r.icon,oldIcons:r.oldIcons,before:r.before,prof:r.prof,
     virtual:r.virtual,loadoutName:r.loadoutName,loadoutId:r.loadoutId,aura:r.aura,
+    beltReview:r.beltReview,
     skills:trialAssignedSkills(r,final),personal:!!r.personal,estimated:r.estimated,healTrigger:r.healTrigger,totalDamage:r.totalDamage
   }));
   const record={savedAt:Date.now(),report,final:{entries,reserves,excluded,untested}};
