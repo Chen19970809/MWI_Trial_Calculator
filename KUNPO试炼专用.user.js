@@ -1376,6 +1376,7 @@ const prompt = (message, value) => window.prompt(feedbackZh(message), value);
             return;
         }
         if (!obj?.type) return;
+        scheduleBattleRecheck(obj);
 
         if (obj.type === 'init_client_data') {
             plannerClientData = { itemDetailMap: obj.itemDetailMap, abilityDetailMap: obj.abilityDetailMap, combatMonsterDetailMap: obj.combatMonsterDetailMap, talismanIconDetailMap: obj.talismanIconDetailMap };
@@ -3330,14 +3331,14 @@ async function uploadLoadoutsToServer() {
     }
 
     // 试炼配装与柆雨快照使用相同的游戏配装 ID。预览只读实时游戏状态。
-    function trialCombatLoadouts(ownerId) {
-        const gs = getGameState();
+    function trialCombatLoadouts(ownerId, gs = getGameState(), allowUniversal = false) {
         if (!gs || String(gs.character?.id) !== String(ownerId)) return { gs: null, rows: [] };
         const source = plannerMap(gs, 'characterLoadoutDict', 'characterLoadoutMap');
         const unique = new Map();
         for (const {key, row} of plannerRows(source)) {
-            if (row?.actionTypeHrid !== '/action_types/combat') continue;
-            if (row.characterId != null && String(row.characterId) !== String(ownerId)) continue;
+            if (row?.actionTypeHrid !== '/action_types/combat' && !(allowUniversal && row?.actionTypeHrid === '')) continue;
+            const characterId = row.characterId ?? row.characterID;
+            if (characterId != null && String(characterId) !== String(ownerId)) continue;
             const id = plannerInteger(row.id ?? (Array.isArray(source) ? null : key), 1);
             if (id && !unique.has(id)) unique.set(id, {id, row});
         }
@@ -3673,6 +3674,19 @@ async function uploadLoadoutsToServer() {
             node(panel,'kt-heading',label);
             return node(panel,'kt-grid');
         }
+        const signup = data.signup;
+        const changes = signup?.changes || [];
+        function mark(tile, group, slot) {
+            if (changes.some(c => c.group === group && c.slot === slot)) tile.classList.add('kb-different');
+        }
+        if (signup) {
+            const header = node(panel,'kb-signup');
+            const selected = node(header,'kb-selected','已报名 · ' + signup.trial + (signup.name ? ' · ' + signup.name : ''));
+            mark(selected,'trial',0);
+            if (signup.notes.length) node(header,'kb-caption','待核对');
+            else if (!changes.length) node(header,'kb-match','配装一致');
+            for (const note of signup.notes) node(panel,'kb-caption',note);
+        }
         const equip=group('装备');
         const positions=['back','head','trinket','','neck','main_hand','body','off_hand','','earrings',
             'hands','legs','pouch','','ring','','feet','belt','','charm'];
@@ -3681,6 +3695,7 @@ async function uploadLoadoutsToServer() {
             const item=data.gear[slot];
             const tile=node(equip,'kt-cell'+(item?.missing?' kt-missing':''));
             tile.style.gridArea=(Math.floor(i/5)+1)+' / '+(i%5+1);
+            mark(tile,'gear',slot);
             if(!item)return;
             if (data.battle) {
                 tile.setAttribute('aria-label', item.name + (item.missing ? '（缺少）' : ''));
@@ -3694,8 +3709,9 @@ async function uploadLoadoutsToServer() {
         if(data.runes.length) {
             const stones=group('符石');
             if (data.runes.length > 5) stones.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';
-            for (const t of data.runes) {
+            for (const [i,t] of data.runes.entries()) {
                 const tile=node(stones,'kt-cell');
+                mark(tile,'runes',i);
                 if (!t || t.unreported || t.unchecked) {
                     node(tile,'kt-empty', !t ? '空槽' : t.unreported ? '未上报' : '待核对');
                     continue;
@@ -3720,15 +3736,17 @@ async function uploadLoadoutsToServer() {
             if (t?.text) node(panel, 'kt-stone-note' + (t.missing ? ' kt-missing-text' : ''), t.text);
         }
         const skills=group('技能');
-        for(const a of data.slots) {
+        for(const [i,a] of data.slots.entries()) {
             const wrap=node(skills,'kt-skill');
             const cell=node(wrap,'kt-cell');
+            mark(cell,'skills',i);
             if(!a)continue;
             cell.appendChild(sprite('abilities',a.hrid));
             if(a.level!=null) node(cell,'kt-skill-level','Lv.'+a.level);
             if (data.battle) {
                 if (a.missing) cell.classList.add('kt-missing');
                 const rule = node(wrap,'kb-rule');
+                mark(rule,'rules',i);
                 const title = document.createElement('b');
                 title.textContent = combatAbilityName(a.hrid.split('/').pop());
                 rule.appendChild(title);
@@ -4298,6 +4316,7 @@ async function uploadLoadoutsToServer() {
             const type = stone.talismanTypeHrid === '/talisman_types/skilling' ? '生活' : '战斗';
             const mods = talismanModifiers(stone).map(m => label(m.hrid) + ' G' + m.grade);
             runes[index - 1] = {
+                key:stone.talismanTypeHrid ? signature(stone) : null,
                 iconHrid:match?.iconHrid || (type === '生活' ? 'skilling' : 'combat'),
                 instance:match ? id : null, groupNumber:match?.groupNumber, modifiers:mods,
                 missing:!!available && !match, unchecked:!available,
@@ -4361,13 +4380,101 @@ async function uploadLoadoutsToServer() {
             const status = [!level && '未学习', simulated && simulated !== level && '模拟 Lv.' + simulated].filter(Boolean).join('\n');
             // 原生预设有独立触发器时，未列技能按其保存语义为无条件。完整排刀缺键始终用游戏默认。
             const rules = plannerLookup(triggers, hrid) ?? (useLocal ? [] : undefined);
-            const defaults = rules === undefined && plannerLookup(catalog, hrid)?.defaultCombatTriggers;
+            // 展示保留“游戏默认”，核对时展开本技能的默认条件。显式 [] 仍按无条件处理。
+            const defaults = rules === undefined ? plannerLookup(catalog, hrid)?.defaultCombatTriggers : undefined;
             const text = battleRuleText(rules, label) + (defaults?.length ? '\n' + battleRuleText(defaults, label) : '');
-            return {hrid, level:level || null, status, missing:!level, text};
+            return {hrid, level:level || null, status, missing:!level, text, ruleKey:battleRuleKey(rules ?? defaults)};
         });
         const runes = saved ? saved.runes : battleStones(gs, null, source, label);
         return {battle:true, gear, slots, runes, runeIcons:runes.length ? plannerReference(gs,'talismanIconDetailMap') : null,
             warning:!inventory ? '装备库存未就绪' : warnings.length ? '缺少装备 · ' + warnings.join('、') : ''};
+    }
+    // 只核对本角色本周已提交的报名。正式服每周五 UTC 00:00 重置。
+    function currentBattleSignup(gs) {
+        const owner = String(gs?.character?.id || '');
+        if (!owner || owner !== String(state.character?.id)) return null;
+        for (const source of [gs.guildCharacterDict, gs.guildCharacterMap]) {
+            for (const {key, row} of plannerRows(source)) {
+                if (!row || String(row.characterID ?? row.characterId ?? (Array.isArray(source) ? null : key)) !== owner) continue;
+                const trial = String(row.signedUpCombatTrialHrid || '').trim();
+                if (!trial) return null;
+                if (row.signupWeekStartAt !== undefined) {
+                    const time = new Date(row.signupWeekStartAt).getTime();
+                    const week = ms => Math.floor((ms - Date.UTC(1970, 0, 2)) / (7 * 86400000));
+                    if (!row.signupWeekStartAt || week(time) !== week(Date.now())) return null;
+                }
+                return {slug:trial.split('/').pop(), id:plannerInteger(row.signedUpCombatLoadoutID ?? row.signedUpCombatLoadoutId)};
+            }
+        }
+        return null;
+    }
+    function battleRuleKey(rules) {
+        if (!Array.isArray(rules)) return null; // 未读到默认条件时不能当作无条件。
+        return JSON.stringify(rules.map(r => [r.dependencyHrid, r.conditionHrid, r.comparatorHrid,
+            /\/is_(?:in)?active$/.test(r.comparatorHrid) ? null : String(r.value)]).sort());
+    }
+    // 按实际效果比对，不以配装名称、符石物理 ID 或模拟技能等级判断。
+    function compareBattleSignup(gs, signup, mask, planned, preset) {
+        const {id, slug} = signup;
+        const result = {trial:battleTrialName(slug), name:'', changes:[], notes:[]};
+        const change = (group, slot) => result.changes.push({group, slot});
+        const trials = maskToSlugs(mask);
+        if (trials.length && !trials.includes(slug)) change('trial', 0);
+        if (!id) {
+            result.notes.push(id === 0 ? '报名时未选择配装，无法核对' : '未读取到报名配装编号');
+            return result;
+        }
+        // 游戏报名允许使用通用预设，排刀的 ID 引用仍然只允许战斗预设。
+        const {rows} = trialCombatLoadouts(gs.character.id, gs, true);
+        const row = rows.find(entry => entry.id === id)?.row;
+        if (!row) {
+            result.notes.push('报名配装 #' + id + ' 不存在或已删除');
+            return result;
+        }
+        result.name = String(row.name || '').trim() || '#' + id;
+        if (row.name && rows.some(entry => entry.id !== id && entry.row.name === row.name)) result.name += ' #' + id;
+        const actual = row === preset ? planned : battlePreviewData(gs, row, row);
+        for (const slot of new Set([...Object.keys(actual.gear), ...Object.keys(planned.gear)])) {
+            const a = actual.gear[slot], b = planned.gear[slot];
+            if (a?.hrid !== b?.hrid || a?.plus !== b?.plus) change('gear', slot);
+        }
+        if (planned.runes.some(t => t?.unreported)) result.notes.push('排刀符石未上报，未核对符石');
+        else if (actual.runes.some(t => t?.unreported)) result.notes.push('报名配装缺少符石记录，未核对符石');
+        else {
+            for (let i = 0; i < Math.max(actual.runes.length, planned.runes.length); i++) {
+                const a = actual.runes[i], b = planned.runes[i];
+                if ((a && !a.key) || (b && !b.key)) {
+                    result.notes.push('符石槽 ' + (i+1) + ' 未找到对应实体，无法核对');
+                } else if (a?.key !== b?.key) {
+                    change('runes', i);
+                }
+            }
+        }
+        if (row.actionTypeHrid === '' && !actual.slots.some(Boolean)) {
+            result.notes.push('通用配装未指定战斗技能，未核对技能');
+            return result;
+        }
+        planned.slots.forEach((b, i) => {
+            if (actual.slots[i]?.hrid !== b?.hrid) change('skills', i);
+            // 换位时按技能本身核对触发条件。
+            const same = b && actual.slots.find(s => s?.hrid === b.hrid);
+            if (same && same.ruleKey !== b.ruleKey) change('rules', i);
+        });
+        return result;
+    }
+    let battleSignupTimer = 0;
+    function scheduleBattleRecheck(message) {
+        if (!battleWindow || !assignmentState.doc?.battleLoadout) return;
+        if (message.type === 'guild_trial_signup_updated') {
+            if (String(message.characterId ?? message.characterID) !== String(state.character?.id)) return;
+        } else if (!['loadouts_updated','talismans_updated','combat_triggers_updated','all_combat_triggers_updated',
+            'abilities_updated','items_updated','init_character_data'].includes(message.type)) return;
+        // 游戏先将消息写入自己的状态，再从当前预设核对；不发请求、不保留报名副本。
+        if (battleSignupTimer) return;
+        battleSignupTimer = setTimeout(() => {
+            battleSignupTimer = 0;
+            if (battleWindow && assignmentState.doc) renderAssignmentUi();
+        }, 120);
     }
     function battlePreviewStyle() {
         return trialGridStyle('#kunpo-battle-loadout') + [
@@ -4392,6 +4499,11 @@ async function uploadLoadoutsToServer() {
             '#kunpo-battle-loadout .kt-skill{min-width:0}',
             '#kunpo-battle-loadout .kb-rule{margin-top:4px;background:#191b26;border:1px solid #353b54;border-radius:4px;padding:4px 1px;font:10px/1.45 system-ui;text-align:center;white-space:pre-wrap}',
             '#kunpo-battle-loadout .kb-rule b{display:block;font-size:10px;letter-spacing:-.25px;color:#adb8d4;margin-bottom:2px}',
+            '#kunpo-battle-loadout .kb-signup{display:flex;align-items:center;gap:8px;border-bottom:1px solid #41495e;padding-bottom:6px;font-weight:600}',
+            '#kunpo-battle-loadout .kb-selected{flex:1;min-width:0;color:#c7dbff}',
+            '#kunpo-battle-loadout .kb-match{color:#80e8bb}',
+            '#kunpo-battle-loadout .kb-different{outline:2px solid #ffea00;outline-offset:-1px}',
+            '#kunpo-battle-loadout .kb-selected.kb-different{border-radius:4px;padding:3px 6px}',
             '#kunpo-battle-loadout .kb-bad{color:#ffada5}',
             '#kunpo-battle-loadout .kb-caption{font-size:10px;margin-top:4px;color:#c2cfe9}',
             '#kunpo-battle-loadout .kb-warning{font-size:11px;margin-top:5px;color:#ffada5}',
@@ -4405,6 +4517,8 @@ async function uploadLoadoutsToServer() {
         return innerWidth < 760 || (innerWidth < 1100 && innerHeight < 600 && navigator.maxTouchPoints > 0);
     }
     function closeBattlePreview() {
+        clearTimeout(battleSignupTimer);
+        battleSignupTimer = 0;
         window.removeEventListener('resize', switchBattleMode);
         battleWindow?.destroy();
         battleWindow = null;
@@ -4418,6 +4532,9 @@ async function uploadLoadoutsToServer() {
         // 以生活、战斗卡片的公共容器为准，至少跨过卡片所在行。保留游戏原节点的父子关系。
         const tab = anchor.closest('[role="tabpanel"],[class*="TabPanel_tabPanel"]');
         const cards = Array.from((tab || document).querySelectorAll(TRIAL_CARD_SELECTOR)).filter(c => c.getClientRects().length);
+        // 分栏后中间正文会变窄，重新核对报名时沿用原容器，避免左栏反复嵌套。
+        const mounted = battleWindow?.host;
+        if (mounted?.isConnected && mounted.contains(anchor) && cards.every(c => mounted.contains(c))) return mounted;
         let host = anchor.parentElement;
         if (host && host !== tab) host = host.parentElement;
         while (host && host !== tab && !cards.every(c => host.contains(c))) host = host.parentElement;
@@ -4438,7 +4555,7 @@ async function uploadLoadoutsToServer() {
         function update(data) {
             // 左栏跨过原有正文各行，长触发条件也随页面滚动。
             win.style.gridRow = '1 / span ' + Math.max(1, host.children.length - 1);
-            const signature = JSON.stringify([assignmentState.forceShowExpired, data.gear, data.slots, data.runes, data.warning]);
+            const signature = JSON.stringify([assignmentState.forceShowExpired, data.gear, data.slots, data.runes, data.warning, data.signup]);
             if (signature === last && win.firstChild) return;
             last = signature;
             win.setAttribute('aria-label', assignmentState.forceShowExpired ? '战斗配装（已过期）' : '战斗配装（只读）');
@@ -4572,7 +4689,7 @@ async function uploadLoadoutsToServer() {
         down.onclick = () => { content.scrollTop += content.clientHeight * .8; };
         window.addEventListener('resize', layout);
         function update(next) {
-            const signature = JSON.stringify([assignmentState.forceShowExpired, next.gear, next.slots, next.runes, next.warning]);
+            const signature = JSON.stringify([assignmentState.forceShowExpired, next.gear, next.slots, next.runes, next.warning, next.signup]);
             if (last !== signature) {
                 last = signature;
                 trialPreview(content, next);
@@ -4614,26 +4731,36 @@ async function uploadLoadoutsToServer() {
             }
             return me;
         }
+        const gs = getGameState();
+        if (String(gs?.character?.id) !== String(ownerId)) return me;
+        let preset = null;
         try {
             if (source.equipment && Array.isArray(source.abilities)) {
-                const gs = getGameState();
-                if (String(gs?.character?.id) !== String(ownerId)) return me;
                 me.battle = battlePreviewData(gs, source, null);
                 me.loadoutText = expired ? '战斗排刀已过期 · 配装仅供查看' : '本期战斗配装 · 按排刀手动穿戴';
             } else {
                 const id = source.loadoutId;
                 if (!Number.isSafeInteger(id) || id <= 0) throw new Error('无效配装');
-                const {gs, rows} = trialCombatLoadouts(ownerId);
+                const {rows} = trialCombatLoadouts(ownerId, gs);
                 const row = rows.find(item => item.id === id)?.row;
                 if (!row) {
                     me.loadoutText = '战斗配装 #' + id + ' 不存在或已删除';
                     return me;
                 }
+                preset = row;
                 me.battle = battlePreviewData(gs, row, row);
                 me.loadoutText = prefix + String(row.name || '').trim() + ' #' + id;
             }
         } catch (_) {
             me.loadoutText = '本期战斗配装暂时无法读取，请核对游戏数据';
+            return me;
+        }
+        const signup = currentBattleSignup(gs);
+        if (signup) {
+            try { me.battle.signup = compareBattleSignup(gs, signup, entry[1], me.battle, preset); }
+            catch {
+                me.battle.signup = {trial:battleTrialName(signup.slug), changes:[], notes:['报名配装暂时无法读取']};
+            }
         }
         return me;
     }
@@ -4733,7 +4860,7 @@ async function uploadLoadoutsToServer() {
         }
         const currentCards = [...document.querySelectorAll(TRIAL_CARD_SELECTOR)];
         const me = memberEntry(expired);
-        const inputs = assignmentInputsUnchanged(currentCards, expired, [me?.loadoutText, me?.battle?.gear, me?.battle?.slots, me?.battle?.runes, me?.battle?.warning]);
+        const inputs = assignmentInputsUnchanged(currentCards, expired, [me?.loadoutText, me?.battle?.gear, me?.battle?.slots, me?.battle?.runes, me?.battle?.warning, me?.battle?.signup]);
         if (inputs.unchanged && !opts?.manual) {
             if (announce) announceAssignment(assignmentRenderCache.message, true);
             return;
