@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         [银河奶牛]生产制作计算器-预设版
-// @version      0.2.7
+// @version      0.2.8
 // @namespace    http://tampermonkey.net/
 // @description  银河奶牛计算器，自动计算需求缺口，一键跳转到制作、购买。Calculator for MilkyWayIdle，Automatically calculate supply-demand gaps and navigate to production or purchasing with a single click.
 // @author       RERoger、MonsterFC
@@ -5100,14 +5100,16 @@
         // 特殊规则命中后即结束；没有宝箱也不回退到市场或制作。
         static navigateShortageItem(item, onNavigate = null) {
             clearTimeout(this.shortageNavTimer);
-            // 制作模式下符文不跳转，也不回退到市场。
-            if (this.houseAcquisitionMode === 'craft' && /^\/items\/[a-z0-9_]+_rune$/.test(item.itemHrid)) return false;
             if (onNavigate) return onNavigate();
             if (item.navigationKind === 'inherit' || item.navigationKind === 'missing-chest') return false;
             if (item.navigationKind === 'pending-chest') return this.addPendingChestOpenTarget(item.itemHrid, item.sourceItemHrid);
             if (item.navigationKind === 'downgrade') return this.gotoDowngradeEnhancing(item.navigationItem);
             if (this.getTokenChestPair(item.itemHrid)) return this.gotoTokenChestInventory(item.itemHrid);
             if (this.houseAcquisitionMode === 'buy') return this.TryGotoMarketplaceByRequiredItem(item);
+            const shopHrid = this.dungeonShopItemHrid(item.itemHrid);
+            if (shopHrid) return this.gotoDungeonShop(shopHrid, item.shortageCount);
+            // 平衡符文、无限符文等地下城商品按商店处理，其他符文仍不跳转。
+            if (/^\/items\/[a-z0-9_]+_rune$/.test(item.itemHrid)) return false;
             if (item.itemHrid === '/items/explorers_compass') return this.gotoLabyrinthShop();
             if (item.itemHrid === '/items/dragon_hide') return this.gotoDragonPlanet();
             return this.TryGotoActionDetailByRequiredItem(item);
@@ -5241,6 +5243,76 @@
             });
             return true;
         }
+        static findPanelComponent(element, method) {
+            if (!element) return null;
+            const key = Reflect.ownKeys(element).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
+            for (let fiber = key && element[key]; fiber; fiber = fiber.return) {
+                if (typeof fiber.stateNode?.[method] === 'function') return fiber.stateNode;
+            }
+            return null;
+        }
+        // 以游戏商店目录为准。精华仍走原跳转，商品 ID 与产物 ID 允许不同。
+        static dungeonShopItemHrid(itemHrid) {
+            if (!itemHrid?.startsWith('/items/') || itemHrid.endsWith('_essence')) return null;
+            const shop = MWI_Calculator.initClientData?.shopItemDetailMap;
+            if (!shop) return null;
+            for (const hrid in shop) {
+                const product = shop[hrid];
+                if (product?.category !== '/shop_categories/dungeon') continue;
+                if ((product.itemHrid || hrid.replace('/shop_items/', '/items/')) === itemHrid) return hrid;
+            }
+            return null;
+        }
+        static gotoDungeonShop(shopHrid, shortageCount) {
+            const game = MWI_Calculator.gameObject;
+            const quantity = Math.ceil(Number(shortageCount));
+            if (!Number.isSafeInteger(quantity) || quantity < 1 || typeof game?.handleChangeNavTarget !== 'function') return false;
+            const generation = this.characterGeneration;
+            const previousPage = game.state?.navTarget;
+            const deadline = Date.now() + 2500;
+            let arrived = false, switched = false, opened = false;
+            const retry = () => { this.shortageNavTimer = setTimeout(advance, 50); };
+            const advance = () => {
+                if (game !== MWI_Calculator.gameObject || generation !== this.characterGeneration
+                    || this.houseAcquisitionMode !== 'craft' || document.hidden || Date.now() > deadline) return;
+                const page = game.state?.navTarget;
+                if (page !== 'shop') {
+                    if (!arrived && page === previousPage) retry();
+                    return;
+                }
+                arrived = true;
+                const host = document.querySelector('[class*="ShopPanel_tabsComponentContainer"]');
+                if (!host) return retry();
+                // 商店内的选中项由页签组件自己维护，直接调用商店的切页回调只会清空搜索框。
+                const key = Object.keys(host).find(k => k.startsWith('__reactProps$'));
+                const data = key && host[key]?.children?.props?.tabsData;
+                const index = data?.findIndex(tab => tab.key === '/shop_categories/dungeon');
+                const tabs = [...host.querySelectorAll('[role="tab"]')];
+                const tab = index >= 0 ? tabs[index] : tabs.find(el => /^(地下城|Dungeons?)$/i.test(el.textContent.trim()));
+                if (!tab) return retry();
+                if (tab.getAttribute('aria-selected') !== 'true' && !tab.classList.contains('Mui-selected')) {
+                    if (opened) return;
+                    if (!switched) {
+                        switched = true;
+                        tab.click();
+                    }
+                    return retry();
+                }
+                const panel = this.findPanelComponent(host, 'handleCheckoutItem');
+                if (typeof panel?.handleShopItemQuantityChanged !== 'function') return retry();
+                // 仅调用商品卡片的开窗动作及数量变更逻辑。价格、代币校验和最终确认均由游戏处理。
+                if (!opened) {
+                    opened = true;
+                    panel.handleCheckoutItem(shopHrid);
+                }
+                if (panel.state?.shopItemHrid !== shopHrid) return retry();
+                panel.handleShopItemQuantityChanged({ target: { value: String(quantity) } });
+            };
+            this.marketAutoFillTarget = null;
+            game.handleChangeNavTarget('shop');
+            this.shortageNavTimer = setTimeout(advance, 0);
+            return true;
+        }
         // 探索家罗盘只打开迷宫商店，不点击商品或购买按钮。
         static gotoLabyrinthShop() {
             const game = MWI_Calculator.gameObject;
@@ -5282,15 +5354,6 @@
             const action = '/actions/combat/dragon_planet';
             const category = MWI_Calculator.initClientData?.actionDetailMap?.[action]?.category;
             if (!category || typeof game?.handleGoToAction !== 'function') return false;
-            const findComponent = (element, method) => {
-                if (!element) return null;
-                const key = Reflect.ownKeys(element).find(k => typeof k === 'string' && k.startsWith('__reactFiber$'));
-                if (!key) return null;
-                for (let fiber = element[key]; fiber; fiber = fiber.return) {
-                    if (typeof fiber.stateNode?.[method] === 'function') return fiber.stateNode;
-                }
-                return null;
-            };
             // 战斗中进入面板时默认停在交战页，先切到战斗区域，再等区域列表挂载。
             const characterID = this.activeCharacterID;
             const deadline = Date.now() + 2500;
@@ -5298,14 +5361,14 @@
             const selectZone = () => {
                 if (characterID !== this.activeCharacterID || game !== MWI_Calculator.gameObject || Date.now() > deadline) return;
                 const root = document.querySelector('[class*="CombatPanel_combatPanel__"]');
-                const panel = findComponent(root, 'handleTabChanged');
+                const panel = this.findPanelComponent(root, 'handleTabChanged');
                 if (panel && panel.state?.tabKey !== 'combat zones') {
                     if (!switchedTab) {
                         switchedTab = true;
                         panel.handleTabChanged('combat zones');
                     }
                 } else {
-                    const zones = findComponent(root?.querySelector('[class*="CombatZones_combatZones__"]'), 'actionTabChanged');
+                    const zones = this.findPanelComponent(root?.querySelector('[class*="CombatZones_combatZones__"]'), 'actionTabChanged');
                     if (zones) {
                         if (zones.state?.selectedActionDetail) zones.closeActionModal?.();
                         zones.actionTabChanged(category);
