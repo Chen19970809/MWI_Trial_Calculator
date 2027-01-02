@@ -1044,6 +1044,7 @@ table.member-table tbody tr:hover td.sticky-l.name-cell { background-color:var(-
     <button class="btn" id="btn-share" onclick="openShareDialog()">共享设置</button>
     <button class="btn" id="btn-import-backup" style="display:none" onclick="importBackupFile()" title="">📥 <span id="btn-import-backup-label">导入备份</span></button>
     <button class="btn" id="btn-import-json" onclick="importJson()">导入成员</button>
+    <button class="btn" id="btn-temp-gear" type="button" hidden></button>
     <button class="btn" id="btn-download-backup" style="display:none" onclick="downloadBackup()" title="">💾 <span id="btn-download-backup-label">下载备份</span></button>
     <button class="btn" id="btn-loading-timing" onclick="showLoadingTimingDialog()">加载耗时</button>
     <button class="btn" id="btn-data-size" onclick="showDataSizeDialog()">数据大小</button>
@@ -9209,6 +9210,7 @@ function renderTableHeader() {
   thead.innerHTML = html;
 }
 function renderAll() {
+  localTrialGear.sync();
   refreshLockedLifeResults();
   document.title = t('title');
   syncMemberViewTabs();
@@ -10470,10 +10472,11 @@ function importJson() {
       let membersData;
       try {
         membersData = JSON.parse(reader.result);
+        if(membersData?.schema===localTrialGear.schema)return localTrialGear.importFile(membersData);
         if(membersData?.schema===CLOUD_BACKUP_SCHEMA)return previewGuildBackup(membersData,file);
-        if(!Array.isArray(membersData))throw Error(backupText('请选择成员数组或新版全量备份。','Select a member array or a new cloud backup.'));
+        if(!Array.isArray(membersData))throw Error(backupText('请选择成员数组、临时战斗文件或新版全量备份。','Select a member array, temporary battle file or full cloud backup.'));
       } catch(e) {
-        alert('JSON parse error: ' + e.message);
+        alert('导入失败 · ' + e.message);
         return;
       }
       mergeImportedMembers(membersData);
@@ -12127,6 +12130,10 @@ async function init() {
   finally { finishLoadingTiming(loadingError || state.__cosErr); }
 }
 /* TRIAL DRAFT */
+let localTrialGear;
+function trialBattleSnapshot(person){
+  return plannerLoadoutSnapshot(person) || localTrialGear.get(person);
+}
 // 本轮预排只覆盖展示、手动编辑、导出和排刀快照。成员默认职业和生活安排保持原值。
 let smartBattleDraft = null;
 function smartBattleActive() {
@@ -12167,7 +12174,7 @@ function smartBattleBanner() {
   document.getElementById('smart-draft-cancel').textContent=final?(final.published?'退出排刀预览':'撤销回传'):'撤销初排';
   el.querySelector('span').textContent = (final?(final.published?'已发布排刀':'模拟回传 · 待确认'):'本轮初排')+' · 左 ' + counts[0] + ' 人 / 右 ' + counts[1] + ' 人 · 换职 ' + changed + ' 人'+
     (reserves?' · 候补 '+reserves+' 人':'')+
-    (final?' · '+final.entries.length+' 套实装 · 排除 '+final.excluded.length+' 人'+(final.untested.length?' · 未模拟 '+final.untested.length+' 人':''):' · 仅在当前页面生效');
+    (final?' · '+final.entries.length+' 套实装'+(final.entries.some(r=>r.temporary)?'（含临时 '+final.entries.filter(r=>r.temporary).length+' 人）':'')+' · 排除 '+final.excluded.length+' 人'+(final.untested.length?' · 未模拟 '+final.untested.length+' 人':''):' · 仅在当前页面生效');
 }
 function refreshSmartBattle() {
   openBattleDropdown = null;
@@ -12286,7 +12293,7 @@ function trialTeamMarks(entries){
 // 只有会长本页持有回传草稿，常规上传始终从已提交的 state.plan 取数。
 function trialFinalDraft() { return smartBattleActive() ? smartBattleDraft.final : null; }
 function trialReturnContext() {
-  return JSON.stringify([state.guild,state.binId,state.displayBattleTrialIcons,state.plan,state.skillConfigByProf,trialFinalDraft()?.templates,
+  return JSON.stringify([state.guild,state.binId,state.displayBattleTrialIcons,state.plan,state.skillConfigByProf,trialFinalDraft()?.templates,localTrialGear.revision(),
     state.members.map(p=>[p.id,memberLoadoutIdentity(p),p.name,trialBaseProfession(p),profListByName(p.name),memberTrialLoadoutId(p),
       displayMemberProfessionRaw(p),memberBattleIconsRaw(p),smartBattleRow(p)?.aura,smartBattleRow(p)?.locked,state.displayBattleManual?.[p.id]])]);
 }
@@ -12436,8 +12443,10 @@ function receiveTrialPicks(snapshot,people,picks,T){
     const healTrigger=p.healTrigger??null;
     if(healTrigger!=null && (!Number.isSafeInteger(healTrigger)||healTrigger<1||healTrigger>999999||!skills.includes('rejuvenate')))
       throw Error(name+' 的群体治疗术触发条件无效。');
-    const battleLoadout=trialPublishedLoadout(roster.get(name),data,load,skills,aura,healTrigger,levels);
-    assigned.set(name,{side,prof,loadoutId:load.virtual?null:id,virtual:!!load.virtual,loadoutName:load.name,skills:skills.slice(),aura,healTrigger,battleLoadout,locked:p.locked===true,
+    // 截图没有真实配装 ID 或已授权仓库，只发布分组和五槽，不构造私人配装。
+    const temporary=data.temporary===true;
+    const battleLoadout=temporary?null:trialPublishedLoadout(roster.get(name),data,load,skills,aura,healTrigger,levels);
+    assigned.set(name,{side,prof,loadoutId:load.virtual||temporary?null:id,temporary,virtual:!!load.virtual,loadoutName:load.name,skills:skills.slice(),aura,healTrigger,battleLoadout,locked:p.locked===true,
       effectLevels:trialEffectLevels(skills,levels),beltReview:trialBeltReview(load),
       totalDamage:Number.isFinite(p.totalDamage)&&p.totalDamage>=0?p.totalDamage:null,
       estimated,skillLevels:Object.fromEntries([...skills,aura].filter(Boolean).map(k=>[k,levels.get(k)])),observedAt:data.observedAt});
@@ -12467,11 +12476,11 @@ function installTrialFinal(assigned,published) {
     const old=published?.m?.[name];
     const before=old?String(old[2]||''):displayMemberProfessionRaw(p);
     const original=published?battleIconsFromMask(old?.[1]):memberBattleIconsRaw(p);
-    const selected=(pick?.loadoutId||pick?.virtual)?icons[pick.side]:pick?.excluded?BATTLE_OVERRIDE_EMPTY:original[0]??BATTLE_OVERRIDE_EMPTY;
+    const selected=(pick?.loadoutId||pick?.virtual||pick?.temporary)?icons[pick.side]:pick?.excluded?BATTLE_OVERRIDE_EMPTY:original[0]??BATTLE_OVERRIDE_EMPTY;
     const row={name:p.name,identity:memberLoadoutIdentity(p),icon:selected,original:selected,manual:false,before,oldIcons:original,prof:before,...pick};
     if(!pick&&!published)row.locked=!!smartBattleRow(p)?.locked;
     rows.set(String(p.id),row);
-    if(!pick?.loadoutId&&!pick?.virtual){
+    if(!pick?.loadoutId&&!pick?.virtual&&!pick?.temporary){
       if(!published&&!pick&&!original.length&&smartBattleRow(p)?.reserve){
         row.reserve=true;
         final.reserves.push(name);
@@ -12548,9 +12557,9 @@ function addTrialDetails(plan){
     if(!entry)continue;
     const life=state.displayLifeOverrides?.[String(p.id)];
     if(!lifeAssignmentLock()&&Number.isInteger(life))entry[0]=life;
-    if(row?.battleLoadout && !final.published)entries.push({name:p.name.trim(),server:p.server,characterId:p.characterId,
+    if(row?.battleLoadout && !row.temporary && !final.published)entries.push({name:p.name.trim(),server:p.server,characterId:p.characterId,
       observedAt:row.observedAt,loadout:row.battleLoadout});
-    if(row?.virtual){entry.push(null,trialAssignedSkills(row,final).slice());continue;}
+    if(row?.virtual || row?.temporary){entry.push(null,trialAssignedSkills(row,final).slice());continue;}
     if(!row?.loadoutId)continue;
     entry.push(row.loadoutId);
     if(row.personal)entry.push(row.personal.slice());
@@ -12562,19 +12571,22 @@ function addTrialDetails(plan){
 function trialReadyToPublish(){
   const final=trialFinalDraft();
   if(!final)return true;
-  if(!final.published && final.entries.some(row=>!row.battleLoadout)){
+  const temporary=final.entries.filter(r=>r.temporary);
+  if(!final.published && final.entries.some(row=>!row.temporary&&!row.battleLoadout)){
     alert('模拟配装不完整，请重新排刀后再发布。');return false;
   }
   if(!final.published&&(final.cache.deref()!==memberPlannerLoadoutCache||final.context!==trialReturnContext()||final.entries.some(row=>{
     const p=state.members.find(p=>p.name===row.name);
-    return !p||plannerLoadoutSnapshot(p)?.observedAt!==row.observedAt;
+    const source=p&&trialBattleSnapshot(p);
+    return !source||!!source.temporary!==!!row.temporary||source.observedAt!==row.observedAt;
   }))){
     alert('回传后名单、排刀或配装已变动。请重新导出并核对后再发布。');return false;
   }
   return confirm('确认发布当前展示的模拟排刀？\n'+document.querySelector('#smart-draft-note span').textContent+
     (final.published?'\n仅沿用本次已发布且分配未改变的个人配装。':
-      '\n随排刀发布个人配装，原试炼配装引用 '+final.entries.filter(r=>r.battleLoadout.loadoutId).length+
-      ' 人，完整配装 '+final.entries.filter(r=>!r.battleLoadout.loadoutId).length+' 人（含最终技能和触发条件）。')+
+      '\n随排刀发布个人配装，原试炼配装引用 '+final.entries.filter(r=>r.battleLoadout?.loadoutId).length+
+      ' 人，完整配装 '+final.entries.filter(r=>r.battleLoadout&&!r.battleLoadout.loadoutId).length+' 人（含最终技能和触发条件）。')+
+    (temporary.length?'\n临时实装 '+temporary.map(r=>r.name).join('、')+' 仅发布分组、职业和技能。不上传临时等级、装备或触发器，K 插件无对应个人配装。':'')+
     (final.entries.some(r=>r.virtual)?'\n虚拟配装使用本人仓库中的装备，请核对后在游戏内穿戴。':'')+
     (final.excluded.length?'\n清空战斗分配：'+final.excluded.join('、'):'')+
     (final.untested.length?'\n保留未模拟的原战斗分配：'+final.untested.join('、'):'')+
@@ -12667,7 +12679,7 @@ function showTrialReview(cache=null){
       const boss=(old!==undefined&&old!==r.icon?names[old]+' → ':'')+names[r.icon];
       return '<tr>'+trialMarkedNameCell(r.name,teamMarks.get(r))+[boss,(r.before!==r.prof?(r.before||'未选')+' → ':'')+r.prof].map(td).join('')+
         (damageHeader?trialDamageCell(r.totalDamage):'')+trialBeltReviewCell(r)+
-        [(r.virtual?'虚拟配装（本人仓库）':(r.loadoutName||'')+' #'+r.loadoutId)+
+        [(r.temporary?'临时实装 · 仅本机 · 技能 Lv.1':r.virtual?'虚拟配装（本人仓库）':(r.loadoutName||'')+' #'+r.loadoutId)+
           (r.battleLoadout?(r.battleLoadout.loadoutId?' · 引用 ID':' · 完整配装'):''),
           label(r.aura),skills.map(k=>r.estimated?.[k]?label(k)+'（估算 Lv.'+r.estimated[k].level+'）':label(k)).join(' / ')+(r.personal?'（个人）':'')+(r.healTrigger!=null?'　群疗触发 ≥ '+r.healTrigger+' 点缺血':'')].map(td).join('')+'</tr>';
     }).join('')+'</tbody></table></div><p>个人技能优先于职业模板。个人光环替换特殊槽。成员默认职业、默认试炼配装不变。</p>';
@@ -12950,6 +12962,129 @@ function trialRealCandidates(snapshot, currentProf, professions, trialId) {
   return {roles,loadouts,warnings};
 }
 
+// 临时实装单独存储，仅战斗流程读取。永不合并到 state.members、职业目录或柆雨仓库。
+localTrialGear=(()=>{
+  const schema='mwi-temporary-battle-v1';
+  const control=document.getElementById('btn-temp-gear');
+  const ids=[...new Set([...Trial.normal,...Trial.special,...Trial.auras,'promote'])];
+  const ability=id=>id?{abilityHrid:'/abilities/'+id,level:1}:null;
+  const identity=p=>p.server && p.characterId?memberLoadoutIdentity(p):'local:'+String(p.name||'').trim();
+  const entries=new Map();
+  let key='',revision=0;
+  function parse(row,stamp){
+    const name=String(row?.name||'').trim(),profession=String(row?.profession||'').trim();
+    const fail=reason=>{throw Error((name||'临时成员')+' · '+reason);};
+    if(!name || !trialRoleType(profession))fail('缺少姓名或出战职业');
+    const skills=GUILD_BUILDING_COMBAT_KEYS.map(k=>{
+      const level=row.levels?.[k];
+      if(!Number.isSafeInteger(level)||level<1||level>1000)fail('战斗等级无效 '+k);
+      return {id:'/skills/'+k,level};
+    });
+    const equipment=Object.create(null);
+    for(const [slot,item] of Object.entries(row.equipment||{})){
+      if(!Array.isArray(item)||typeof item[0]!=='string'||!/^[a-z0-9_]+$/.test(item[0]))fail('装备格式无效');
+      equipment[slot]={itemHrid:'/items/'+item[0],enhancementLevel:item[1]};
+    }
+    const slots=row.skillsBySide;
+    if(!Array.isArray(slots)||slots.length!==2||slots.some(list=>!Array.isArray(list)||list.length!==5||
+      list.some((id,j)=>id!==''&&(!(j?Trial.normal:Trial.special).includes(id)||list.indexOf(id)!==j))))fail('需要左右队各五个有效技能槽');
+    // 临时编号只用于这名成员的本次模拟，发布前必须剔除。
+    const preset=trialCombatPreset({id:1,name:'临时实装 · '+profession,equipment,abilities:slots[0].map(ability),slottedTalismans:[]});
+    if(!preset.equipment.weapon||Object.keys(preset.equipment).length!==Object.keys(equipment).length)fail('武器、部位或强化等级无效');
+    const snapshot={temporary:true,name,profession,skills,skillsBySide:slots,abilities:ids.map(ability),observedAt:stamp,
+      loadouts:[preset],items:[],rooms:[],shrines:[],achievements:{}};
+    if(!trialRealCandidates(snapshot,profession,[],0).loadouts.length)fail('武器或技能与出战职业不符');
+    return snapshot;
+  }
+  function load(){
+    const scope='mwi_temp_battle_v1_'+battleCacheScope();
+    if(scope===key)return;
+    key=scope;entries.clear();revision=0;
+    try{
+      const saved=JSON.parse(localStorage.getItem(key));
+      if(!Array.isArray(saved?.members)||!Number.isSafeInteger(saved.revision))return;
+      for(const {owner,row} of saved.members){
+        const snapshot=parse(row,saved.revision);
+        entries.set(owner,{row,snapshot});
+      }
+      revision=saved.revision;
+    }catch{entries.clear();}
+  }
+  function save(){
+    revision=entries.size?Math.max(Date.now(),revision+1):0;
+    const members=[...entries].map(([owner,v])=>({owner,row:v.row}));
+    try{
+      if(entries.size)localStorage.setItem(key,JSON.stringify({revision,members}));
+      else localStorage.removeItem(key);
+      return true;
+    }catch{return false;}
+  }
+  function get(p){
+    if(!p||!isGuildLeader())return null;
+    load();
+    const v=entries.get(identity(p))?.snapshot;
+    return v && v.name===String(p.name||'').trim() && v.profession===trialBaseProfession(p)?v:null;
+  }
+  function sync(){
+    control.hidden=true;
+    if(!isGuildLeader())return;
+    load();
+    if(!entries.size)return;
+    let retired=false;
+    for(const p of state.members)if(entries.has(identity(p))&&plannerLoadoutSnapshot(p)){
+      entries.delete(identity(p));retired=true;
+    }
+    if(retired){
+      save();
+      if(smartBattleDraft?.final?.entries.some(r=>r.temporary))smartBattleDraft=null;
+    }
+    const names=[...entries.values()].map(v=>v.snapshot.name);
+    control.hidden=!names.length;
+    control.textContent='临时实装 '+names.length+' 人 ×';
+    control.title=names.join('、')+'。仅用于本机排刀，点击清除。';
+  }
+  function clearDraft(){
+    if(smartBattleActive()&&!confirm('临时数据变更后要重新排刀，将退出当前排刀预览。已发布的排刀不受影响。继续吗？'))return false;
+    smartBattleDraft=null;
+    return true;
+  }
+  function importFile(doc){
+    if(!isGuildLeader()||isUploading)throw Error('请在会长端空闲时导入临时实装。');
+    if(doc.abilityLevel!==1||!Array.isArray(doc.members)||!doc.members.length)throw Error('请选择有效的 1 级技能临时战斗文件。');
+    load();
+    const batch=new Map(),skip=[],names=new Set(),stamp=Date.now();
+    for(const row of doc.members){
+      const snapshot=parse(row,stamp),name=snapshot.name;
+      if(names.has(name))throw Error(name+' 在文件中重复。');
+      names.add(name);
+      const matches=state.members.filter(p=>String(p.name||'').trim()===name);
+      if(matches.length!==1){skip.push(name+'（'+(matches.length?'重名':'不在当前名单')+'）');continue;}
+      const person=matches[0];
+      if(plannerLoadoutSnapshot(person)){skip.push(name+'（已有正式仓库）');continue;}
+      if(trialBaseProfession(person)!==snapshot.profession){skip.push(name+'（出战职业应为 '+snapshot.profession+'）');continue;}
+      batch.set(identity(person),{row,snapshot});
+    }
+    const notes=skip.length?'\n跳过 '+skip.join('、'):'';
+    if(!batch.size){alert('没有可导入的临时实装，请核对当前公会名单。'+notes);return;}
+    if(!clearDraft())return;
+    for(const [owner,value] of batch)entries.set(owner,value);
+    const saved=save();
+    sync();refreshSmartBattle();
+    alert('已导入临时实装 · '+[...batch.values()].map(x=>x.snapshot.name).join('、')+notes+
+      '\n所有战斗技能按 1 级。现在可以直接一键排刀。'+(saved?'':'\n本地存储不可用，刷新后需要重新导入。')+
+      '\n仅供本机模拟，获取到正式仓库后自动停用。发布时不上传临时等级和装备。');
+  }
+  control.onclick=()=>{
+    if(!isGuildLeader()||isUploading)return;
+    load();
+    if(!confirm('清除当前公会的本地临时实装？不会修改正式仓库或已发布排刀。')||!clearDraft())return;
+    entries.clear();
+    if(!save())alert('浏览器未能清除本机缓存，请检查存储权限。');
+    sync();refreshSmartBattle();
+  };
+  return {schema,importFile,get,sync,revision(){load();return revision;}};
+})();
+
 // 悬停时再取本人的五槽，不按职业名缓存。同一职业可以有不同的技能、空槽和个人光环。
 function professionSkillsHtml(p){
   const row=smartBattleRow(p),final=trialFinalDraft(),prof=displayMemberProfession(p);
@@ -12960,8 +13095,8 @@ function professionSkillsHtml(p){
     const reason=row?.excluded?(en?'Excluded':'本轮已排除'):row?.reserve?(en?'Reserve':'本轮候补'):(en?'No battle assigned':'未分配战斗试炼');
     return html+'<div class="ps-empty">'+reason+'</div>';
   }
-  const actual=!!(final && (row?.loadoutId || row?.virtual));
-  const snapshot=plannerLoadoutSnapshot(p);
+  const actual=!!(final && (row?.loadoutId || row?.virtual || row?.temporary));
+  const snapshot=trialBattleSnapshot(p);
   const selectedId=actual?row.loadoutId:published?.[3];
   let preset=selectedId?snapshot?.loadouts?.find(l=>l.id===selectedId):null;
   if(!actual && !published && prof && prof===trialBaseProfession(p) && snapshot){
@@ -13004,6 +13139,7 @@ function professionSkillsHtml(p){
         source=en?'Loadout preview':'配装预览';
       }
     }
+    if(row?.temporary || (!actual && !published && snapshot?.temporary))source=en?'Local estimate':'临时实装 · 技能 Lv.1';
     const aura=memberTrialAura(p,icon);
     if(aura)skills[0]=aura;
     const team=(side<0?'':(side?(en?'Right':'右队'):(en?'Left':'左队'))+' · ')+battleTrialIconNames()[icon];
@@ -13093,14 +13229,20 @@ const smartBattle = (() => {
   function affinity(prof,type,boss) {
     return profiles.get(prof)?.[2][bosses.indexOf(boss)] ?? factors[boss]?.[types.indexOf(type)] ?? 1;
   }
-  function readStrength() {
+  function readStrength(settings=readSmartSettings()) {
     const values=new Map();
-    try {
-      const key=getStorageKey()+'_smart_strength_', saved=localStorage.getItem(key+'v2');
-      for(const [name,value] of JSON.parse(saved ?? localStorage.getItem(key+'v1') ?? '[]')){
-        if(Number.isInteger(value) && value>=1 && value<=200 && (saved!=null || value!==tier(name)))values.set(name,value);
-      }
-    }catch(_){}
+    let list=settings.strength,legacy=false;
+    // 首次打开仍可读原先应用过的职业强度。
+    if(!Array.isArray(list))try{
+      const key=getStorageKey()+'_smart_strength_',saved=localStorage.getItem(key+'v2');
+      legacy=saved==null;
+      list=JSON.parse(saved ?? localStorage.getItem(key+'v1') ?? '[]');
+    }catch{}
+    for(const entry of Array.isArray(list)?list:[]){
+      if(!Array.isArray(entry))continue;
+      const [name,value]=entry;
+      if(typeof name==='string'&&Number.isInteger(value)&&value>=1&&value<=200&&(!legacy||value!==tier(name)))values.set(name,value);
+    }
     return values;
   }
   const effects=TRIAL_TEAM_DEBUFFS;
@@ -13152,13 +13294,14 @@ const smartBattle = (() => {
       const draftManual=typeof smartBattleRow==='function' && !!smartBattleRow(p)?.manual;
       const icons=memberBattleIconsRaw(p);
       const levels={};
-      const raw=plannerLoadoutSnapshot(p)?.skills;
+      const snapshot=trialBattleSnapshot(p), raw=snapshot?.skills;
       for(const s of Array.isArray(raw)?raw:[]) {
         if(typeof s?.id==='string' && s.id.startsWith('/skills/')) levels[s.id.slice(8)]=s.level;
       }
       return {
         index, id:p.id, name:String(p.name || '').trim(), current, before, levels,
-        list:[...new Set([current, ...profListByName(p.name)].filter(Boolean))],
+        temporary:!!snapshot?.temporary,
+        list:snapshot?.temporary?[current].filter(Boolean):[...new Set([current, ...profListByName(p.name)].filter(Boolean))],
         icons, baseIcons:draftManual ? icons : trialBaseIcons(p),
         manual:draftManual || !!state.displayBattleManual?.[p.id], draftManual
       };
@@ -13439,6 +13582,48 @@ const smartBattle = (() => {
   return {roster, plan, basicStrength, factors, types, isDeveloping, roleLevel, evidence, affinity, profiles, bosses, readStrength, completeAuras, effects};
 })();
 
+// 只缓存初排输入。和排刀结果采用相同的公会隔离，重开时按当前实装重算，不保存仓库和可发布草稿。
+function battleCacheScope(){
+  return JSON.stringify(state.isShared?['shared',guildWebAdminSignature(),state.binId]:['local',state.guild]);
+}
+function smartSettingsKey(){return 'mwi_smart_settings_v1_'+battleCacheScope();}
+const temporarySmartSettings=new Map();
+function readSmartSettings(key=smartSettingsKey()){
+  if(temporarySmartSettings.has(key))return temporarySmartSettings.get(key);
+  try{
+    const obj=JSON.parse(localStorage.getItem(key));
+    if(obj && typeof obj==='object' && !Array.isArray(obj))return obj;
+  }catch{}
+  return {};
+}
+// 本地名单重排时数字 ID 会重编。线上用服务器与角色 ID，纯本地名单用唯一角色名。
+function smartPinKey(person){
+  return person.server && person.characterId?memberLoadoutIdentity(person):'name:'+String(person.name||'').trim();
+}
+function smartPinUsable(p,pin,icons,opts){
+  if(!p || !pin || !p.current || (opts.lockManual&&p.manual) ||
+      (opts.assignedOnly&&!p.icons.some(i=>icons.includes(i))))return false;
+  if(pin.current===true)return !smartBattle.isDeveloping(p.current);
+  return (pin.side===0||pin.side===1) && typeof pin.prof==='string' && p.list.includes(pin.prof) &&
+    (opts.allowAlt||pin.prof===p.current) && !smartBattle.isDeveloping(pin.prof) && !!trialRoleType(pin.prof);
+}
+function smartSettings(roster,icons,saved){
+  const caps=[saved.left,saved.right].map(n=>Number.isSafeInteger(n)&&n>=0?n:null);
+  const fixed=saved.fixed===true && caps.every(n=>n!==null);
+  const options={left:fixed?caps[0]:null,right:fixed?caps[1]:null,assignedOnly:saved.assignedOnly===true,
+    allowAlt:saved.allowAlt!==false,lockManual:saved.lockManual!==false,autoAura:saved.autoAura!==false,pins:new Map()};
+  const stored=saved.pins?.[icons.join('-')];
+  if(Array.isArray(stored)){
+    const pins=new Map(stored.filter(entry=>Array.isArray(entry)&&entry.length===2));
+    for(const p of roster){
+      const pin=pins.get(smartPinKey(state.members[p.index]));
+      if(smartPinUsable(p,pin,icons,options))
+        options.pins.set(p.index,pin.current===true?{current:true}:{prof:pin.prof,side:pin.side});
+    }
+  }
+  return options;
+}
+
 function openSmartBattle() {
   if(!isGuildLeader() || document.getElementById('smart-battle-dialog'))return;
   const icons=(state.displayBattleTrialIcons || []).slice(0,2);
@@ -13447,10 +13632,10 @@ function openSmartBattle() {
     alert('请先选择两种不同的战斗试炼。');return;
   }
   const roster=smartBattle.roster(), signature=JSON.stringify(roster);
-  const storageKey=getStorageKey()+'_smart_strength_v2';
+  const storageKey=smartSettingsKey(),saved=readSmartSettings(storageKey),options=smartSettings(roster,icons,saved);
   const names=pair.map(id=>Trial.bosses[id][0]);
   const profs=[...new Set(roster.flatMap(p=>p.list))].filter(prof=>!smartBattle.isDeveloping(prof));
-  const strength=smartBattle.readStrength();
+  const strength=smartBattle.readStrength(saved);
   const bosses=smartBattle.bosses;
   const head=label=>'<thead><tr>'+label+bosses.map(k=>'<th class="'+(pair.includes(k)?'sb-focus':'')+'">'+Trial.bosses[k][0].replace('试炼','')+'</th>').join('')+'</tr></thead>';
   const sample=n=>n===0?'同类推算':n+' 人'+(n<3?' · 少样本':'');
@@ -13483,7 +13668,8 @@ function openSmartBattle() {
 #smart-battle-dialog::backdrop{background:var(--modal-overlay)}
 #smart-battle-dialog[open]{display:flex;flex-direction:column}
 #smart-battle-dialog :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px}
-#smart-battle-dialog header{border-bottom:1px solid var(--border)}
+#smart-battle-dialog header{border-bottom:1px solid var(--border);flex-wrap:wrap}
+#smart-battle-dialog #sb-local{margin-right:auto;font-weight:400}
 #smart-battle-dialog footer{border-top:1px solid var(--border);font-size:12px;color:var(--text-muted)}
 #smart-battle-dialog .modal-actions{flex:none}
 #smart-battle-dialog .sb-main{padding:12px 16px;min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;gap:12px}
@@ -13522,7 +13708,7 @@ function openSmartBattle() {
 #smart-battle-dialog button:disabled{opacity:.55;cursor:default}
 @media(max-width:650px){#smart-battle-dialog :is(header,footer,.sb-main){padding:8px 10px}#smart-battle-dialog .sb-main{gap:8px}#smart-battle-dialog .sb-tabs{gap:4px}}
 </style>`+
-    '<header class="modal-title"><span id="smart-battle-title">智能分配</span><button type="button" class="modal-close" aria-label="关闭" data-cancel>×</button></header>'+
+    '<header class="modal-title"><span id="smart-battle-title">智能分配</span><span class="sb-muted" id="sb-local" title="自动保存当前公会的初排设置，关闭窗口不会应用排刀。">设置自动保存到本机</span><button class="btn btn-sm" id="sb-defaults" title="恢复范围、人数、勾选项，清除当前首领组合的约束和筛选。保留职业强度。">重置初排设置</button><button type="button" class="modal-close" aria-label="关闭" data-cancel>×</button></header>'+
     '<div class="sb-main"><section class="sb-options">'+
     '<label>范围 <select id="sb-scope"><option value="all">全部出战成员</option><option value="assigned">仅已分配成员</option></select></label>'+
     '<label>人数 <select id="sb-count"><option value="auto">自动平衡</option><option value="fixed">指定人数上限</option></select></label>'+
@@ -13535,7 +13721,7 @@ function openSmartBattle() {
     '<section id="sb-powers" hidden><div class="sb-options"><button class="btn btn-sm" id="sb-profs" aria-pressed="true">登记职业</button>'+
     '<button class="btn btn-sm" id="sb-types" aria-pressed="false">全部 10 种类型</button><button class="btn btn-sm" id="sb-reset">恢复默认强度</button></div>'+
     '<div class="sb-help">100 人实装 · 150 场单层模拟 · Lv.140–160。按输出、有效治疗、盾的受击占比与输出分别估算。高亮本轮首领，分数用于初排，不代表实际 DPS。</div>'+
-    '<div id="sb-prof-grid"><div class="sb-help">首领分 = 基础强度 × 适配系数。可改基础强度（1–200），应用后保存在本机。1–2 人标为少样本，无样本按类型推算。</div>'+
+    '<div id="sb-prof-grid"><div class="sb-help">首领分 = 基础强度 × 适配系数。可改基础强度（1–200），自动保存在本机。1–2 人标为少样本，无样本按类型推算。</div>'+
     '<div class="sb-scroll"><table>'+head('<th>职业</th><th>类型</th><th>实装样本</th><th>基础强度</th>')+'<tbody>'+powers()+'</tbody></table></div></div>'+
     '<div id="sb-type-grid" hidden><div class="sb-help">各类型按自身五种首领的平均表现折为 100，适合横向比较同类型的首领偏好。</div>'+
     '<div class="sb-scroll"><table>'+head('<th>职业类型</th><th>实装样本</th>')+'<tbody>'+typeRows+'</tbody></table></div></div></section>'+
@@ -13544,10 +13730,56 @@ function openSmartBattle() {
     '<section class="sb-filter"><div class="sb-tabs" id="sb-tabs"></div><input id="sb-search" type="search" placeholder="搜索成员或职业" aria-label="搜索成员或职业"></section>'+
     '<div class="sb-scroll" id="sb-table"><table><thead><tr><th>角色名</th><th>原职业</th><th>建议职业</th><th>分队</th><th title="按职业加权的基础战斗等级">加权等级</th><th title="首领分 × 等级系数 × 配装系数">初排分</th><th>分配依据</th><th>本次约束</th></tr></thead><tbody id="sb-rows"></tbody></table></div>'+
     '</div>'+
-    '<footer><span id="sb-note"></span><div class="modal-actions"><button class="btn" data-cancel>取消</button><button class="btn" id="sb-apply">仅应用初排</button><button class="btn btn-primary" id="sb-auto">一键排刀</button></div></footer>';
+    '<footer><span id="sb-note"></span><div class="modal-actions"><button class="btn" data-cancel>关闭</button><button class="btn" id="sb-apply">仅应用初排</button><button class="btn btn-primary" id="sb-auto">一键排刀</button></div></footer>';
   const get=id=>dialog.querySelector('#sb-'+id);
-  const pins=new Map();
+  const pins=options.pins;
+  const memberKeys=state.members.map(smartPinKey);
   let tab='all', preview=null, items=[];
+  function setOptions(opts){
+    get('scope').value=opts.assignedOnly?'assigned':'all';
+    get('count').value=opts.left==null?'auto':'fixed';
+    get('alt').checked=opts.allowAlt;
+    get('manual').checked=opts.lockManual;
+    get('aura').checked=opts.autoAura;
+  }
+  setOptions(options);
+  // 自动平衡时不覆盖曾经输入的上限，切回指定模式仍能用原来的数字。
+  const caps=[saved.left,saved.right].map(v=>Number.isSafeInteger(v)&&v>=0?v:null);
+  for(const [i,key] of ['left','right'].entries())if(caps[i]!=null)get(key).value=caps[i];
+  get('search').value=typeof saved.search==='string'?saved.search:'';
+  function showStrength(open,types){
+    get('powers').hidden=!open;
+    get('strength').setAttribute('aria-expanded',String(open));
+    get('types').setAttribute('aria-pressed',String(types));
+    get('profs').setAttribute('aria-pressed',String(!types));
+    get('type-grid').hidden=!types;get('prof-grid').hidden=types;get('reset').hidden=types;
+  }
+  showStrength(saved.powers===true,saved.types===true);
+  function selection(){
+    const fixed=get('count').value==='fixed';
+    return {left:fixed?get('left').valueAsNumber:null,right:fixed?get('right').valueAsNumber:null,
+      allowAlt:get('alt').checked,lockManual:get('manual').checked,assignedOnly:get('scope').value==='assigned',
+      autoAura:get('aura').checked};
+  }
+  function saveSettings(){
+    if(!preview || storageKey!==smartSettingsKey() || !isGuildLeader())return;
+    const opts=selection();
+    if(opts.left!==null){caps[0]=opts.left;caps[1]=opts.right;}
+    const stored=readSmartSettings(storageKey);
+    const settings={...opts,fixed:opts.left!==null,left:caps[0],right:caps[1],
+      tab,search:get('search').value,powers:!get('powers').hidden,types:!get('type-grid').hidden,
+      strength:[...strength].filter(([k,v])=>v!==smartBattle.basicStrength(k)),
+      pins:{...stored.pins,[icons.join('-')]:[...pins].map(([i,pin])=>[memberKeys[i],pin])}};
+    try{
+      localStorage.setItem(storageKey,JSON.stringify(settings));
+      temporarySmartSettings.delete(storageKey);
+      get('local').textContent='已保存到本机';
+    }catch{
+      temporarySmartSettings.set(storageKey,settings);
+      get('local').textContent='本机存储不可用，仅本页暂存';
+    }
+  }
+  if(temporarySmartSettings.has(storageKey))get('local').textContent='本机存储不可用，仅本页暂存';
   const tabs=[
     ['all','全部',()=>true],
     ['change','有变动',p=>p.changed],
@@ -13556,13 +13788,14 @@ function openSmartBattle() {
     ['reserve','候补',p=>p.reserve],
     ['skip','未分配',p=>!p.prof&&!p.reserve]
   ];
+  if(tabs.some(([key])=>key===saved.tab))tab=saved.tab;
   const cellValue=(v,fallback='—')=>escHtml(v || fallback);
   function drawRows() {
     const test=tabs.find(([key])=>key===tab)[2];
     const search=get('search').value.toLowerCase().trim();
     const list=items.filter(p=>test(p) && [p.name,p.before,p.prof].some(v=>String(v || '').toLowerCase().includes(search)));
     get('rows').innerHTML=list.map(p=>{
-      const lead='<tr><td>'+cellValue(p.name)+'</td><td>'+cellValue(p.before)+'</td>';
+      const lead='<tr><td>'+cellValue(p.name)+(p.temporary?' <small class="sb-changed" title="本地临时实装，技能均为 1 级">临时</small>':'')+'</td><td>'+cellValue(p.before)+'</td>';
       if(p.reserve)return lead+'<td>—</td><td class="sb-muted">未参战</td><td>—</td><td>—</td><td colspan="2" class="sb-muted">'+cellValue(p.reason)+'</td></tr>';
       if(!p.prof)return lead+'<td colspan="6" class="sb-muted">'+cellValue(p.reason)+'</td></tr>';
       const pin=pins.get(p.index);
@@ -13615,14 +13848,13 @@ function openSmartBattle() {
           cell.title=input.valueAsNumber+' × '+factor.toFixed(2);
         }
       }
-      const opts={
-        strength, pins, left:fixed ? get('left').valueAsNumber : null, right:fixed ? get('right').valueAsNumber : null,
-        allowAlt:get('alt').checked, lockManual:get('manual').checked, assignedOnly:get('scope').value==='assigned'
-      };
+      const opts={...selection(),strength,pins};
+      if(fixed && ![opts.left,opts.right].every(n=>Number.isSafeInteger(n)&&n>=0))
+        throw Error('左右队上限须为 0 或正整数。');
       const data=smartBattle.plan(roster,icons,opts);
       const n=data.n || 0;
       for(const [side,key] of ['left','right'].entries()){
-        if(!fixed)get(key).value=String(data.rows.filter(c=>c.side===side).length);
+        if(!fixed && caps[side]==null)get(key).value=String(data.rows.filter(c=>c.side===side).length);
       }
       if(data.error)throw Error(data.error);
       get('capacity').textContent=(fixed?'可分配 '+n+' 人　参战 '+data.rows.length+' 人　候补 '+data.reserves.length+' 人　':'')+
@@ -13646,23 +13878,25 @@ function openSmartBattle() {
     const btn=e.target.closest('button');
     if(!btn)return;
     if(btn.hasAttribute('data-cancel')){dialog.close();return;}
-    if(btn.dataset.tab) {
+    if(btn===get('defaults')){
+      pins.clear();caps.fill(null);
+      setOptions(smartSettings(roster,icons,{}));
+      tab='all';get('search').value='';get('table').scrollTop=0;
+      showStrength(false,false);
+      refresh();saveSettings();
+    }else if(btn.dataset.tab) {
       tab=btn.dataset.tab;
       for(const b of get('tabs').children)b.setAttribute('aria-pressed',String(b===btn));
-      get('table').scrollTop=0; drawRows();
+      get('table').scrollTop=0;drawRows();saveSettings();
     }else if(btn===get('strength')){
-      get('powers').hidden=!get('powers').hidden;
-      btn.setAttribute('aria-expanded',String(!get('powers').hidden));
+      showStrength(get('powers').hidden,!get('type-grid').hidden);saveSettings();
     }else if(btn===get('types') || btn===get('profs')){
-      const types=btn===get('types');
-      get('types').setAttribute('aria-pressed',String(types));
-      get('profs').setAttribute('aria-pressed',String(!types));
-      get('type-grid').hidden=!types;get('prof-grid').hidden=types;get('reset').hidden=types;
+      showStrength(true,btn===get('types'));saveSettings();
     }else if(btn===get('reset')){
       dialog.querySelectorAll('[data-strength]').forEach(input=>{input.value=smartBattle.basicStrength(profs[input.dataset.strength]);});
-      refresh();
+      refresh();saveSettings();
     }else if((btn===get('apply')||btn===get('auto')) && preview?.n) {
-      if(!isGuildLeader() || getStorageKey()+'_smart_strength_v2'!==storageKey ||
+      if(!isGuildLeader() || smartSettingsKey()!==storageKey ||
         icons.some((icon,i)=>icon!==state.displayBattleTrialIcons[i]) || JSON.stringify(smartBattle.roster())!==signature) {
         get('error').textContent='成员、职业或首领已经变化，请关闭并重新打开智能分配。';
         btn.disabled=true;return;
@@ -13673,31 +13907,31 @@ function openSmartBattle() {
         const setup={sideCaps:preview.sideCaps,reserves:preview.reserves,auraValues:preview.auraValues};
         if(!auto&&applySmartBattle(preview.rows,setup)===false)return;
         const target=auto?createTrialDraft(preview.rows,setup):smartBattleDraft;
-        target.study={roster,options:{left:preview.sideCaps?.[0]??null,right:preview.sideCaps?.[1]??null,
-          allowAlt:get('alt').checked,lockManual:get('manual').checked,assignedOnly:get('scope').value==='assigned',pins:[...pins]}};
+        target.study={roster,options:{...selection(),pins:[...pins]}};
         target.autoSkipped=preview.skipped.map(p=>p.name+' · '+p.reason);
-        try {localStorage.setItem(storageKey,JSON.stringify([...strength].filter(([k,v])=>v!==smartBattle.basicStrength(k))));}catch(_){}
+        saveSettings();
         if(auto){dialog.close();runAutoBattle(target);return;}
         dialog.close();
       }catch(error){get('error').textContent=error.message || '应用失败，请重试。';}
     }
   });
   dialog.addEventListener('input',e=>{
-    if(e.target===get('search')){get('table').scrollTop=0;drawRows();}
-    else if(e.target.type==='number')refresh();
+    if(e.target===get('search')){get('table').scrollTop=0;drawRows();saveSettings();}
+    else if(e.target.type==='number'){refresh();saveSettings();}
   });
   dialog.addEventListener('change',e=>{
     const input=e.target;
-    if(input===get('search') || input.type==='number')return;
+    if(input===get('search'))return;
     if(input.hasAttribute('data-person')) {
       const index=Number(input.dataset.person), row=items.find(p=>p.index===index);
       if(input.value==='lock')pins.set(index,{prof:row.prof,side:row.side});
       else if(input.value==='current')pins.set(index,{current:true});
       else pins.delete(index);
     }else if(input===get('alt') || input===get('manual') || input===get('scope')) {
-      pins.clear();
+      const opts=selection();
+      for(const [i,pin] of pins)if(!smartPinUsable(roster[i],pin,icons,opts))pins.delete(i);
     }
-    refresh();
+    refresh();saveSettings();
   });
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   document.body.appendChild(dialog);
@@ -13898,7 +14132,7 @@ function trialExportPeople(snapshot) {
     })]);
     const row=smartBattleRow(member);
     const locked=row?!!(row.locked||row.manual):!!state.displayBattleManual?.[member.id];
-    const saved=(row?.loadoutId || row?.virtual)?{id:row.loadoutId,skills:trialAssignedSkills(row,trialFinalDraft())}:null;
+    const saved=(row?.loadoutId || row?.virtual || row?.temporary)?{id:row.loadoutId,skills:trialAssignedSkills(row,trialFinalDraft())}:null;
     return {member,identity:memberLoadoutIdentity(member),current,professions,configs,selected,side:entry.side,locked,saved,startHealTrigger:row?.healTrigger??null};
   });
   const signature = memberPlannerLoadoutSignature();
@@ -13920,12 +14154,13 @@ function trialExportPeople(snapshot) {
     const references=trialReferenceGear(needed), strengths=smartBattle.readStrength();
     return records.map(({member,identity,current,professions,configs,selected,side,locked,saved,startHealTrigger}) => {
       if (identity !== memberLoadoutIdentity(member) || !state.members.includes(member)) throw Error('成员资料已变更，请重新导出');
-      const snapshot = plannerLoadoutSnapshot(member);
-      const trialId = memberTrialLoadoutId(member);
+      const snapshot = trialBattleSnapshot(member);
+      const temporary=!!snapshot?.temporary;
+      const trialId = temporary?0:memberTrialLoadoutId(member);
       const choices = trialRealCandidates(snapshot,current,[],trialId);
       // 备选职业只用本人仓库，临时编号只在这次模拟中使用。
       for(const [index,prof] of professions.entries()){
-        if(prof===current)continue;
+        if(prof===current || temporary)continue;
         const refs=(references.get(trialProfKey(prof))||[]).filter(r=>r.member!==member);
         const {load,issue}=trialVirtualGear(snapshot,prof,refs,-1-index,trialId);
         if(load)choices.loadouts.push(load);
@@ -13936,6 +14171,7 @@ function trialExportPeople(snapshot) {
       }
       for (const role of choices.roles) {
         role.configs=configs.find(([name])=>name===role.prof)?.[1] || [[],[]];
+        if(temporary)role.configs=role.configs.map((cfg,s)=>cfg.slice(1).some(Boolean)?cfg:snapshot.skillsBySide[s].slice());
         role.config=role.configs[side];
       }
       const source = snapshot || {};
@@ -13956,7 +14192,7 @@ function trialExportPeople(snapshot) {
       // 虚拟编号仅本轮有效，恢复时按当前出战职业重新定位。
       if(saved && saved.id==null)saved={...saved,id:choices.roles.find(r=>r.prof===selected)?.ids[0]};
       const estimates=trialEstimatedSkills(source,choices,saved,detail.abilities);
-      return {...choices,current,selected,trialId,observedAt,detail,locked,saved,estimates,startHealTrigger};
+      return {...choices,current,selected,trialId,observedAt,detail,locked,saved,estimates,startHealTrigger,temporary};
     });
   };
 }
@@ -13994,7 +14230,7 @@ function buildBattleStudy(){
     const roles=r.roles.map(({prof,type,ids:options,configs,virtual,issue,combatLevel,strength,factors})=>
       ({prof,type,ids:options.map(id=>ids.get(id)),configs,virtual,issue,combatLevel,strength,factors}));
     const {skills,abilities,rooms,shrines,achievements}=r.detail;
-    const selectedId=row?.virtual?roles.find(v=>v.prof===row.prof)?.ids[0]:ids.get(row?.loadoutId);
+    const selectedId=(row?.virtual||row?.temporary)?roles.find(v=>v.prof===row.prof)?.ids[0]:ids.get(row?.loadoutId);
     const selectedSkills=selectedId && trialFinalDraft()?trialAssignedSkills(row,trialFinalDraft()):null;
     return {id:i+1,side,active:side!==null,reserve:!!row?.reserve,excluded:!!row?.excluded,
       aura:side===null?'':auras[i],locked:r.locked,selected:r.selected,trialId:ids.get(r.trialId)??null,
@@ -14202,12 +14438,12 @@ function withTrialDraft(draft,read){
 function automaticDraft(){
   if(smartBattleActive())return smartBattleDraft;
   const icons=state.displayBattleTrialIcons.slice(0,2),roster=smartBattle.roster();
-  const options={left:null,right:null,allowAlt:true,assignedOnly:false,lockManual:true};
-  const plan=smartBattle.plan(roster,icons,{...options,strength:smartBattle.readStrength(),pins:new Map()});
-  if(plan.error || !plan.rows.length)throw Error(plan.error||'没有可分配的出战职业。请先检查成员名单和职业。');
-  const auraValues=smartBattle.completeAuras(plan.rows,state.guildBuildings);
+  const saved=readSmartSettings(),options=smartSettings(roster,icons,saved);
+  const plan=smartBattle.plan(roster,icons,{...options,strength:smartBattle.readStrength(saved)});
+  if(plan.error || !plan.rows.length)throw Error((plan.error||'没有可分配的出战职业。')+' 请打开「初排设置」检查范围、人数与约束。');
+  const auraValues=options.autoAura?smartBattle.completeAuras(plan.rows,state.guildBuildings):undefined;
   const draft=createTrialDraft(plan.rows,{sideCaps:plan.sideCaps,reserves:plan.reserves,auraValues});
-  draft.study={roster,options:{...options,pins:[]}};
+  draft.study={roster,options:{...options,pins:[...options.pins]}};
   draft.autoSkipped=plan.skipped.map(p=>p.name+' · '+p.reason);
   return draft;
 }
@@ -14221,19 +14457,18 @@ function autoTrialDialog(){
 }
 // 只保存最近一次已完成的成绩和核对所需的字段，绝不把缓存当作可发布的草稿。
 function autoBattleCacheKey(){
-  const scope=state.isShared?['shared',guildWebAdminSignature(),state.binId]:['local',state.guild];
-  return 'mwi_auto_battle_v1_'+JSON.stringify(scope);
+  return 'mwi_auto_battle_v1_'+battleCacheScope();
 }
 let unsavedAutoBattle=null;
 function saveAutoBattle(key,report,final){
   const {reserves,excluded,untested}=final;
   const entries=final.entries.map(r=>({
     name:r.name,side:r.side,icon:r.icon,oldIcons:r.oldIcons,before:r.before,prof:r.prof,
-    virtual:r.virtual,loadoutName:r.loadoutName,loadoutId:r.loadoutId,aura:r.aura,
+    virtual:r.virtual,temporary:r.temporary,loadoutName:r.loadoutName,loadoutId:r.loadoutId,aura:r.aura,
     effectLevels:r.effectLevels,beltReview:r.beltReview,
     skills:trialAssignedSkills(r,final),personal:!!r.personal,estimated:r.estimated,healTrigger:r.healTrigger,totalDamage:r.totalDamage
   }));
-  const record={savedAt:Date.now(),report,final:{entries,reserves,excluded,untested}};
+  const record={savedAt:Date.now(),tempRevision:localTrialGear.revision(),report,final:{entries,reserves,excluded,untested}};
   try{
     localStorage.setItem(key,JSON.stringify(record));
     if(unsavedAutoBattle?.key===key)unsavedAutoBattle=null;
@@ -14250,7 +14485,7 @@ function readAutoBattle(key){
     const stored=JSON.parse(localStorage.getItem(key));
     if(!record || stored?.savedAt>record.savedAt)record=stored;
   }catch{}
-  if(!record)return null;
+  if(!record || (record.tempRevision||0)!==localTrialGear.revision())return null;
   const {savedAt,report,final}=record;
   const pair=a=>Array.isArray(a)&&a.length===2;
   const scores=a=>pair(a)&&a.every(t=>t===null||typeof t?.score==='string');
@@ -14373,6 +14608,7 @@ function renderAutoResult(d,report,cache=null){
     (cache?'<p>'+escHtml(cache.stamp)+' · 仅供查看，未更改当前分配。</p>':'')+'<p>'+steps+' 次模拟 · 每队 1 小时 · '+escHtml(reason.replace('原排刀','初排'))+'</p>'+
     '<div class="at-cards">'+cards+'</div><p>上方为首轮预计成绩（初排 → 最终方案）。'+(cache?'':final.published?'当前方案已发布。':'已放入展示分配，尚未发布。')+'</p>'+
     '<p>参战 '+final.entries.length+' 人　排除 '+final.excluded.length+' 人　保留未模拟 '+final.untested.length+' 人　虚拟配装 '+final.entries.filter(r=>r.virtual).length+' 套</p>'+
+    (final.entries.some(r=>r.temporary)?'<p>本地临时实装 · '+escHtml(final.entries.filter(r=>r.temporary).map(r=>r.name).join('、'))+' · 技能按 1 级，发布时不上传临时配装。</p>':'')+
     debuffTable()+
     fold('成员处理明细（'+extra.length+'）',extra)+
     fold('群疗触发调整（'+triggers.length+' 人'+(cache?'':'，随配装发布')+'）',triggers.map(r=>r.name+' · 全队合计缺血 ≥ '+r.healTrigger))+
